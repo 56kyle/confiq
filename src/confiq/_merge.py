@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
+from dataclasses import field
 from typing import Any
 from typing import cast
 
@@ -21,19 +22,23 @@ class FetchedEntry:
 class ResolvedSnapshot:
     merged: Mapping[str, Any]
     provenance: Provenance
+    shadowed: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 def merge_sources(fetched: Sequence[FetchedEntry]) -> ResolvedSnapshot:
-    """Fold fetched sources low → high into a single snapshot (ADR 0023, 0037).
+    """Fold fetched sources low → high into a single snapshot (ADR 0023, 0037, 0056).
 
     Later entries win on collision; provenance records the winning source per
-    leaf (ADR 0003).
+    leaf (ADR 0003), and shadowed records lower-precedence sources overridden at
+    each leaf in precedence order (ADR 0056).
     """
     merged: dict[str, Any] = {}
     provenance: dict[str, str] = {}
+    shadowed: dict[str, list[str]] = {}
     for entry in fetched:
-        _deep_merge(merged, entry.data, entry.name, provenance, "")
-    return ResolvedSnapshot(merged=merged, provenance=provenance)
+        _deep_merge(merged, entry.data, entry.name, provenance, shadowed, "")
+    frozen_shadowed = {path: tuple(trail) for path, trail in shadowed.items()}
+    return ResolvedSnapshot(merged=merged, provenance=provenance, shadowed=frozen_shadowed)
 
 
 def _deep_merge(
@@ -41,9 +46,10 @@ def _deep_merge(
     overlay: Mapping[str, object],
     source_name: str,
     provenance: dict[str, str],
+    shadowed: dict[str, list[str]],
     path_prefix: str,
 ) -> None:
-    """Recursively merge overlay into base, co-producing provenance (ADR 0037).
+    """Recursively merge overlay into base, co-producing provenance and override trail (ADR 0037, 0056).
 
     Uniform overwrite: type conflicts replace wholesale and never raise;
     validation downstream is the refusal locus. Lists replace wholesale with no
@@ -59,16 +65,34 @@ def _deep_merge(
                 target = {}
                 base[key] = target
                 _ = provenance.pop(path, None)
-            _deep_merge(target, cast("Mapping[str, object]", incoming), source_name, provenance, path)
+                _ = shadowed.pop(path, None)
+            _deep_merge(
+                target,
+                cast("Mapping[str, object]", incoming),
+                source_name,
+                provenance,
+                shadowed,
+                path,
+            )
         else:
+            previous = provenance.get(path)
+            if previous is not None:
+                shadowed.setdefault(path, []).append(previous)
             base[key] = incoming
             provenance[path] = source_name
-            _purge_descendants(provenance, path)
+            _purge_descendants(provenance, shadowed, path)
 
 
-def _purge_descendants(provenance: dict[str, str], path: str) -> None:
-    """Drop stale provenance entries for a subtree replaced by a leaf (ADR 0037)."""
+def _purge_descendants(
+    provenance: dict[str, str],
+    shadowed: dict[str, list[str]],
+    path: str,
+) -> None:
+    """Drop stale provenance and shadowed entries for a subtree replaced by a leaf (ADR 0037, 0056)."""
     prefix = f"{path}."
-    stale = [key for key in provenance if key.startswith(prefix)]
-    for key in stale:
+    stale_provenance = [key for key in provenance if key.startswith(prefix)]
+    for key in stale_provenance:
         del provenance[key]
+    stale_shadowed = [key for key in shadowed if key.startswith(prefix)]
+    for key in stale_shadowed:
+        del shadowed[key]

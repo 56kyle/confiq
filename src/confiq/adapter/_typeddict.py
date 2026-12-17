@@ -24,12 +24,7 @@ class TypedDictAdapter(SchemaAdapter[T]):
 
     field_metadata() reads Annotated metadata via get_type_hints(include_extras=True).
     validate() returns the validated dict via a TypeAdapter cached on the instance (§4.5).
-    masks_secrets is False: a TypedDict resolves to a plain dict with nowhere to hang a
-    masked repr (ADR 0033/0039).
     """
-
-    masks_secrets: bool = False
-    kind: str = "TypedDict"
 
     def __init__(self, schema: type[T]) -> None:
         self._schema = schema

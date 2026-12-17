@@ -111,19 +111,6 @@ def test_validate_with_invalid_data_raises_validation_error(
         adapter.validate({"value": "not-an-int", "nested": {"host": "localhost"}})
 
 
-@pytest.mark.parametrize(
-    ("adapter", "expected"),
-    [
-        pytest.param(PydanticAdapter(PydanticSchema), True, id="pydantic"),
-        pytest.param(DataclassAdapter(DataclassSchema), True, id="stdlib dataclass"),
-        pytest.param(TypedDictAdapter(TypedDictSchema), False, id="TypedDict"),
-        pytest.param(SchemalessAdapter(), False, id="schemaless"),
-    ],
-)
-def test_masks_secrets(adapter: SchemaAdapter[object], expected: bool) -> None:
-    assert adapter.masks_secrets is expected
-
-
 class PlainTypingTypedDict(TypedDict):
     value: int
 
@@ -139,16 +126,3 @@ def test_typeddict_adapter_with_plain_typing_typeddict_at_312_constructs() -> No
     adapter = TypedDictAdapter(PlainTypingTypedDict)
 
     assert adapter.validate({"value": 1}) == {"value": 1}
-
-
-@pytest.mark.parametrize(
-    ("adapter", "expected"),
-    [
-        pytest.param(PydanticAdapter(PydanticSchema), "pydantic", id="pydantic"),
-        pytest.param(DataclassAdapter(DataclassSchema), "stdlib dataclass", id="stdlib dataclass"),
-        pytest.param(TypedDictAdapter(TypedDictSchema), "TypedDict", id="TypedDict"),
-        pytest.param(SchemalessAdapter(), "schemaless", id="schemaless"),
-    ],
-)
-def test_kind(adapter: SchemaAdapter[object], expected: str) -> None:
-    assert adapter.kind == expected

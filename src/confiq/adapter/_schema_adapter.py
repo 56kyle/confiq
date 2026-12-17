@@ -15,9 +15,6 @@ from confiq._types import T
 class SchemaAdapter(Protocol[T]):
     """Defines an adapter between the resolver and a supported schema kind."""
 
-    masks_secrets: bool
-    kind: str
-
     def field_metadata(self) -> FieldAnnotations:
         """Returns the schema's path table: dotted path -> Annotated extras (ADR 0026).
 

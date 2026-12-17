@@ -4,6 +4,10 @@ date: 2026-07-13
 ---
 # Resolver Retains the `ResolvedSnapshot` at the Color-Agnostic Seam; `explain()` Deferred
 
+> **Completed by ADR 0056.** The deferred observability surface (`explain()` / `explain_async()`,
+> `Explanation[T]`, `FieldOrigin`, override trails, and automatic secret masking) is now specified
+> in ADR 0056 as a projection over the seam retained here.
+
 ## Context and Problem Statement
 
 design_d §14.2 #4 leaves resolution observability open: an `explain()`-style dump (the merged

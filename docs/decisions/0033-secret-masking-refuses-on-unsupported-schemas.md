@@ -1,13 +1,18 @@
 ---
-status: accepted
+status: superseded
 date: 2026-06-12
 amended-by: "0039"
+superseded-by: "0055"
 ---
 # Secret Masking Refuses on Schema Kinds That Cannot Honor It
 
-> **Amended by ADR 0039.** This ADR set the *principle* (refuse `secret=True` on a kind that
-> cannot mask) but left the *locus* open; ADR 0039 pins it — the refusal is adapter-owned via a
-> `masks_secrets`/`kind` protocol and raises a dedicated `SecretMaskingError(SchemaError)`.
+> **Superseded by ADR 0055.** `ConfigField(secret=True)` and its refusal machinery are retired in
+> favor of Pydantic's native value-level `SecretStr` / `SecretBytes` / `Secret[T]` types, which mask
+> `repr()`, `str()`, and serialization (`model_dump()`, `model_dump_json()`, `asdict()`) across all
+> schema kinds — including `TypedDict` — with zero monkeypatching. ADR 0033's core principle ("never
+> silently provide a weaker secret guarantee than the user believes they have") stands; ADR 0055
+> delivers it without a `ConfigField.secret` flag. The historical reasoning below is retained for
+> the record.
 
 ## Context and Problem Statement
 

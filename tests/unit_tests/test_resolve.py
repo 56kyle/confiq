@@ -9,8 +9,8 @@ import pytest
 from confiq import MemorySource
 from confiq._field import ConfigField
 from confiq._resolve import _apply_parsers
-from confiq._resolve import _assert_no_async_sources
 from confiq._resolve import _filter_by_profile
+from confiq._resolve import assert_no_async_sources
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
 
@@ -109,18 +109,18 @@ def test__apply_parsers_with_raising_parser_raises_validation_error_with_provena
     assert isinstance(error.original, ValueError)
 
 
-def test__assert_no_async_sources_with_sync_sources_passes_silently() -> None:
-    _assert_no_async_sources([MemorySource({}, name="a"), _DualSource()])
+def test_assert_no_async_sources_with_sync_sources_passes_silently() -> None:
+    assert_no_async_sources([MemorySource({}, name="a"), _DualSource()])
 
 
-def test__assert_no_async_sources_with_async_only_source_raises_naming_source_and_load_async() -> None:
+def test_assert_no_async_sources_with_async_only_source_raises_naming_source_and_load_async() -> None:
     with pytest.raises(ConfiqError) as exc_info:
-        _assert_no_async_sources([_AsyncOnlySource(name="vault")])
+        assert_no_async_sources([_AsyncOnlySource(name="vault")])
 
     message = str(exc_info.value)
     assert "vault" in message
     assert "load_async" in message
 
 
-def test__assert_no_async_sources_with_dual_source_does_not_raise() -> None:
-    _assert_no_async_sources([_DualSource(name="dual")])
+def test_assert_no_async_sources_with_dual_source_does_not_raise() -> None:
+    assert_no_async_sources([_DualSource(name="dual")])

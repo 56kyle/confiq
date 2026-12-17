@@ -21,9 +21,6 @@ class DataclassAdapter(SchemaAdapter[T]):
     confined to this adapter. validate() uses a TypeAdapter cached on the instance (§4.5).
     """
 
-    masks_secrets: bool = True
-    kind: str = "stdlib dataclass"
-
     def __init__(self, schema: type[T]) -> None:
         self._schema = schema
         self._type_adapter = TypeAdapter(schema)

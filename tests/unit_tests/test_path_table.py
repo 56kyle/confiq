@@ -10,10 +10,23 @@ from typing import Optional
 import pytest
 import typing_extensions
 from pydantic import BaseModel
+from pydantic import Secret
+from pydantic import SecretBytes
+from pydantic import SecretStr
 
 from confiq._field import ConfigField
 from confiq.adapter._path_table import build_path_table
+from confiq.adapter._path_table import is_secret_value
+from confiq.adapter._path_table import iter_nested_schemas
+from confiq.adapter._path_table import secret_paths
 from confiq.exceptions import SchemaError
+
+
+def _strip(value: str) -> str:
+    return value.strip()
+
+
+_TOKEN_FIELD = ConfigField(parser=_strip)
 
 
 if TYPE_CHECKING:
@@ -28,7 +41,7 @@ class PydanticEndpoint(BaseModel):
 class PydanticSettings(BaseModel):
     debug: bool
     database: PydanticEndpoint
-    token: Annotated[str, ConfigField(secret=True)]
+    token: Annotated[str, _TOKEN_FIELD]
     replicas: list[PydanticEndpoint]
     fallback: Optional[PydanticEndpoint]
 
@@ -43,7 +56,7 @@ class DataclassEndpoint:
 class DataclassSettings:
     debug: bool
     database: DataclassEndpoint
-    token: Annotated[str, ConfigField(secret=True)]
+    token: Annotated[str, _TOKEN_FIELD]
     replicas: list[DataclassEndpoint]
     fallback: Optional[DataclassEndpoint]
 
@@ -56,7 +69,7 @@ class TypedDictEndpoint(typing_extensions.TypedDict):
 class TypedDictSettings(typing_extensions.TypedDict):
     debug: bool
     database: TypedDictEndpoint
-    token: Annotated[str, ConfigField(secret=True)]
+    token: Annotated[str, _TOKEN_FIELD]
     replicas: list[TypedDictEndpoint]
     fallback: Optional[TypedDictEndpoint]
 
@@ -103,7 +116,7 @@ def test_build_path_table_leaf_is_recoverable_by_prefix() -> None:
 def test_build_path_table_captures_config_field_extra(schema: type[object]) -> None:
     table = build_path_table(schema)
 
-    assert _config_fields(table["token"]) == [ConfigField(secret=True)]
+    assert _config_fields(table["token"]) == [_TOKEN_FIELD]
 
 
 @pytest.mark.parametrize("schema", ALL_KINDS)
@@ -165,14 +178,14 @@ def test_build_path_table_with_not_required_nested_schema_recurses() -> None:
 
 
 class MixedWrapSettings(typing_extensions.TypedDict):
-    not_required_then_annotated: typing_extensions.NotRequired[Annotated[int, ConfigField(secret=True)]]
+    not_required_then_annotated: typing_extensions.NotRequired[Annotated[int, _TOKEN_FIELD]]
     annotated_then_not_required: Annotated[typing_extensions.NotRequired[int], ConfigField()]
 
 
 @pytest.mark.parametrize(
     ("path", "expected"),
     [
-        pytest.param("not_required_then_annotated", ConfigField(secret=True), id="NotRequired[Annotated]"),
+        pytest.param("not_required_then_annotated", _TOKEN_FIELD, id="NotRequired[Annotated]"),
         pytest.param("annotated_then_not_required", ConfigField(), id="Annotated[NotRequired]"),
     ],
 )
@@ -203,3 +216,92 @@ def test_build_path_table_with_unresolvable_forward_ref_raises_schema_error(sche
         build_path_table(schema)
 
     assert not isinstance(exc_info.value, NameError)
+
+
+class _SecretNested(BaseModel):
+    password: SecretStr
+    raw_key: SecretBytes
+    pin: Secret[int]
+    optional_token: Optional[SecretStr] = None
+    plain: str = "visible"
+
+
+class _SecretPydanticRoot(BaseModel):
+    db: _SecretNested
+    api_key: Annotated[SecretStr, _TOKEN_FIELD]
+
+
+@dataclass
+class _SecretDataclassRoot:
+    db: _SecretNested
+    token: SecretStr | None = None
+
+
+class _SecretTypedDictRoot(typing_extensions.TypedDict):
+    token: typing_extensions.NotRequired[SecretStr]
+    pin: Secret[int]
+    plain: str
+
+
+def test_secret_paths_detects_all_pydantic_secret_variants_recursively() -> None:
+    found = secret_paths(_SecretPydanticRoot)
+
+    assert found == {"db.password", "db.raw_key", "db.pin", "db.optional_token", "api_key"}
+
+
+@pytest.mark.parametrize(
+    ("schema", "expected"),
+    [
+        pytest.param(
+            _SecretDataclassRoot,
+            {"db.password", "db.raw_key", "db.pin", "db.optional_token", "token"},
+            id="dataclass",
+        ),
+        pytest.param(_SecretTypedDictRoot, {"token", "pin"}, id="TypedDict"),
+    ],
+)
+def test_secret_paths_with_schema_kind(schema: type[object], expected: set[str]) -> None:
+    assert secret_paths(schema) == expected
+
+
+class _CustomNonSchema:
+    pass
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        pytest.param(None, id="schemaless"),
+        pytest.param(_CustomNonSchema, id="custom-non-builtin"),
+    ],
+)
+def test_secret_paths_with_non_builtin_returns_empty(schema: type[object] | None) -> None:
+    assert secret_paths(schema) == frozenset()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param(SecretStr("x"), True, id="SecretStr"),
+        pytest.param(SecretBytes(b"x"), True, id="SecretBytes"),
+        pytest.param(Secret(42), True, id="Secret-generic"),
+        pytest.param("plain", False, id="str"),
+        pytest.param(None, False, id="none"),
+    ],
+)
+def test_is_secret_value_with_axis(value: object, expected: bool) -> None:
+    assert is_secret_value(value) is expected
+
+
+@pytest.mark.parametrize(
+    ("schema", "expected"),
+    [
+        pytest.param(CrossFamilyRoot, [("mid", CrossFamilyMid), ("mid.leaf", CrossFamilyLeaf)], id="cross-family"),
+        pytest.param(PydanticSettings, [("database", PydanticEndpoint)], id="stops-at-collections-and-unions"),
+    ],
+)
+def test_iter_nested_schemas_with_schema(
+    schema: type[object],
+    expected: list[tuple[str, type[object]]],
+) -> None:
+    assert list(iter_nested_schemas(schema)) == expected

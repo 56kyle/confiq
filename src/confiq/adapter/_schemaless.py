@@ -14,12 +14,7 @@ class SchemalessAdapter:
 
     Deliberately asymmetric with the schema'd adapters — it holds no schema and takes no
     constructor argument — yet satisfies SchemaAdapter[SchemalessConfig] structurally.
-    masks_secrets is False, but with no fields the refusal is structurally unreachable
-    (ADR 0033/0038).
     """
-
-    masks_secrets: bool = False
-    kind: str = "schemaless"
 
     def field_metadata(self) -> FieldAnnotations:
         """Returns an empty path table; schemaless mode has no fixed fields (§7.4)."""

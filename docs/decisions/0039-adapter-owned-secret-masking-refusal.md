@@ -1,9 +1,16 @@
 ---
-status: accepted
+status: superseded
 date: 2026-07-07
 amends: "0033"
+superseded-by: "0055"
 ---
 # Adapter-Owned Secret-Masking Refusal with a Dedicated `SecretMaskingError`
+
+> **Superseded by ADR 0055.** `ConfigField.secret`, `SecretMaskingError`, `enforce_secret_masking()`,
+> and the `masks_secrets` / `kind` attributes on `SchemaAdapter` are retired. Secrets are declared
+> via Pydantic's native `SecretStr` / `SecretBytes` / `Secret[T]` types, which mask across all
+> schema kinds (including `TypedDict`) without adapter-level refusal. The historical reasoning below
+> is retained for the record.
 
 ## Context and Problem Statement
 

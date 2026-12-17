@@ -1,0 +1,273 @@
+"""Integration tests pinning `explain()` and `explain_async()` end to end (ADR 0055, 0056)."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+import pytest
+import typing_extensions
+from pydantic import BaseModel
+from pydantic import ConfigDict
+from pydantic import Secret
+from pydantic import SecretBytes
+from pydantic import SecretStr
+
+from confiq import EnvSource
+from confiq import Explanation
+from confiq import FieldOrigin
+from confiq import MemorySource
+from confiq import ResolutionSpec
+from confiq import SchemalessConfig
+from confiq import explain
+from confiq import explain_async
+from confiq._explain import SECRET_MASK
+from confiq.exceptions import ConfigValidationError
+from confiq.exceptions import ConfiqError
+
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from typing import Any
+
+
+class _Db(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    host: str = "localhost"
+    port: int = 5432
+    password: SecretStr = SecretStr("")
+
+
+class _Settings(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    db: _Db = _Db()
+    api_key: SecretStr | None = None
+    pin: Secret[int] = Secret(0)
+    raw: SecretBytes = SecretBytes(b"")
+
+
+class _ExtraAllowed(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="allow")
+
+    host: str
+
+
+@dataclass(frozen=True)
+class _DcSettings:
+    host: str
+    password: SecretStr
+
+
+class _TdSettings(typing_extensions.TypedDict):
+    host: str
+    password: SecretStr
+    optional_note: typing_extensions.NotRequired[str]
+
+
+class _AsyncSource:
+    def __init__(self, data: Mapping[str, Any], name: str = "async-src") -> None:
+        self._data = data
+        self._name = name
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def profile(self) -> str | None:
+        return None
+
+    async def fetch_async(self) -> Mapping[str, Any]:
+        return dict(self._data)
+
+
+def test_explain_records_winner_shadowed_trail_defaults_and_masks_secrets() -> None:
+    base = MemorySource({"db": {"host": "base-host", "port": 5432}}, name="file:base.toml")
+    local = MemorySource({"db": {"host": "local-host"}}, name="file:local.toml")
+    env = MemorySource(
+        {"db": {"host": "prod-host", "password": "super-secret-password"}, "pin": 9876, "raw": b"secret-bytes"},
+        name="env:APP",
+    )
+
+    result = explain(_Settings, [base, local, env])
+
+    assert isinstance(result, Explanation)
+    assert isinstance(result.value, _Settings)
+    assert result.value.db.host == "prod-host"
+    assert result.value.db.password.get_secret_value() == "super-secret-password"
+
+    by_path = {entry.path: entry for entry in result.entries}
+    assert by_path["db.host"] == FieldOrigin(
+        path="db.host",
+        value="prod-host",
+        source="env:APP",
+        shadowed=("file:base.toml", "file:local.toml"),
+        is_secret=False,
+    )
+    assert by_path["db.port"] == FieldOrigin(
+        path="db.port",
+        value=5432,
+        source="file:base.toml",
+        shadowed=(),
+        is_secret=False,
+    )
+    assert by_path["db.password"] == FieldOrigin(
+        path="db.password",
+        value=SECRET_MASK,
+        source="env:APP",
+        shadowed=(),
+        is_secret=True,
+    )
+    assert by_path["pin"].value == SECRET_MASK
+    assert by_path["pin"].is_secret is True
+    assert by_path["raw"].value == SECRET_MASK
+    assert by_path["raw"].is_secret is True
+    assert by_path["api_key"] == FieldOrigin(
+        path="api_key",
+        value=None,
+        source=None,
+        shadowed=(),
+        is_secret=True,
+    )
+
+    rendered = str(result)
+    assert "super-secret-password" not in rendered
+    assert "9876" not in rendered
+    assert "secret-bytes" not in rendered
+    assert "overriding file:base.toml, file:local.toml" in rendered
+    assert "<default>" in rendered
+
+
+def test_explain_accepts_resolution_spec_form() -> None:
+    spec = ResolutionSpec(_Settings, [MemorySource({"db": {"host": "spec-host"}}, name="mem")])
+
+    result = explain(spec)
+
+    assert result.value.db.host == "spec-host"
+    by_path = {entry.path: entry for entry in result.entries}
+    assert by_path["db.host"].source == "mem"
+    assert by_path["db.port"].source is None
+
+
+def test_explain_masks_secrets_for_dataclass_schema() -> None:
+    dc_result = explain(_DcSettings, [MemorySource({"host": "h", "password": "pw"}, name="mem")])
+
+    assert "pw" not in str(dc_result)
+    assert {entry.path for entry in dc_result.entries} == {"host", "password"}
+
+
+def test_explain_masks_secrets_for_typeddict_and_skips_omitted_not_required() -> None:
+    td_result = explain(_TdSettings, [MemorySource({"host": "h", "password": "pw"}, name="mem")])
+
+    assert "pw" not in str(td_result)
+    assert {entry.path for entry in td_result.entries} == {"host", "password"}
+
+
+def test_explain_includes_extra_allowed_fields() -> None:
+    allowed = explain(_ExtraAllowed, [MemorySource({"host": "h", "extra_flag": 42}, name="mem")])
+
+    assert {entry.path for entry in allowed.entries} == {"host", "extra_flag"}
+
+
+def test_explain_ignores_dropped_unknown_keys_including_method_names() -> None:
+    ignored = explain(_Db, [MemorySource({"host": "h", "unknown_key": 42, "model_dump": "x"}, name="mem")])
+
+    paths = {entry.path for entry in ignored.entries}
+    assert "unknown_key" not in paths
+    assert "model_dump" not in paths
+
+
+class _DictAndOptionalSchema(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    labels: dict[str, str]
+    fallback: _Db | None = None
+    secret_bag: Secret[dict[str, str]] = Secret({})
+
+
+def test_explain_suppresses_parent_entry_for_populated_dict_and_optional_model() -> None:
+    result = explain(
+        _DictAndOptionalSchema,
+        [MemorySource({"labels": {"env": "prod"}, "fallback": {"host": "backup"}}, name="mem")],
+    )
+
+    by_path = {entry.path: entry for entry in result.entries}
+    assert "labels" not in by_path
+    assert "fallback" not in by_path
+    assert by_path["labels.env"] == FieldOrigin(path="labels.env", value="prod", source="mem")
+    assert by_path["fallback.host"] == FieldOrigin(path="fallback.host", value="backup", source="mem")
+
+
+def test_explain_collapses_secret_mapping_without_leaking_keys() -> None:
+    result = explain(
+        _DictAndOptionalSchema,
+        [MemorySource({"labels": {"env": "prod"}, "secret_bag": {"api": "top-secret-token"}}, name="vault")],
+    )
+
+    by_path = {entry.path: entry for entry in result.entries}
+    assert "secret_bag.api" not in by_path
+    assert by_path["secret_bag"] == FieldOrigin(
+        path="secret_bag",
+        value=SECRET_MASK,
+        source="vault",
+        shadowed=(),
+        is_secret=True,
+    )
+    assert "top-secret-token" not in str(result)
+
+
+def test_explain_schemaless_with_env_aliases_returns_merged_entries(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgres://prod")
+    base = MemorySource({"database": {"url": "postgres://local"}}, name="file:base.toml")
+    env = EnvSource("APP", aliases={"database.url": "DATABASE_URL"})
+
+    result = explain(None, [base, env])
+
+    assert isinstance(result.value, SchemalessConfig)
+    assert result.value["database"]["url"] == "postgres://prod"
+    assert result.entries == (
+        FieldOrigin(
+            path="database.url",
+            value="postgres://prod",
+            source="env:APP",
+            shadowed=("file:base.toml",),
+            is_secret=False,
+        ),
+    )
+
+
+def test_explain_rejects_async_only_source_pointing_to_explain_async() -> None:
+    with pytest.raises(ConfiqError) as exc_info:
+        explain(_Db, [_AsyncSource({"host": "async-host"}, name="vault")])  # pyright: ignore[reportCallIssue, reportArgumentType]  # exercising sync rejection guard
+
+    message = str(exc_info.value)
+    assert "vault" in message
+    assert "explain_async()" in message
+
+
+def test_explain_async_resolves_mixed_sync_and_async_sources() -> None:
+    low = MemorySource({"db": {"host": "sync-host"}}, name="file:base.toml")
+    high = _AsyncSource({"db": {"host": "async-host", "password": "async-secret"}}, name="vault")
+
+    result = asyncio.run(explain_async(_Settings, [low, high]))
+
+    assert result.value.db.host == "async-host"
+    by_path = {entry.path: entry for entry in result.entries}
+    assert by_path["db.host"].source == "vault"
+    assert by_path["db.host"].shadowed == ("file:base.toml",)
+    assert by_path["db.password"].value == SECRET_MASK
+    assert "async-secret" not in str(result)
+
+
+def test_explain_propagates_validation_error_without_leaking_secret_input() -> None:
+    bad_input = "bad-pin-value"
+
+    with pytest.raises(ConfigValidationError) as exc_info:
+        explain(_Settings, [MemorySource({"pin": bad_input}, name="env:APP")])
+
+    assert exc_info.value.field_path == "pin"
+    assert exc_info.value.original is None
+    assert bad_input not in str(exc_info.value)

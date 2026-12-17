@@ -10,8 +10,11 @@ from typing import Generic
 from typing import cast
 from typing import overload
 
+from confiq._explain import Explanation
 from confiq._resolve import resolve
 from confiq._resolve import resolve_async
+from confiq._resolve import resolve_with_explanation
+from confiq._resolve import resolve_with_explanation_async
 from confiq._schemaless import SchemalessConfig
 from confiq._types import PluginList
 from confiq._types import T
@@ -169,6 +172,84 @@ async def load_async(
     """
     spec = _spec_from_args(schema, sources, profile, plugins)
     return await resolve_async(
+        spec.schema,
+        spec.sources,
+        profile=spec.profile,
+        plugins=spec.plugins,
+    )
+
+
+@overload
+def explain(spec: ResolutionSpec[T], /) -> Explanation[T]: ...
+@overload
+def explain(
+    schema: type[T],
+    sources: Sequence[SyncCapable],
+    *,
+    profile: str | None = None,
+    plugins: PluginList = (),
+) -> Explanation[T]: ...
+@overload
+def explain(
+    schema: None,
+    sources: Sequence[SyncCapable],
+    *,
+    profile: str | None = None,
+    plugins: PluginList = (),
+) -> Explanation[SchemalessConfig]: ...
+def explain(
+    schema: type[T] | ResolutionSpec[T] | None,
+    sources: Sequence[SyncCapable] | None = None,
+    *,
+    profile: str | None = None,
+    plugins: PluginList = (),
+) -> Explanation[T | SchemalessConfig]:
+    """Synchronous resolution observability entry point (design_d §7.5, ADR 0056).
+
+    Mirrors load() and returns a frozen Explanation[T] pairing the validated value with
+    per-leaf origin, shadowed override trail, and automatic Secret* masking.
+    """
+    spec = _spec_from_args(schema, sources, profile, plugins)
+    return resolve_with_explanation(
+        spec.schema,
+        cast("Sequence[SyncCapable]", spec.sources),
+        profile=spec.profile,
+        plugins=spec.plugins,
+    )
+
+
+@overload
+async def explain_async(spec: ResolutionSpec[T], /) -> Explanation[T]: ...
+@overload
+async def explain_async(
+    schema: type[T],
+    sources: Sequence[Source],
+    *,
+    profile: str | None = None,
+    plugins: PluginList = (),
+) -> Explanation[T]: ...
+@overload
+async def explain_async(
+    schema: None,
+    sources: Sequence[Source],
+    *,
+    profile: str | None = None,
+    plugins: PluginList = (),
+) -> Explanation[SchemalessConfig]: ...
+async def explain_async(
+    schema: type[T] | ResolutionSpec[T] | None,
+    sources: Sequence[Source] | None = None,
+    *,
+    profile: str | None = None,
+    plugins: PluginList = (),
+) -> Explanation[T | SchemalessConfig]:
+    """Asynchronous resolution observability entry point (design_d §7.5, ADR 0056).
+
+    Mirrors load_async() and returns a frozen Explanation[T] pairing the validated value with
+    per-leaf origin, shadowed override trail, and automatic Secret* masking.
+    """
+    spec = _spec_from_args(schema, sources, profile, plugins)
+    return await resolve_with_explanation_async(
         spec.schema,
         spec.sources,
         profile=spec.profile,
