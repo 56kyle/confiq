@@ -104,13 +104,14 @@ def test_override_is_validated_once_per_install(monkeypatch: pytest.MonkeyPatch)
     lazy = _bound_lazy()
     config = lazy.value
     calls: list[Mapping[str, Any]] = []
-    original = lazy._adapter.validate  # pyright: ignore[reportOptionalMemberAccess]
+    assert lazy._state is not None
+    original = lazy._state.adapter.validate
 
     def _counting(data: Mapping[str, Any]) -> AppConfig:
         calls.append(data)
         return original(data)  # pyright: ignore[reportAny]
 
-    monkeypatch.setattr(lazy._adapter, "validate", _counting)
+    monkeypatch.setattr(lazy._state.adapter, "validate", _counting)
 
     with override({"database": {"host": "overridden-host"}}):
         _ = config.database.host
@@ -143,11 +144,12 @@ def test_reset_clears_the_cache_and_reverts_to_not_bound() -> None:
 
     with override({"database": {"host": "overridden-host"}}):
         _ = config.database.host
-    assert lazy._cache
+    assert lazy._state is not None
+    assert lazy._state.override_cache
 
     lazy.reset()
 
-    assert lazy._cache == {}
+    assert lazy._state is None
     with pytest.raises(AttributeError, match=re.escape(_NOT_BOUND_MESSAGE)):
         _ = config.name
 

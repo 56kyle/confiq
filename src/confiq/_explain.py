@@ -12,6 +12,7 @@ from typing import TypeVar
 from typing import cast
 
 from pydantic import BaseModel
+from typing_extensions import override
 
 from confiq.adapter._path_table import is_secret_value
 from confiq.adapter._path_table import leaf_paths
@@ -48,6 +49,7 @@ class Explanation(Generic[_T_co]):
     value: _T_co
     entries: tuple[FieldOrigin, ...]
 
+    @override
     def __str__(self) -> str:
         """Render each leaf on one line with its value, winning source (or default), and shadowed trail."""
         return "\n".join(_format_entry(entry) for entry in self.entries)
@@ -77,15 +79,15 @@ def build_explanation(
 
     provenance_keys = set(snapshot.provenance)
     candidate_paths = _resolved_candidate_paths(leaf_paths(metadata), provenance_keys, secrets)
-    entries_list: list[FieldOrigin] = []
+    resolved_entries: list[FieldOrigin] = []
     for path in candidate_paths:
         present, resolved = _read_resolved_path(value, path.split("."))
         if not present:
             continue
         is_secret = path in secrets or is_secret_value(resolved)
         display_value: object = _mask_if_secret(resolved, is_secret=is_secret)
-        source, shadowed = _origin_for(path, snapshot, is_secret=is_secret)
-        entries_list.append(
+        source, shadowed = _resolve_leaf_origin(path, snapshot, is_secret=is_secret)
+        resolved_entries.append(
             FieldOrigin(
                 path=path,
                 value=display_value,
@@ -94,7 +96,7 @@ def build_explanation(
                 is_secret=is_secret,
             ),
         )
-    return Explanation(value=value, entries=tuple(entries_list))
+    return Explanation(value=value, entries=tuple(resolved_entries))
 
 
 def _resolved_candidate_paths(
@@ -113,7 +115,7 @@ def _resolved_candidate_paths(
     return sorted(candidates)
 
 
-def _origin_for(
+def _resolve_leaf_origin(
     path: str,
     snapshot: ResolvedSnapshot,
     *,
@@ -141,7 +143,7 @@ def _schemaless_entry(path: str, snapshot: ResolvedSnapshot) -> FieldOrigin:
     )
 
 
-def _read_resolved_path(root: object, parts: Sequence[str]) -> tuple[bool, object]:
+def _read_resolved_path(root: object, segments: Sequence[str]) -> tuple[bool, object]:
     """Read a dotted path across declared model/dataclass fields, mappings, or instance attributes.
 
     Restricts lookup on BaseModel and dataclass instances to declared fields (plus BaseModel
@@ -149,34 +151,34 @@ def _read_resolved_path(root: object, parts: Sequence[str]) -> tuple[bool, objec
     never resolve to bound methods.
     """
     current: object = root
-    for part in parts:
-        found, current = _step_resolved_segment(current, part)
+    for segment in segments:
+        found, current = _read_segment(current, segment)
         if not found:
             return False, None
     return True, current
 
 
-def _step_resolved_segment(current: object, part: str) -> tuple[bool, object]:
+def _read_segment(current: object, segment: str) -> tuple[bool, object]:
     if isinstance(current, Mapping):
         mapping = cast("Mapping[str, object]", current)
-        if part not in mapping:
+        if segment not in mapping:
             return False, None
-        return True, mapping[part]
+        return True, mapping[segment]
     if isinstance(current, BaseModel):
-        if part in type(current).model_fields:
-            return True, cast("object", getattr(current, part))
+        if segment in type(current).model_fields:
+            return True, cast("object", getattr(current, segment))
         extras = current.model_extra
-        if extras is not None and part in extras:
-            return True, cast("object", extras[part])
+        if extras is not None and segment in extras:
+            return True, cast("object", extras[segment])
         return False, None
     if dataclasses.is_dataclass(current) and not isinstance(current, type):
-        field_names = {f.name for f in dataclasses.fields(current)}
-        if part in field_names:
-            return True, cast("object", getattr(current, part))
+        field_names = {dataclass_field.name for dataclass_field in dataclasses.fields(current)}
+        if segment in field_names:
+            return True, cast("object", getattr(current, segment))
         return False, None
-    instance_dict = getattr(current, "__dict__", None)
-    if isinstance(instance_dict, dict) and part in instance_dict:
-        return True, cast("object", instance_dict[part])
+    instance_attributes = getattr(current, "__dict__", None)
+    if isinstance(instance_attributes, dict) and segment in instance_attributes:
+        return True, cast("object", instance_attributes[segment])
     return False, None
 
 
