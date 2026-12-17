@@ -42,7 +42,7 @@ _OVERRIDE_SOURCE_NAME = "override"
 
 
 class _UnboundConfigError(AttributeError):
-    """Raised on dereference of an unbound LazyConfig proxy (design_d §8.4).
+    """Raised on dereference of an unbound LazyConfig proxy (design.md §8.4).
 
     Subclasses AttributeError so that hasattr()/getattr()-with-default probes on an
     unbound proxy degrade normally, while a direct value read still raises loudly.
@@ -90,7 +90,7 @@ class _BoundState(Generic[T]):
 
 
 class LazyConfig(Generic[T]):
-    """Opt-in lazy proxy for ambient config access (design_d §8.4).
+    """Opt-in lazy proxy for ambient config access (design.md §8.4).
 
     Usage::
 

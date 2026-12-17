@@ -1,4 +1,4 @@
-"""ClickSource: reads explicitly-set Click parameters as raw bindings (design_d §10.3, ADR 0027, 0058)."""
+"""ClickSource: reads explicitly-set Click parameters as raw bindings (design.md §10.3, ADR 0027, 0058)."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Module defining an argparse-backed binding source (design_d §10.3, ADR 0027)."""
+"""Module defining an argparse-backed binding source (design.md §10.3, ADR 0027)."""
 
 from __future__ import annotations
 

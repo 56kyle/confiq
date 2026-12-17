@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 
 class EnvSource:
-    """Maps PREFIX__NESTED__KEY env vars to nested config paths (design_d §5.4, ADR 0048).
+    """Maps PREFIX__NESTED__KEY env vars to nested config paths (design.md §5.4, ADR 0048).
 
     Values are raw strings; coercion via ConfigField.parser happens in resolver step 5. An
     aliases map reads a specifically-named var into a declared config path, winning over the

@@ -11,11 +11,11 @@ if TYPE_CHECKING:
 
 
 class ConfiqError(Exception):
-    """Base exception for all runtime configuration errors raised by confiq (design_d §13)."""
+    """Base exception for all runtime configuration errors raised by confiq (design.md §13)."""
 
 
 class SourceError(ConfiqError):
-    """A configuration source failed to fetch or decode its backing input (design_d §5.7, §13)."""
+    """A configuration source failed to fetch or decode its backing input (design.md §5.7, §13)."""
 
     def __init__(self, source_name: str, message: str) -> None:
         self.source_name = source_name

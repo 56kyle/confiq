@@ -33,7 +33,7 @@ _REMOTE_BACKENDS: dict[str, tuple[str, str]] = {
 
 
 class FileSource:
-    """Reads a local or remote file and parses it via a Loader (design_d §5.3-5.4).
+    """Reads a local or remote file and parses it via a Loader (design.md §5.3-5.4).
 
     Local paths use stdlib pathlib; remote URIs (multi-character scheme) delegate
     to fsspec (confiq[remote]), with cloud backends routed to their extra. If loader

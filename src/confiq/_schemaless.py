@@ -9,7 +9,7 @@ from typing import cast
 
 
 class SchemalessConfig(Mapping[str, Any]):
-    """Read-only mapping that wraps nested mappings recursively (design_d §7.4)."""
+    """Read-only mapping that wraps nested mappings recursively (design.md §7.4)."""
 
     def __init__(self, data: Mapping[str, Any]) -> None:
         self._data = data

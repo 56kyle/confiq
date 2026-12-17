@@ -33,7 +33,7 @@ _ASYNC_SUBSCRIBER_MESSAGE = (
 
 
 class ConfigHandle(Generic[T]):
-    """Holds a ResolutionSpec and recomputes it on reload() (design_d §8.2).
+    """Holds a ResolutionSpec and recomputes it on reload() (design.md §8.2).
 
     Requires a recursively frozen schema — the lock-free read guarantee (§9.1)
     depends on snapshots and their nested config structs being immutable. Raises

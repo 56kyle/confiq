@@ -26,7 +26,7 @@ class ReentrancyGuard:
 
     A plain non-reentrant lock cannot distinguish reentry from genuine
     cross-thread contention; both surface as the same RuntimeError. This is
-    acceptable under the infrequent, deliberate reload contract (design_d §9.2).
+    acceptable under the infrequent, deliberate reload contract (design.md §9.2).
     """
 
     def __init__(self) -> None:

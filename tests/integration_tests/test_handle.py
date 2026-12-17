@@ -3,7 +3,7 @@
 These drive real load()/load_async() cycles through the assembled resolver. A test-local
 mutable source stands in for a live backing store (MemorySource deep-copies at construction,
 so it cannot change between reloads); frozen schemas satisfy the immutable-snapshot contract
-that the lock-free read depends on (design_d §8-9). Async paths run via asyncio.run inside
+that the lock-free read depends on (design.md §8-9). Async paths run via asyncio.run inside
 sync tests, matching the repo convention (no pytest-asyncio).
 """
 

@@ -33,7 +33,7 @@ _SPEC_WITH_SOURCE_NAME = "spec_with"
 
 @dataclass(frozen=True)
 class ResolutionSpec(Generic[T]):
-    """Immutable bundle of everything needed to resolve a configuration (design_d §7.1).
+    """Immutable bundle of everything needed to resolve a configuration (design.md §7.1).
 
     ``sources`` is accepted as any Sequence and stored immutably as a tuple (coerced in
     ``__post_init__``) so the frozen spec cannot be mutated through a shared list.
@@ -70,7 +70,7 @@ class ResolutionSpec(Generic[T]):
 def spec_with(spec: ResolutionSpec[T], overrides: Mapping[str, Any]) -> ResolutionSpec[T]:
     """Return a new spec with a MemorySource(overrides) appended at highest precedence.
 
-    The "splice one key into an existing source list" operation (design_d §11.2,
+    The "splice one key into an existing source list" operation (design.md §11.2,
     ADR 0028) as explicit data flow; pytest-confiq's layering helpers are sugar over
     this.
     """
@@ -102,7 +102,7 @@ def load(
     profile: str | None = None,
     plugins: Plugins = (),
 ) -> T | SchemalessConfig:
-    """Synchronous load entry point (design_d §7.2).
+    """Synchronous load entry point (design.md §7.2).
 
     Accepts a ResolutionSpec as the sole argument, or the convenience form
     (schema, sources, *, profile, plugins).  Raises ConfiqError if any source
@@ -124,7 +124,7 @@ def _spec_from_args(
     profile: str | None,
     plugins: Plugins,
 ) -> ResolutionSpec[T]:
-    """Build the ResolutionSpec for either load entry point (design_d §7.1).
+    """Build the ResolutionSpec for either load entry point (design.md §7.1).
 
     The spec form takes the spec alone; the convenience form requires sources. This is the
     color-agnostic dispatch shared by load() and load_async(); the async-only rejection lives
@@ -167,7 +167,7 @@ async def load_async(
     profile: str | None = None,
     plugins: Plugins = (),
 ) -> T | SchemalessConfig:
-    """Asynchronous load entry point (design_d §7.3).
+    """Asynchronous load entry point (design.md §7.3).
 
     Accepts a ResolutionSpec as the sole argument, or the convenience form
     (schema, sources, *, profile, plugins).  Drives AsyncSources natively
@@ -209,7 +209,7 @@ def explain(
     profile: str | None = None,
     plugins: Plugins = (),
 ) -> Explanation[T | SchemalessConfig]:
-    """Synchronous resolution observability entry point (design_d §7.5, ADR 0056).
+    """Synchronous resolution observability entry point (design.md §7.5, ADR 0056).
 
     Mirrors load() and returns a frozen Explanation[T] pairing the validated value with
     per-leaf origin, shadowed override trail, and automatic Secret* masking.
@@ -248,7 +248,7 @@ async def explain_async(
     profile: str | None = None,
     plugins: Plugins = (),
 ) -> Explanation[T | SchemalessConfig]:
-    """Asynchronous resolution observability entry point (design_d §7.5, ADR 0056).
+    """Asynchronous resolution observability entry point (design.md §7.5, ADR 0056).
 
     Mirrors load_async() and returns a frozen Explanation[T] pairing the validated value with
     per-leaf origin, shadowed override trail, and automatic Secret* masking.

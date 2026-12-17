@@ -45,7 +45,7 @@ class AsyncSource(Source, Protocol):
 
 @dataclass(frozen=True)
 class RawBinding:
-    """A raw CLI parameter awaiting path resolution: external name, value, marker (design_d §6.5, ADR 0049).
+    """A raw CLI parameter awaiting path resolution: external name, value, marker (design.md §6.5, ADR 0049).
 
     bind is the explicit binding marker. ConfigBind(path) forces a config path,
     ConfigBind(None) opts the parameter out, and None means no marker at all — the resolver

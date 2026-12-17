@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 class DataclassAdapter(SchemaAdapter[T]):
-    """SchemaAdapter for stdlib @dataclass types (design_d §4.4).
+    """SchemaAdapter for stdlib @dataclass types (design.md §4.4).
 
     field_metadata() reads Annotated metadata via get_type_hints(include_extras=True).
     This carries PEP 563 / forward-reference fragility; it is accepted because it is

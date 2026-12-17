@@ -1,12 +1,12 @@
-# `confiq` — Design Specification (`design_d`)
+# `confiq` — Design Specification
 
 > A configuration library for Python that treats configuration as an immutable, typed
 > value computed from an explicit, ordered list of sources — and treats the command line
 > and the test suite as first-class parts of that computation rather than afterthoughts.
 
-This is a complete, standalone specification. It supersedes `design_c.md`. Decision
-rationale lives in the ADRs under `docs/decisions/`. A small number of signature-level
-choices are marked **(provisional)** and collected in §14; everything else is settled.
+This document is the standalone design specification for `confiq`. Decision rationale lives
+in the ADRs under [`docs/decisions/`](decisions/). All signature and scope questions in §14
+are resolved.
 
 ---
 
@@ -956,9 +956,9 @@ Two requirements fall back onto the core so the plugin stays thin: `MemorySource
 `override()` must be ergonomic, and `spec_with` must make splicing or overriding a single
 key in an existing source list one call. (ADR 0028, amending ADR 0016.)
 
-### 11.3 Testing code that uses `lazy_config`
+### 11.3 Testing code that uses `LazyConfig`
 
-`lazy_config` (§8.4) reintroduces a process-global value — the situation that makes
+`LazyConfig` (§8.4) reintroduces a process-global value — the situation that makes
 `pytest-django` necessary — so code that reads the ambient `config` needs lifecycle handling in
 tests. Two design choices make this nearly free rather than a second isolation system:
 
@@ -976,7 +976,7 @@ tests. Two design choices make this nearly free rather than a second isolation s
   establish it via the `config` fixture / `context.override()` (or, when they need a concrete
   bound base, `config_handle.bind(...)` with a `MemorySource` standing in for the CLI layer).
 
-The honest asterisk: testing `lazy_config`-based code is still *less* trivial than the
+The honest asterisk: testing `LazyConfig`-based code is still *less* trivial than the
 value/accessor path — you establish ambient config through a fixture and rely on autouse
 isolation, rather than simply passing a value in. That is the inherent cost of ambient access,
 with a real upside: you can test code that reads the global *without* refactoring it to accept a
@@ -1017,9 +1017,8 @@ CLI frameworks (`[click]`, `[typer]`; `[cli]` for both), dotenv (`[dotenv]`), no
 filesystems (`[remote]`, fsspec), cloud SDKs (`[aws]`/`[gcp]`/`[vault]`), and the
 **live-reload layer** — `ConfigHandle`, its notification machinery, and `blinker` — behind
 `[reload]`. A user who only reads environment variables installs nothing but the core, and the
-load-once majority never pays for reload. (This corrects `design_c`'s treatment of
-`typer`/`python-dotenv` as mandatory; local file reading uses the stdlib, so fsspec is needed
-only for remote URIs.)
+load-once majority never pays for reload. Local file reading uses the stdlib, so `fsspec` is
+needed only for remote URIs.
 
 ---
 
@@ -1088,10 +1087,10 @@ parameter is gone (§9.3) — so they are no longer open.)
    keyword-only-`sources` alternative was declined as needlessly restrictive. `load_async`
    mirrors it. (The skeleton's positional-only `/` was a bug that forbade the
    `load(Settings, sources=[...])` form the examples rely on.)
-3. **`on_reload(fn)` passes `(old, new)` and returns a disconnect callable. — RESOLVED: kept.**
+3. **`on_reload(subscriber)` passes `(old, new)` and returns a disconnect callable. — RESOLVED: kept.**
    `old` earns its place — a diffing subscriber ("act only on what changed") needs it, and
    passing it is free since the handle holds it during the swap. The disconnect return suits
-   weak-referenced blinker subscribers better than returning `fn`. (ADR 0051 records the
+   weak-referenced blinker subscribers better than returning `subscriber`. (ADR 0051 records the
    surrounding reload reconciliations.)
 
 ### 14.2 Open scope questions

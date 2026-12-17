@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 
 class SchemalessAdapter:
-    """SchemaAdapter selected when schema=None (design_d §7.4).
+    """SchemaAdapter selected when schema=None (design.md §7.4).
 
     Deliberately asymmetric with the schema'd adapters — it holds no schema and takes no
     constructor argument — yet satisfies SchemaAdapter[SchemalessConfig] structurally.

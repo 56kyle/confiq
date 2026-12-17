@@ -1,4 +1,4 @@
-"""CLI parameter path routing marker (design_d §10.2, ADR 0027, 0058)."""
+"""CLI parameter path routing marker (design.md §10.2, ADR 0027, 0058)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class ConfigBind:
-    """Maps a CLI parameter to a dotted config path, or opts it out (design_d §10.2, ADR 0027).
+    """Maps a CLI parameter to a dotted config path, or opts it out (design.md §10.2, ADR 0027).
 
     Usage::
 

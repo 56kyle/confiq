@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 
 class MemorySource:
-    """In-process data source: the testing workhorse and the splice used by spec_with (design_d §5.4, §11.2)."""
+    """In-process data source: the testing workhorse and the splice used by spec_with (design.md §5.4, §11.2)."""
 
     def __init__(
         self,

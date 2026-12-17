@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 class PydanticAdapter(SchemaAdapter[T]):
-    """SchemaAdapter for pydantic BaseModel and pydantic dataclasses (design_d §4.4).
+    """SchemaAdapter for pydantic BaseModel and pydantic dataclasses (design.md §4.4).
 
     field_metadata() reads ConfigField from FieldInfo.metadata — the same view the
     pydantic validator uses, avoiding a second get_type_hints() call. validate() uses

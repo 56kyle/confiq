@@ -56,7 +56,7 @@ _EMPTY_SECRETS: frozenset[str] = frozenset()
 
 @dataclass(frozen=True)
 class ContributedEntry:
-    """A source paired with its fetched output, the fetch->bind boundary (design_d §6.5, ADR 0049).
+    """A source paired with its fetched output, the fetch->bind boundary (design.md §6.5, ADR 0049).
 
     data is the fetched config-path mapping for a normal source; None for a BindingSource,
     whose config-path contribution the bind step computes from its raw bindings. Binding needs
@@ -85,7 +85,7 @@ def resolve(
     profile: str | None = None,
     plugins: tuple[object, ...] = (),
 ) -> T | SchemalessConfig:
-    """Execute the sync resolver (design_d §6.2, ADR 0049).
+    """Execute the sync resolver (design.md §6.2, ADR 0049).
 
     Steps: profile filter -> fetch -> adapter -> bind -> merge+provenance -> coerce -> validate -> return.
     """
@@ -105,7 +105,7 @@ async def resolve_async(
 
     Only step 2 (fetch) differs by color: AsyncSources are awaited concurrently via
     asyncio.gather while sync sources run inline. Steps 3-7 run through _resolve_from_fetched
-    exactly as in resolve(), so the two colors cannot drift (design_d §9.4).
+    exactly as in resolve(), so the two colors cannot drift (design.md §9.4).
     """
     contributed = await _fetch_async(sources, profile)
     outcome = _resolve_from_fetched(schema, contributed, plugins)
@@ -346,7 +346,7 @@ def _insert_path(data: dict[str, Any], segments: Sequence[str], value: object) -
 
 
 def _filter_by_profile(sources: Sequence[_SourceT], profile: str | None) -> list[_SourceT]:
-    """Keep every source when profile is None; else drop only mismatched profiled sources (design_d §6.2 step 1)."""
+    """Keep every source when profile is None; else drop only mismatched profiled sources (design.md §6.2 step 1)."""
     if profile is None:
         return list(sources)
     return [source for source in sources if source.profile is None or source.profile == profile]
@@ -467,7 +467,7 @@ def assert_no_async_sources(
     alternative: str = "load_async()",
     action: str = "resolved",
 ) -> None:
-    """Refuse an async-only source in a sync entry point, naming it and its async alternative (design_d §13)."""
+    """Refuse an async-only source in a sync entry point, naming it and its async alternative (design.md §13)."""
     for source in sources:
         if isinstance(source, AsyncSource) and not isinstance(source, SyncSource):
             raise ConfiqError(

@@ -1,4 +1,4 @@
-"""TyperSource: reads explicitly-set Typer parameters as raw bindings (design_d §10.3, ADR 0054, 0058)."""
+"""TyperSource: reads explicitly-set Typer parameters as raw bindings (design.md §10.3, ADR 0054, 0058)."""
 
 from __future__ import annotations
 

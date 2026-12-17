@@ -24,7 +24,7 @@ _MIN_TYPING_TYPEDDICT_VERSION = (3, 12)
 
 
 class TypedDictAdapter(SchemaAdapter[T]):
-    """SchemaAdapter for TypedDict types (design_d §4.4).
+    """SchemaAdapter for TypedDict types (design.md §4.4).
 
     field_metadata() reads Annotated metadata via get_type_hints(include_extras=True).
     validate() returns the validated dict via a TypeAdapter cached on the instance (§4.5).
