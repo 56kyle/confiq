@@ -4,7 +4,7 @@ project = "Confiq"
 author = "Kyle Oliver"
 copyright = "2026, Kyle Oliver"  # noqa
 
-release = "0.0.0"
+release = "0.1.0"
 version = ".".join(release.split(".")[:2])
 
 extensions = [

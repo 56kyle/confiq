@@ -1,5 +1,7 @@
 # `confiq` — Proposed ADRs
 
+> **Historical note:** Every proposal below was finalized into an ADR under [`docs/decisions/`](decisions/) (`0021`–`0025`). ADR `0024` (`MergeMode`) was later retired by ADR `0036`, and `PluginList` (ADR `0023`) was renamed to `Plugins`. Kept for historical context only.
+
 Decisions to be written up as ADRs. Each gives the decision and what the ADR should capture.
 Numbering is placeholder; assign your own.
 
