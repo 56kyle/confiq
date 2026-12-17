@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from confiq.loader._json import JsonLoader
-from confiq.loader._loader import Loader
 from confiq.loader._toml import TomlLoader
 from confiq.loader._yaml import YamlLoader
+
+
+if TYPE_CHECKING:
+    from confiq.loader._loader import Loader
 
 
 _LOADER_CLASSES: tuple[type[Loader], ...] = (JsonLoader, TomlLoader, YamlLoader)

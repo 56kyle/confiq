@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
 from typing import Any
 from typing import cast
 
@@ -12,10 +13,13 @@ from confiq.adapter._kinds import is_pydantic_schema
 from confiq.adapter._kinds import is_stdlib_dataclass
 from confiq.adapter._kinds import is_typed_dict
 from confiq.adapter._pydantic import PydanticAdapter
-from confiq.adapter._schema_adapter import SchemaAdapter
 from confiq.adapter._schemaless import SchemalessAdapter
 from confiq.adapter._typeddict import TypedDictAdapter
 from confiq.exceptions import SchemaError
+
+
+if TYPE_CHECKING:
+    from confiq.adapter._schema_adapter import SchemaAdapter
 
 
 hookspec = pluggy.HookspecMarker("confiq")
@@ -56,9 +60,9 @@ def make_plugin_manager(extra_plugins: tuple[object, ...] = ()) -> pluggy.Plugin
     """
     manager = pluggy.PluginManager("confiq")
     manager.add_hookspecs(ConfiqSpec)
-    manager.register(_BuiltinAdapters())
+    _ = manager.register(_BuiltinAdapters())
     for plugin in extra_plugins:
-        manager.register(plugin)
+        _ = manager.register(plugin)
     return manager
 
 

@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Mapping
-from types import ModuleType
+from typing import TYPE_CHECKING
 from typing import Any
 
 from confiq._imports import import_optional
 from confiq.loader._loader import ensure_mapping
+
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from types import ModuleType
 
 
 class TomlLoader:

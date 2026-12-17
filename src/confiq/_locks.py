@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 import threading
-from types import TracebackType
+from typing import TYPE_CHECKING
 
 from typing_extensions import Self
+
+
+if TYPE_CHECKING:
+    from types import TracebackType
 
 
 _REENTRY_MESSAGE = (

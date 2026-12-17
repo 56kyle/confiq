@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 
-class ConfiqError(Exception): ...
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+
+class ConfiqError(Exception):
+    """Base exception for all runtime configuration errors raised by confiq (design_d §13)."""
 
 
 class SourceError(ConfiqError):
+    """A configuration source failed to fetch or decode its backing input (design_d §5.7, §13)."""
+
     def __init__(self, source_name: str, message: str) -> None:
         self.source_name = source_name
         super().__init__(f"{source_name}: {message}")
@@ -19,7 +26,8 @@ class SourceNotFoundError(SourceError):
     """A source's backing input is absent, distinct from malformed content (ADR 0040)."""
 
 
-class SchemaError(ConfiqError): ...
+class SchemaError(ConfiqError):
+    """A schema is unclaimed by any adapter, misconfigured, or violates a binding/frozen contract."""
 
 
 class AmbiguousBindingError(SchemaError):
@@ -74,6 +82,8 @@ def join_loc(loc: Sequence[str | int]) -> str:
 
 @dataclass(frozen=True)
 class ErrorContext:
+    """Field path and winning source names for one configuration failure (ADR 0025, 0029)."""
+
     field_path: str
     sources: Sequence[str]
 

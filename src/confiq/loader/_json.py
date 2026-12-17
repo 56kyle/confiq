@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from typing import TYPE_CHECKING
 from typing import Any
 
 from confiq.loader._loader import ensure_mapping
+
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 class JsonLoader:
