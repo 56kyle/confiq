@@ -8,6 +8,7 @@ repo convention (no pytest-asyncio).
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import copy
 import re
@@ -15,7 +16,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 from pydantic import BaseModel
+from pydantic import Secret
 
+from confiq import ArgparseSource
 from confiq import LazyConfig
 from confiq import MemorySource
 from confiq import ResolutionSpec
@@ -30,7 +33,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from typing import Any
 
-    from confiq.source._source import SyncSource
+    from confiq.source._source import SyncCapable
 
 
 class DbConfig(BaseModel):
@@ -49,8 +52,11 @@ _BASE_DATA: dict[str, Any] = {
 }
 
 
-def _base_spec(*, cli: SyncSource | None = None) -> ResolutionSpec[AppConfig]:
-    return ResolutionSpec(AppConfig, [MemorySource(_BASE_DATA)])
+def _base_spec(*, cli: SyncCapable | None = None) -> ResolutionSpec[AppConfig]:
+    sources: list[SyncCapable] = [MemorySource(_BASE_DATA)]
+    if cli is not None:
+        sources.append(cli)
+    return ResolutionSpec(AppConfig, sources)
 
 
 def _bound_lazy() -> LazyConfig[AppConfig]:
@@ -151,7 +157,7 @@ def test_failed_rebind_leaves_prior_bound_state_intact() -> None:
     bad_spec = ResolutionSpec(AppConfig, [MemorySource({"database": {"host": "x", "port": "nope"}, "name": "n"})])
     specs = [good_spec, bad_spec]
 
-    def _switching_builder(*, cli: SyncSource | None = None) -> ResolutionSpec[AppConfig]:
+    def _switching_builder(*, cli: SyncCapable | None = None) -> ResolutionSpec[AppConfig]:
         return specs.pop(0)
 
     lazy: LazyConfig[AppConfig] = LazyConfig(_switching_builder)
@@ -218,3 +224,45 @@ def test_copy_of_proxy_is_refused() -> None:
         copy.copy(bound)
     with pytest.raises(TypeError, match="not copyable"):
         copy.copy(unbound)
+
+
+def test_bind_accepts_a_binding_source_cli() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--database-host", dest="database_host", default=argparse.SUPPRESS)
+    namespace = parser.parse_args(["--database-host", "cli-host"])
+
+    lazy: LazyConfig[AppConfig] = LazyConfig(_base_spec)
+    lazy.bind(cli=ArgparseSource(namespace))
+
+    assert lazy.value.database.host == "cli-host"
+    assert lazy.value.database.port == 5432
+
+
+def test_deref_while_unbound_even_under_override_raises_not_bound_error() -> None:
+    config = LazyConfig(_base_spec).value
+
+    with override({"name": "overridden"}), pytest.raises(_UnboundConfigError, match=re.escape(_NOT_BOUND_MESSAGE)):
+        _ = config.name
+
+
+class _SecretAppConfig(BaseModel):
+    pin: Secret[int]
+
+
+def test_invalid_override_on_secret_field_withholds_raw_original_error() -> None:
+    def _secret_spec(*, cli: SyncCapable | None = None) -> ResolutionSpec[_SecretAppConfig]:
+        return ResolutionSpec(_SecretAppConfig, [MemorySource({"pin": 1234})])
+
+    lazy: LazyConfig[_SecretAppConfig] = LazyConfig(_secret_spec)
+    lazy.bind()
+    bad_input = "not-an-int-value"
+
+    with override({"pin": bad_input}), pytest.raises(ConfigValidationError) as exc_info:
+        _ = lazy.value.pin
+
+    error = exc_info.value
+    assert error.field_path == "pin"
+    assert error.sources == ("override",)
+    assert error.original is None
+    assert error.__cause__ is None
+    assert bad_input not in str(error)

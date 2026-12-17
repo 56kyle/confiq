@@ -1,8 +1,13 @@
 ---
 status: accepted
 date: 2026-07-14
+amended-by: "0057"
 ---
 # Async Reload Ships: `reload_async` In-Scope, Thin Shell Over `load_async`
+
+> **Amended by ADR 0057.** Adds `await ConfigHandle.create_async(spec)` so handles can be
+> constructed from specs containing `AsyncSource`s (or without blocking an event loop at startup),
+> completing the async handle lifecycle alongside `reload_async()`.
 
 ## Context and Problem Statement
 

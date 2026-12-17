@@ -17,19 +17,18 @@ from confiq._load import ResolutionSpec
 from confiq._load import load
 from confiq._merge import FetchedEntry
 from confiq._merge import merge_sources
+from confiq._resolve import error_may_expose_secret
 from confiq._types import T
+from confiq.adapter._path_table import secret_paths
 from confiq.adapter._schema_adapter import SchemaAdapter
 from confiq.context import current_override
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ErrorContext
 from confiq.exceptions import join_loc
-from confiq.source._source import SyncSource
+from confiq.source._source import SyncCapable
 
 
-_NOT_BOUND_MESSAGE = (
-    "LazyConfig is not bound: call bind() before dereferencing config, or enter a "
-    "context.override(...) scope."
-)
+_NOT_BOUND_MESSAGE = "LazyConfig is not bound: call bind() before dereferencing config."
 _BASE_SOURCE_NAME = "base"
 _OVERRIDE_SOURCE_NAME = "override"
 
@@ -69,6 +68,7 @@ class LazyConfig(Generic[T]):
         self._spec_builder: Callable[..., ResolutionSpec[T]] = spec_builder
         self._base: T | None = None
         self._adapter: SchemaAdapter[Any] | None = None
+        self._secrets: frozenset[str] = frozenset()
         self._base_mapping: dict[str, Any] = {}
         self._cache: dict[int, tuple[Mapping[str, Any], T]] = {}
         self._proxy: _LazyProxy[T] = _LazyProxy(self)
@@ -82,7 +82,7 @@ class LazyConfig(Generic[T]):
         """
         return cast("T", self._proxy)
 
-    def bind(self, *, cli: SyncSource | None = None) -> None:
+    def bind(self, *, cli: SyncCapable | None = None) -> None:
         """Resolve the base config value once, post-CLI-parse.
 
         Calls spec_builder(cli=cli) to build the ResolutionSpec, then runs
@@ -98,6 +98,7 @@ class LazyConfig(Generic[T]):
         adapter = resolve_schema_adapter(manager, spec.schema)
         mapping = cast("dict[str, Any]", TypeAdapter(spec.schema).dump_python(base))
         self._adapter = adapter
+        self._secrets = secret_paths(spec.schema)
         self._base_mapping = mapping
         self._cache.clear()
         self._base = base
@@ -106,6 +107,7 @@ class LazyConfig(Generic[T]):
         """Clear the bound base value (used by pytest-confiq between tests)."""
         self._base = None
         self._adapter = None
+        self._secrets = frozenset()
         self._base_mapping = {}
         self._cache.clear()
 
@@ -162,6 +164,8 @@ class LazyConfig(Generic[T]):
                 ErrorContext(field_path=join_loc(detail["loc"]), sources=(_OVERRIDE_SOURCE_NAME,))
                 for detail in exc.errors()
             )
+            if any(error_may_expose_secret(context.field_path, self._secrets) for context in contexts):
+                raise ConfigValidationError(contexts, original=None) from None
             raise ConfigValidationError(contexts, original=exc) from exc
 
 

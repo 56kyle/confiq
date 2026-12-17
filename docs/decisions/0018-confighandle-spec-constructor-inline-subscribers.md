@@ -2,16 +2,15 @@
 status: accepted
 date: 2026-06-06
 supersedes: "0012"
-amended-by: "0051"
+amended-by: "0051, 0057"
 ---
 # ConfigHandle Constructor Revision: Spec-Only, No Loop, Inline Subscribers
 
-> **Amended by ADR 0051** on three points reconciled when `ConfigHandle` was implemented at
-> Stage 8: `reload()`/`reload_async()` return `-> T` (not `-> None`); the frozen-schema
-> rejection raises `SchemaError` (not `ValueError`); and the async-subscriber refusal moves from
-> registration time (an unknowable condition) to a `reload()`-time `RuntimeError`. The
-> constructor shape below (spec-only, no loop, inline sync subscribers, `[reload]` extra,
-> construction-time frozen enforcement) stands unchanged.
+> **Amended by ADR 0051 and ADR 0057.** ADR 0051 reconciled `reload()`/`reload_async()` return
+> types (`-> T`), frozen-schema refusal (`SchemaError`), and `reload()`-time async-subscriber
+> refusal. ADR 0057 adds `await ConfigHandle.create_async(spec)` for async-source / non-blocking
+> construction and extends construction-time frozen enforcement recursively across nested schema
+> structs. The core spec-only, no-loop, inline-subscriber, `[reload]`-extra decisions below stand.
 
 ## Context and Problem Statement
 

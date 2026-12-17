@@ -2,8 +2,13 @@
 status: accepted
 date: 2026-07-14
 amends: "0018"
+amended-by: "0057"
 ---
 # Reload Reconciliation: Returns `T`, Refuses With `SchemaError`, Async-Subscriber Rule at `reload()`
+
+> **Amended by ADR 0057.** Extends construction-time frozen-schema enforcement from root-only to
+> recursive across nested schema structs, and adds `await ConfigHandle.create_async(spec)` for
+> async construction.
 
 ## Context and Problem Statement
 
