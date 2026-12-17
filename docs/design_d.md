@@ -69,8 +69,8 @@ decision rules — everything depends on the situation. Full rationale: ADR 0034
 4. **Refusal over degradation.** Never silently provide a weaker guarantee than the user
    believes they have. Where a promise cannot be kept, fail loudly at the earliest
    moment — and every refusal names a remediation path in its message (a "no" without a
-   "do this instead" is a bug). See §3 (secrets, ADR 0033), §7.2 (async rejection), §8.2
-   (frozen-schema requirement).
+   "do this instead" is a bug). See §7.2 (async rejection), §8.2 (recursive frozen-schema
+   requirement, ADR 0057), §10.2 (binding ambiguity).
 5. **Complexity is judged by inherence, not burden.** Complexity inherent to the problem
    (including the language environment) is simply the work, and is paid willingly;
    complexity that is an artifact of representation, false structure, or out-of-problem
@@ -111,32 +111,36 @@ annotation is honest; the type checker sees your exact type.
 Because the returned type is the one you declared, `confiq`'s guarantees form an explicit
 **gradient** rather than a constant. This is intentional:
 
-| Schema type | Access | Mutability | Secret-masked `repr` | Rich serialization |
+| Schema type | Access | Mutability | Secret masking¹ | Rich serialization |
 |---|---|---|---|---|
 | `BaseModel(frozen=True)` | attribute | immutable | full | full (`model_dump`) |
 | `BaseModel` (default) | attribute | mutable | full | full |
-| `@dataclass(frozen=True)` | attribute | immutable | invasive¹ | via `TypeAdapter` |
-| `@dataclass` | attribute | mutable | invasive¹ | via `TypeAdapter` |
-| `TypedDict` | subscript | mutable dict | refused at load² | already a dict |
-| schemaless | subscript | read-only `Mapping` | n/a³ | none |
+| `@dataclass(frozen=True)` | attribute | immutable | full | via `TypeAdapter` |
+| `@dataclass` | attribute | mutable | full | via `TypeAdapter` |
+| `TypedDict` | subscript | mutable dict | full | already a dict |
+| schemaless | subscript | read-only `Mapping` | n/a² | none |
 
-¹ Masking a secret on a stdlib dataclass requires `confiq` to generate a custom `__repr__`.
-² A `TypedDict` resolves to a plain dict with nowhere to hang a masked repr — so
-  `ConfigField(secret=True)` on a `TypedDict` field raises `SchemaError` at load rather
-  than silently not masking. A declared secret is a guarantee or an error, never a
-  decoration. (ADR 0033.)
-³ Schemaless mode has no fields and therefore no `ConfigField` at all; the question
-  cannot arise.
+¹ Secrets are declared using Pydantic's native value-level types (`pydantic.SecretStr`,
+  `pydantic.SecretBytes`, `pydantic.Secret[T]`), imported directly from `pydantic` (not
+  re-exported by `confiq`). Because masking lives on the value object rather than a container
+  `__repr__`, it holds uniformly across `BaseModel`, dataclasses, and `TypedDict` — covering
+  `repr()`, `str()`, `model_dump()`, `model_dump_json()`, and `dataclasses.asdict()` with zero
+  monkeypatching. `confiq` also detects `Secret*` annotations automatically to mask values in
+  `explain()` (§7.5) and prevent leaking raw secret inputs in validation/parser errors. (ADR 0055,
+  superseding ADR 0033 and ADR 0039.)
+² Schemaless mode has no field annotations and therefore no `Secret*` declarations; values appear
+  as-is.
 
 Three consequences are stated loudly, not buried:
 
 - **The immutability pillar holds only when the schema is frozen.** Frozen pydantic is the
   safe default; a non-frozen dataclass yielding mutable config is a legitimate informed
-  choice. The lock-free-read guarantee in §9 applies only to frozen schemas.
+  choice. The lock-free-read guarantee in §9 applies only to recursively frozen schemas.
 - **Richer per-field features are pydantic-strong** and degrade on other schema types.
 - **The gradient covers capabilities, not requested guarantees.** A capability the user
-  did not ask for may be absent; a guarantee the user *declared* (`secret=True`) is
-  honored or refused at load — never silently dropped (§2 principle 4, ADR 0033).
+  did not ask for may be absent; a guarantee the user *relies on* (e.g. `ConfigHandle`'s
+  frozen-schema contract, §8.2) is honored or refused loudly — never silently dropped
+  (§2 principle 4).
 
 The honest pitch: bring any structure; frozen pydantic is where every guarantee is on, and
 each step away trades one named guarantee for one named convenience, visibly.
@@ -158,22 +162,25 @@ Per-field configuration metadata travels in `Annotated[...]` as a frozen `Config
 ```python
 @dataclass(frozen=True)
 class ConfigField:
-    secret: bool = False                       # mask in repr and in error output
     parser: Callable[[str], Any] | None = None # pre-validation coercion from a raw string
 ```
 
-There is no `cli` member and no `env` member: both CLI binding and custom env-var naming
-live on the *source*, not the schema field. A field never declares where it is read from —
+There is no `secret`, `cli`, or `env` member: secrets are declared natively with Pydantic's
+`SecretStr` / `SecretBytes` / `Secret[T]` (ADR 0055), and both CLI binding and custom env-var
+naming live on the *source*, not the schema field. A field never declares where it is read from —
 that would make precedence a per-field property invisible in the source list. CLI binding
 lives on the CLI parameter (see §10); a custom env-var name is an `EnvSource`/`DotenvSource`
 `aliases` entry (§5.4). This is the positional-cascade identity: sources translate their key
 space, fields do not bind (ADR 0048). Example schema, with no `confiq` import required for the types themselves:
 
 ```python
+from pydantic import BaseModel, ConfigDict, SecretStr
+
 class Database(BaseModel):
+    model_config = ConfigDict(frozen=True)
     host: str = "localhost"
     port: int = 5432
-    password: Annotated[str, ConfigField(secret=True)] = ""
+    password: SecretStr = SecretStr("")
 
 class Settings(BaseModel):
     model_config = ConfigDict(frozen=True)
@@ -337,8 +344,9 @@ path to the external var name that fills it — `aliases={"database.url": "DATAB
 `$DATABASE_URL` and places it at `database.url`, overriding the prefix convention for that path.
 This is the source-side home for externally-fixed var names (`DATABASE_URL`, `PORT`) that do not
 fit an app's prefix; a field never declares its own var name (ADR 0048). Alias *targets* are
-validated against the schema path table (§6.2 step 4), so a typo fails loudly. (Structured
-sources — `FileSource`, `MemorySource` — already speak config paths and take no aliases.)
+validated against the schema path table when a schema is present (§6.2 step 4), so a typo fails
+loudly; in schemaless mode (`schema=None`), there is no path table so target validation is skipped.
+(Structured sources — `FileSource`, `MemorySource` — already speak config paths and take no aliases.)
 
 ### 5.5 `required`: source presence
 
@@ -414,26 +422,29 @@ Given a `ResolutionSpec` (schema — possibly `None` — sources, profile, plugi
    next step needs the path table, and the adapter depends only on `schema` + `plugins`
    (ADR 0049).
 4. **Bind.** Read `field_metadata` (the path table). Rewrite each binding source's raw names
-   into config-path shape: an explicit marker (`ConfigBind` / a generated option's
-   `confiq_path`) wins; otherwise the name↔path convention (§10.2) binds against the leaf
-   paths (ambiguity → `SchemaError`, no match → non-participating). Validate any source-side
-   `aliases` *targets* against the path table here too (a bad target → `SchemaError`). A
-   bound entry becomes config-path-shaped like any other before merge, so its leaves collide
-   correctly and provenance names the binding source (ADR 0049, 0027, 0048).
+   into config-path shape: an explicit `ConfigBind` marker wins; otherwise the name↔path
+   convention (§10.2) binds against the leaf paths (ambiguity → `SchemaError`, no match →
+   non-participating). Validate any source-side `aliases` *targets* against the path table
+   here too when a schema is present (a bad target → `SchemaError`; skipped when `schema=None`
+   so schemaless debugging accepts production sources). A bound entry becomes config-path-shaped
+   like any other before merge, so its leaves collide correctly and provenance names the
+   binding source (ADR 0049, 0027, 0048, 0058).
 5. **Merge.** Deep-merge the resulting entries low → high: later wins, uniformly. Lists
    are replaced, not concatenated, and a type conflict (scalar over map, or vice versa)
    replaces wholesale rather than raising — validation (step 7) is the sole refusal locus
    for a genuinely wrong shape. A parallel `Provenance` map (`Mapping[str, str]`: dotted
-   field path → source name) records the winning source name per leaf. The step produces a
-   `ResolvedSnapshot(merged, provenance)`. (ADR 0037.)
+   field path → source name) records the winning source name per leaf, alongside the
+   ordered override trail of lower-precedence shadowed sources per leaf (`shadowed`). The
+   step produces a `ResolvedSnapshot(merged, provenance, shadowed)`. (ADR 0037, 0056.)
 6. **Coerce.** Apply each field's `ConfigField.parser` to raw string values before validation;
    a raising parser folds into `ConfigValidationError` with the field path + provenance
    (ADR 0045).
 7. **Validate.** `adapter.validate(merged)` constructs the typed value. On failure, raise
    `ConfigValidationError` carrying the field path and the provenance (which source supplied
-   the offending value) in the human-readable message.
-8. **Return** the value; the `ResolvedSnapshot` is retained at the color-agnostic seam for a
-   future `explain()` (ADR 0043).
+   the offending value) in the human-readable message, without leaking raw values on secret
+   paths (ADR 0055).
+8. **Return** the value; the `ResolvedSnapshot` is retained at the color-agnostic seam and
+   projected into `Explanation[T]` by `explain()` / `explain_async()` (§7.5, ADR 0043, 0056).
 
 ### 6.3 Merge semantics
 
@@ -447,9 +458,10 @@ winning source. (ADR 0037.)
 
 ### 6.4 Provenance
 
-Provenance is tracked during the merge **and surfaced in error messages** — a validation or
-missing-field error names the source responsible, rather than provenance being internal
-bookkeeping only.
+Provenance is tracked during the merge **and surfaced on both failure and success**: a validation
+or missing-field error names the source responsible, and `explain()` / `explain_async()` (§7.5)
+exposes the winning source, any shadowed lower-precedence sources, and schema defaults for every
+leaf (ADR 0056).
 
 ### 6.5 Named pipeline boundary types
 
@@ -461,7 +473,9 @@ contract. Single-value intermediates remain plain types. (ADR 0023.)
 | `ContributedEntry` | frozen dataclass | `source: Source`, `data: Mapping[str, Any] \| None` | Unit passed from fetch step to the bind step; carries the *source* (not just its name) so the bind step can detect binding sources. `data` is `None` for a binding source, whose contribution the bind step computes (ADR 0049) |
 | `FetchedEntry` | frozen dataclass | `name: str`, `data: Mapping[str, Any]` | Config-path-shaped unit passed from the bind step to merge; a binding source's rewritten entry and a normal source's data are indistinguishable here |
 | `RawBinding` | frozen dataclass | `name: str`, `value: object`, `bind: ConfigBind \| None` | One explicitly-set CLI parameter surfaced by a `BindingSource.raw_bindings()` for the bind step (ADR 0027, 0032) |
-| `ResolvedSnapshot` | frozen dataclass | `merged: Mapping[str, Any]`, `provenance: Provenance` | Output of the merge step |
+| `ResolvedSnapshot` | frozen dataclass | `merged: Mapping[str, Any]`, `provenance: Provenance`, `shadowed: Mapping[str, tuple[str, ...]]` | Output of the merge step, including per-leaf winning source and shadowed override trail (ADR 0056) |
+| `FieldOrigin` | frozen dataclass | `path: str`, `value: object`, `source: str \| None`, `shadowed: tuple[str, ...]`, `is_secret: bool` | One leaf entry in an `Explanation[T]` (ADR 0056) |
+| `Explanation[T]` | frozen dataclass | `value: T`, `entries: tuple[FieldOrigin, ...]` | Return type of `explain()` / `explain_async()`, with human-readable `__str__` (ADR 0056) |
 | `Provenance` | `TypeAlias` | `Mapping[str, str]` | Dotted field path → winning source name |
 | `FieldAnnotations` | `TypeAlias` | `Mapping[str, list[Any]]` | Return type of `SchemaAdapter.field_metadata`; keyed by dotted field path (the path table, ADR 0026) |
 | `PluginList` | `TypeAlias` | `tuple[object, ...]` | Ordered immutable sequence of pluggy plugins in `ResolutionSpec` |
@@ -533,6 +547,34 @@ A spec with `schema=None` (or `load(None, sources)`) returns a `SchemalessConfig
 read-only `Mapping` supporting `config["a"]["b"]` subscript access. No types, no validation,
 no nesting guarantees beyond the merged structure.
 
+### 7.5 `explain` and `explain_async`
+
+Success-path resolution observability mirrors `load()` and `load_async()` (spec form and
+convenience form, including `schema=None` schemaless), running as thin shells over the same
+color-agnostic `_resolve_from_fetched` seam (ADR 0043, 0056):
+
+```python
+@overload
+def explain(spec: ResolutionSpec[T], /) -> Explanation[T]: ...
+@overload
+def explain(schema: type[T], sources: Sequence[SyncCapable], *,
+            profile: str | None = None, plugins: PluginList = ()) -> Explanation[T]: ...
+@overload
+def explain(schema: None, sources: Sequence[SyncCapable], *,
+            profile: str | None = None, plugins: PluginList = ()) -> Explanation[SchemalessConfig]: ...
+```
+
+`explain_async()` carries the matching overloads accepting `Sequence[Source]`.
+
+Both return a frozen `Explanation[T]` holding the validated `value: T` alongside sorted
+`entries: tuple[FieldOrigin, ...]` — one per resolved leaf, recording its `path`, masked
+`value`, winning `source` (`None` / `<default>` for schema defaults), `shadowed` lower-precedence
+sources in cascade order, and `is_secret`. Any field annotated with a Pydantic `Secret*` type is
+automatically masked (`"**********"`) in `FieldOrigin.value` and `str(explanation)` (ADR 0055,
+0056). Validation matches `load()` (invalid config raises `ConfigValidationError` /
+`MissingConfigError` with provenance; `explain(None, sources)` provides the untyped debugging
+view).
+
 ---
 
 ## 8. Configuration lifecycle: value vs handle
@@ -552,7 +594,11 @@ the load-once majority — and the core itself — carry none of its machinery.
 ```python
 class ConfigHandle(Generic[T]):
     def __init__(self, spec: ResolutionSpec[T]) -> None: ...
-        # rejects a non-frozen schema — see below
+        # sync initial load; rejects a non-frozen schema (recursively) or AsyncSource — see below
+
+    @classmethod
+    async def create_async(cls, spec: ResolutionSpec[T]) -> ConfigHandle[T]: ...
+        # async initial load via load_async(); required for specs with AsyncSources (ADR 0057)
 
     @property
     def current(self) -> T: ...                            # property (§14.1 #1, resolved)
@@ -564,21 +610,28 @@ class ConfigHandle(Generic[T]):
         # fn receives (old, new); returns a disconnect callable (§14.1 #3, resolved)
 ```
 
-A handle is constructed from a spec (`ConfigHandle(ResolutionSpec(Settings, sources=[...]))`),
-so it shares the resolution surface with `load()` and cannot drift from it.
+A handle is constructed from a spec (`ConfigHandle(ResolutionSpec(Settings, sources=[...]))` for
+sync specs, or `await ConfigHandle.create_async(spec)` for specs containing `AsyncSource`s or
+non-blocking startup inside an event loop, ADR 0057), so it shares the resolution surface with
+`load()` / `load_async()` and cannot drift from them.
 
-- **A handle requires a frozen schema.** Its lock-free read guarantee (§9.1) depends on each
-  snapshot being immutable, so the constructor rejects a non-frozen schema (non-frozen pydantic
-  model, non-frozen dataclass, TypedDict, or schemaless) with a `SchemaError` naming the frozen
-  remediation — in the §13 taxonomy, not a bare `ValueError` (ADR 0051). Plain `load()` still
-  accepts non-frozen schemas per the §3 gradient; only the *live, shared* path is constrained.
+- **A handle requires a recursively frozen schema.** Its lock-free read guarantee (§9.1) depends
+  on snapshots being immutable, so construction validates both the root schema and every reachable
+  nested schema struct (`BaseModel`, Pydantic dataclass, stdlib `@dataclass`, rejecting nested
+  `TypedDict`s as well as non-frozen models/dataclasses and schemaless specs) with a `SchemaError`
+  naming the offending path and remediation (ADR 0051, amended by ADR 0057). Ordinary collection
+  fields (`list`, `dict`, `set`) remain permitted — Python's shallow-container mutability is
+  documented as a caller discipline rather than banned outright. Plain `load()` still accepts
+  non-frozen schemas per the §3 gradient; only the *live, shared* path is constrained.
 - **No `loop` parameter and no per-handle plugin registry.** Plugins come from the spec
   (§7.1) and persist across reloads because the spec persists. `reload()`/`reload_async()`
   return the freshly-computed snapshot (ADR 0051). Async subscribers are driven by
   `reload_async()`; a live async subscriber makes sync `reload()` refuse with a `RuntimeError`
   pointing to `reload_async()` (registering one commits the handle to the async path) rather than
   silently skipping it — the dispatch conditions only on facts knowable at each call site
-  (ADR 0051). There is no scheduling of async subscribers from sync `reload()` (§9.3).
+  (ADR 0051). Likewise, calling sync `reload()` on a handle created via `create_async()` whose
+  spec includes an `AsyncSource` refuses and points to `reload_async()` (ADR 0057). There is no
+  scheduling of async subscribers from sync `reload()` (§9.3).
 
 ### 8.3 Ambient access (user-owned)
 
@@ -592,11 +645,11 @@ so it shares the resolution surface with `load()` and cannot drift from it.
   ```
 - If config draws on the **CLI**, the value cannot exist at import time (the CLI is not parsed
   until a command runs), so the singleton is *initialized in the entry point* — typically the
-  app callback, once for the whole command tree (§10.6):
+  app callback, once for the whole command tree (§10.5):
   ```python
   # myapp/config.py
   _settings: Settings | None = None
-  def init_settings(*, cli: SyncSource | None = None) -> Settings:
+  def init_settings(*, cli: SyncCapable | None = None) -> Settings:
       global _settings
       _settings = load(settings_spec(cli=cli)); return _settings
   def settings() -> Settings:
@@ -623,7 +676,7 @@ class LazyConfig(Generic[T]):
     def __init__(self, spec_builder: Callable[..., ResolutionSpec[T]]) -> None: ...
     @property
     def value(self) -> T: ...                                  # the proxy, typed as the schema
-    def bind(self, *, cli: SyncSource | None = None) -> None: ...  # resolve the base value once
+    def bind(self, *, cli: SyncCapable | None = None) -> None: ...  # resolve the base value once
     def reset(self) -> None: ...                               # clear it (used by pytest-confiq, §11.3)
     @property
     def bound(self) -> bool: ...
@@ -648,7 +701,7 @@ from myapp.config import config_handle
 
 @app.callback()
 def _bootstrap(database_host: Annotated[str | None, typer.Option()] = None):
-    config_handle.bind(cli=TyperSource())   # resolve the base once, post-parse (§10.6)
+    config_handle.bind(cli=TyperSource())   # resolve the base once, post-parse (§10.5)
 ```
 
 ```python
@@ -712,11 +765,13 @@ The value and accessor forms (§8.1, §8.3) remain the recommended, maximally-te
 
 ### 9.1 Lock-free reads
 
-A `ConfigHandle` requires a frozen schema (§8.2), so its current snapshot is always immutable
-and `current` is a single atomic attribute read under CPython — no torn-read hazard, no lock.
-Thread safety is a property of immutability, not of a locking discipline. (Plain `load()` may
-return a mutable value per the §3 gradient, but that value has no shared identity to protect;
-the live, shared path is the one held to frozenness.)
+A `ConfigHandle` requires a recursively frozen schema (§8.2, ADR 0057), so its current snapshot
+and nested config structs are immutable and `current` is a single atomic attribute read under
+CPython — no torn-read hazard, no lock. Thread safety is a property of immutability, not of a
+locking discipline. (As with Python's `frozen=True` generally, ordinary collection fields such as
+`list` or `dict` are not deep-frozen; callers must not mutate container fields on `handle.current`
+in place. Plain `load()` may return a mutable value per the §3 gradient, since that value has no
+shared identity to protect; the live, shared path is the one held to frozenness.)
 
 ### 9.2 Reload is copy-on-write
 
@@ -749,18 +804,18 @@ call `reload()` synchronously (the `ReentrancyGuard` fast-fails).
 ### 9.4 Async entry points
 
 Async is a clean second entry point, not a colored twin of every method. `SyncSource` and
-`AsyncSource` share the read-only base `Source`; `load`/`reload` accept `Sequence[SyncCapable]`
-(`SyncSource | BindingSource` — the synchronously-drivable sources); `load_async`/`reload_async`
-accept `Sequence[Source]` (the shared base, covering both sync and async sources). Sync entry
-points reject async sources rather than bridging them.
+`AsyncSource` share the read-only base `Source`; `load`/`explain`/`ConfigHandle(spec)`/`reload`
+accept `Sequence[SyncCapable]` (`SyncSource | BindingSource` — the synchronously-drivable
+sources); `load_async`/`explain_async`/`ConfigHandle.create_async(spec)`/`reload_async` accept
+`Sequence[Source]` (the shared base, covering both sync and async sources). Sync entry points
+reject async sources rather than bridging them.
 
 Implementation requirement: the resolver pipeline (§6.2) is **color-agnostic except at
-the fetch step** — profile filtering, merge, provenance, adapter resolution, coercion,
-and validation are the same functions on both paths, and the entry points are thin
-shells over them. Hand-maintained sync/async twins that can drift are accidental
+the fetch step** — profile filtering, adapter resolution, bind, merge, provenance, coercion,
+validation, and explanation projection are the same functions on both paths, and the entry points
+are thin shells over them. Hand-maintained sync/async twins that can drift are accidental
 complexity of the representation, not of async support (ADR 0035); Python's two calling
 colors are the environment's essential complexity, accepted rather than litigated.
-(Whether async entry points ship at all, and where, remains the §14.2 open question.)
 
 ---
 
@@ -768,13 +823,14 @@ colors are the environment's essential complexity, accepted rather than litigate
 
 ### 10.1 Philosophy
 
-`confiq` is a **consumer** of whichever CLI framework the application already uses — Typer,
-Click, or argparse. It never owns or generates the command by default. This keeps integration
-seamless and keeps the framework's full option surface out of `confiq`'s maintenance burden.
-The CLI is just another source, slotted into the precedence list at the position the
-application chooses (typically highest).
+`confiq` is strictly a **consumer** of whichever CLI framework the application already uses —
+Typer, Click, or argparse. It never owns or generates commands or CLI options (an earlier
+Click-only `options_from()` generator was retired in ADR 0058). This keeps integration
+seamless, avoids generating flags for secret fields, and keeps each framework's full option
+surface out of `confiq`'s maintenance burden. The CLI is just another source, slotted into the
+precedence list at the position the application chooses (typically highest).
 
-### 10.2 Consumer path (default)
+### 10.2 Consumer path
 
 The application writes its command as normal. `confiq` reads only the parameters the user
 **explicitly set** and folds them in as a source. Two rules make this painless:
@@ -782,15 +838,14 @@ The application writes its command as normal. `confiq` reads only the parameters
 - **Defaults live only in the schema.** Consumer-path CLI options omit their defaults (or use
   an unset sentinel), so a value is never declared in two places.
 - **Convention binding.** A parameter maps to its config path by its exact
-  underscore-joined name, validated against the schema's path table (§4.3): the candidate
-  paths are every dotting of the parameter's underscores, intersected with the table's
-  leaf paths. Exactly one match binds (`database_host` ↔ `database.host`); more than one
-  is a `SchemaError` naming the candidates; zero matches means the parameter is an
-  ordinary CLI flag and does not participate. An explicit `ConfigBind("database.host")`
-  annotation (Typer/Click) — or a `bind={...}` dict entry (argparse) — is needed when the
-  CLI name and the config path genuinely diverge (abbreviations like `db_host`), and
-  `ConfigBind(None)` opts a matching parameter out. (ADR 0027, superseding ADR 0011's
-  opt-in model.)
+  underscore-joined name, validated against the schema's path table (§4.3): a leaf matches
+  when `leaf.replace(".", "_") == param_name`. Exactly one match binds (`database_host` ↔
+  `database.host`); more than one is a `SchemaError` naming the candidates; zero matches means
+  the parameter is an ordinary CLI flag and does not participate. An explicit
+  `ConfigBind("database.host")` annotation (Typer/Click) — or a `bind_map={...}` dict entry
+  (argparse) — is needed when the CLI name and the config path genuinely diverge (abbreviations
+  like `db_host`), and `ConfigBind(None)` opts a matching parameter out. (ADR 0027, superseding
+  ADR 0011's opt-in model; amended by ADR 0058.)
 
 ```python
 @app.command()
@@ -804,7 +859,7 @@ def main(
     ])
 ```
 
-### 10.3 Explicit-set detection
+### 10.3 Explicit-set detection and context acquisition
 
 - **Click/Typer:** use `Context.get_parameter_source()` to distinguish a user-supplied value
   from a framework default.
@@ -813,52 +868,37 @@ def main(
   against `parser.get_default()` is the degraded fallback (it cannot tell a user-supplied
   value that equals the default).
 
-`ClickSource`/`TyperSource` capture the active command `Context` **eagerly at
-construction**: the explicitly-set parameters, their values, and their binding markers
-are read into an immutable snapshot, and no `Context` reference survives `__init__`.
-`fetch()` is a pure replay of that snapshot, so a CLI source held in a `ResolutionSpec`
-behaves deterministically under `ConfigHandle.reload()` — files and env re-read; the CLI
-layer replays the invocation, which has not changed. The `get_current_context()` grab in
-the constructor is the library's one documented use of ambient state, confined to the
-line where the user visibly wrote the constructor call inside a running command.
-(ADR 0032.) Since typer 0.26.0 vendored Click privately, `TyperSource` reads Typer's own
-context stack first and falls back to click's for typer < 0.26 (ADR 0054); the two sources
-still share one capture path, because the two `Context` types remain structurally identical
-for everything the snapshot reads.
+`ClickSource` and `TyperSource` are **sibling classes** (neither subclasses the other,
+ADR 0058) sharing a private `_command_context` snapshot helper (`CommandContext` protocol +
+`capture_bindings()`). Both capture the command `Context` **eagerly at construction**: the
+explicitly-set parameters, their values, and their `ConfigBind` markers are read into an
+immutable snapshot, and no `Context` reference survives `__init__`. `raw_bindings()` is a pure
+replay of that snapshot, so a CLI source held in a `ResolutionSpec` behaves deterministically
+under `ConfigHandle.reload()` — files and env re-read; the CLI layer replays the invocation,
+which has not changed. (ADR 0032, amended by ADR 0054 and ADR 0058.)
 
-### 10.4 Opt-in generator
+Both sources support two ways to supply the context:
 
-For applications that want a single declaration site (add a field → get a flag),
-`options_from(schema)` emits options from the schema. Because `confiq` controls the
-generated options, it sets their defaults to the unset sentinel automatically, so the
-"no duplicated default" property comes for free on this path. Both paths obey the same
-name↔path convention — the consumer path runs it backward (parameter → path), the generator
-runs it forward (path → parameter); they never disagree. Generated options are emitted as a
-`click.Option` subclass carrying the dotted path directly on the option object (imperative
-`params=[...]` construction has no function annotation to hang `ConfigBind` on); the
-snapshot step prefers that attached path over annotations over convention, on both paths.
-(ADR 0032.)
+- **Ambient (default):** `ClickSource()` reads `click.get_current_context()`. `TyperSource()`
+  reads Typer's own vendored `typer._click.globals` stack on typer ≥ 0.26 and falls back to
+  `click.globals` only when `typer._click` is absent (typer < 0.26, ADR 0054). This grab is
+  the library's one documented use of ambient state, confined to the constructor call inside a
+  running command.
+- **Explicit (`context=ctx`):** `ClickSource(context=ctx)` / `TyperSource(context=ctx)`
+  bypasses ambient acquisition and snapshots the passed `CommandContext` directly (no reference
+  retained). For Typer users who want zero reliance on private `typer._click` internals, passing
+  Typer's public `ctx: typer.Context` is a first-class, version-independent path (ADR 0054,
+  0058).
 
-### 10.5 Framework support is asymmetric
+### 10.4 Framework support summary
 
-| | Consume (read what the user set) | Generate (emit options from schema) |
-|---|---|---|
-| Click | easy — `Context` + `get_parameter_source()` | easy — imperative (`params=[...]`) |
-| Typer | easy — its own `Context`, structurally Click's | awkward — signature-driven; params can't be injected |
-| argparse | awkward — sentinel needed, no annotations | easy — imperative (`add_argument`) |
+| Framework | Source | Explicit-set detection | Explicit binding channel |
+|---|---|---|---|
+| Click | `ClickSource` (`[click]`) | `Context.get_parameter_source()` | `Annotated[..., ConfigBind(...)]` on callback |
+| Typer | `TyperSource` (`[typer]`) | `Context.get_parameter_source()` | `Annotated[..., ConfigBind(...)]` on callback |
+| argparse | `ArgparseSource` (core) | `default=argparse.SUPPRESS` (preferred) or `parser.get_default()` fallback | `bind_map={"arg": "dotted.path"}` |
 
-Each framework is hard on exactly one side; Click is easy on both. The generator therefore
-lives most naturally at the Click layer. This asymmetry is documented rather than hidden behind
-a promise of symmetric behavior.
-
-**Typer generation has no drop-to-Click path (typer ≥ 0.26).** Vendoring made Typer's option
-and command classes a separate lineage from the installed click's, and upstream withdrew
-Click-level interop outright, so `options_from`'s `click.Option` objects cannot be handed to a
-Typer app. Typer generation, if it is ever built, needs a Typer-aware command factory emitting
-Typer's own parameters — not a bridge. Consumption is unaffected: `TyperSource` reads Typer's
-context stack directly (ADR 0054).
-
-### 10.6 Bootstrapping ambient config in the app callback
+### 10.5 Bootstrapping ambient config in the app callback
 
 When the CLI is a source, ambient config (§8.3, §8.4) is established **once** in the Typer/Click
 app callback, which runs before any command in the tree (including nested sub-apps), so no
@@ -990,7 +1030,6 @@ ConfiqError                     # base
 ├── SourceError                 # a source failed to fetch (malformed input, I/O)
 │   └── SourceNotFoundError     # a required source's backing input is absent (§5.5, ADR 0040)
 ├── SchemaError                 # no adapter for the schema type, or schema misconfigured
-│   ├── SecretMaskingError            # secret=True on a kind that cannot mask (§3, ADR 0039)
 │   ├── AmbiguousBindingError         # a CLI param name matches >1 config leaf (§10.2, ADR 0027)
 │   ├── UnknownBindTargetError        # a ConfigBind / alias target is not a schema field (ADR 0027, 0048)
 │   └── IntermediateBindTargetError   # a ConfigBind / alias target is a node, not a leaf (ADR 0049)
@@ -1013,22 +1052,22 @@ contexts; `err.field_path` and `err.sources` remain as forwarding properties to
 `contexts[0]` for the dominant single-error case, so existing call sites require no
 changes. `ErrorContext` is a standalone passable value: an error formatter or logger can
 accept it directly without the full exception object, and it is the single evolution
-point for future diagnostic extensions (provenance detail, secret-masking flags,
-structured output). (ADR 0025, amended by ADR 0029.) Secret fields
-(`ConfigField(secret=True)`) are masked in all error output wherever field metadata
-exists.
+point for future diagnostic extensions (provenance detail, structured output). (ADR 0025,
+amended by ADR 0029.) Fields annotated with Pydantic `Secret*` types (`SecretStr`,
+`SecretBytes`, `Secret[T]`) are protected from leaking raw values in validation/parser
+error output wherever field metadata exists (ADR 0055).
 
 Two obligations apply to every error the library raises:
 
-- **A declared guarantee is honored or refused, never silently dropped.**
-  `ConfigField(secret=True)` on a schema kind that cannot honor masking raises
-  `SchemaError` at load, naming the field path, the schema kind, and the fix — use a
-  pydantic model or dataclass for that structure, or remove the flag. (§3, ADR 0033.)
+- **A guarantee the user relies on is honored or refused, never silently dropped.**
+  Where a contract cannot be upheld (such as `ConfigHandle`'s recursive frozen-schema
+  requirement, ADR 0057, or an async-only source passed to sync `load()`), confiq
+  refuses at the earliest moment rather than silently weakening the guarantee.
 - **Every refusal names a remediation path.** A "no" without a "do this instead" is a
   bug against the UX principle (§2). The exemplar is `load()` rejecting an async
   source while pointing the caller to `load_async()` (§7.2); the same standard applies
-  to the frozen-schema requirement (§8.2), the unbound proxy read (§8.4), the
-  CLI-binding ambiguity error (§10.2), and the secrets refusal above.
+  to the recursive frozen-schema requirement (§8.2), the unbound proxy read (§8.4), and
+  the CLI-binding ambiguity error (§10.2).
 
 ---
 
@@ -1057,9 +1096,8 @@ parameter is gone (§9.3) — so they are no longer open.)
 
 ### 14.2 Open scope questions
 
-These resolve through discussion as implementation reaches them (a culling pass was
-declined — ADR 0034). Items #1 and #2 are now **resolved** and kept here as a record;
-#3 and #4 remain open, each listed with the criterion that decides it.
+These resolved through discussion as implementation reached them (a culling pass was
+declined — ADR 0034). All four items are now **resolved** and kept here as a record.
 
 1. **`MergeMode.FILL`: keep or remove. — RESOLVED: removed (ADR 0036).** FILL was
    position-redundant (a FILL source anywhere equals the same source at the bottom of the
@@ -1094,15 +1132,12 @@ declined — ADR 0034). Items #1 and #2 are now **resolved** and kept here as a 
      shell over the same swap/notify skeleton as sync `reload()`, differing only at the recompute
      (`await load_async`) and an async-subscriber gather. With this and the fetch half, §14.2 #3
      is fully resolved.
-4. **Resolution observability as first-class surface.** Provenance is already tracked
-   (§6.4) and surfaced in errors; an `explain()`-style dump (merged snapshot +
-   per-leaf source attribution, secrets masked) would attack the "breaks invisibly"
-   problem directly on the success path, not just on failure. **The structural half is
-   resolved (ADR 0043):** the resolver retains the raw `ResolvedSnapshot` at its
-   color-agnostic seam, so `resolve()`'s return is unchanged but a future `explain()` is a
-   projection of an already-available value, not a pipeline retrofit. The *surface* itself
-   remains a candidate feature needing its own ADR (where it lives — API, CLI, or both;
-   masking rules; output shape).
+4. **Resolution observability as first-class surface. — RESOLVED: ships (ADR 0043, 0056).**
+   ADR 0043 resolved the structural half (retaining `ResolvedSnapshot` at the color-agnostic
+   seam). ADR 0056 specifies the public surface: `explain()` and `explain_async()` mirroring
+   `load()` / `load_async()`, returning a frozen `Explanation[T]` with `value: T` and per-leaf
+   `FieldOrigin` entries carrying the winning source (or `<default>`), shadowed override trail,
+   and automatic masking for Pydantic `Secret*` fields (ADR 0055).
 
 ---
 
@@ -1114,8 +1149,8 @@ Deliberate refusals, recorded so they do not creep back in:
   value's.
 - **No magic environment discovery.** Precedence and profile selection are always explicit.
 - **No library-owned global singleton.** Ambient access is built by the application.
-- **`confiq` does not own the CLI command.** It consumes the user's command by default; the
-  generator is additive and never required.
+- **`confiq` does not own or generate CLI commands.** It is strictly a consumer of whichever CLI
+  framework the application uses (ADR 0058).
 - **No mandatory optional dependencies.** The core installs no CLI framework, dotenv parser,
   remote-filesystem layer, or cloud SDK.
 - **No sync→async bridging.** Sync entry points reject async sources rather than smuggling an

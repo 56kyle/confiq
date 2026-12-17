@@ -1,8 +1,13 @@
 ---
 status: accepted
 date: 2026-06-12
+amended-by: "0058"
 ---
 # CLI Name↔Path Convention: Underscore-Joined Paths Validated Against the Path Table
+
+> **Amended by ADR 0058.** The `options_from()` generator path referenced below has been retired;
+> confiq's CLI integration is consumer-only. The underscore-joined name↔path convention, ambiguity
+> refusal, and `ConfigBind` / `ConfigBind(None)` contract stand unchanged.
 
 ## Context and Problem Statement
 

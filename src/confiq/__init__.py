@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from confiq import context
 from confiq._cli import ConfigBind
-from confiq._cli import options_from
+from confiq._explain import Explanation
+from confiq._explain import FieldOrigin
 from confiq._field import ConfigField
 from confiq._handle import ConfigHandle
 from confiq._hookspecs import hookimpl
 from confiq._lazy import LazyConfig
 from confiq._load import ResolutionSpec
+from confiq._load import explain
+from confiq._load import explain_async
 from confiq._load import load
 from confiq._load import load_async
 from confiq._load import spec_with
@@ -25,14 +28,13 @@ from confiq.exceptions import ErrorContext
 from confiq.exceptions import IntermediateBindTargetError
 from confiq.exceptions import MissingConfigError
 from confiq.exceptions import SchemaError
-from confiq.exceptions import SecretMaskingError
 from confiq.exceptions import SourceError
 from confiq.exceptions import SourceNotFoundError
 from confiq.exceptions import UnknownBindTargetError
 from confiq.source._argparse import ArgparseSource
 from confiq.source._aws import AwsSecretsManagerSource
 from confiq.source._click import ClickSource
-from confiq.source._click import CommandContext
+from confiq.source._command_context import CommandContext
 from confiq.source._dotenv import DotenvSource
 from confiq.source._env import EnvSource
 from confiq.source._file import FileSource
@@ -49,14 +51,17 @@ __all__: list[str] = [
     "IntermediateBindTargetError",
     "MissingConfigError",
     "SchemaError",
-    "SecretMaskingError",
     "SourceError",
     "SourceNotFoundError",
     "UnknownBindTargetError",
     # field metadata
     "ConfigField",
-    # loading
+    # loading & observability
+    "Explanation",
+    "FieldOrigin",
     "ResolutionSpec",
+    "explain",
+    "explain_async",
     "load",
     "load_async",
     "spec_with",
@@ -65,7 +70,6 @@ __all__: list[str] = [
     "LazyConfig",
     # CLI
     "ConfigBind",
-    "options_from",
     # schemaless
     "SchemalessConfig",
     # context override

@@ -1,8 +1,15 @@
 ---
 status: accepted
 date: 2026-07-20
+amended-by: "0058"
 ---
 # `TyperSource` Acquires Its Context From Typer's Vendored Click, With a Fallback
+
+> **Amended by ADR 0058.** `TyperSource` and `ClickSource` are decoupled into sibling classes
+> sharing `_command_context.py` rather than subclassing (`issubclass(TyperSource, ClickSource)` is
+> `False`), keeping multi-provider acquisition localized to `TyperSource` and keeping `ClickSource`
+> Click-only. Presence-based absence-only fallthrough, `CommandContext`, optional `context=`, and
+> the `[click]` / `[typer]` extra split stand unchanged.
 
 **Update (2026-07-23): fallthrough narrowed to module absence only, second Negative resolved,
 optional `context=` and public `CommandContext` added.**

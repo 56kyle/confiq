@@ -1,8 +1,15 @@
 ---
 status: accepted
 date: 2026-06-12
+amended-by: "0054, 0058"
 ---
 # CLI Sources Snapshot Their Context Eagerly; `fetch()` Is a Pure Replay
+
+> **Amended by ADR 0054 and ADR 0058.** ADR 0054 replaced shared `click.get_current_context()`
+> acquisition with per-framework context acquisition after Typer 0.26 vendored Click. ADR 0058
+> decouples `ClickSource` and `TyperSource` into sibling classes over `_command_context.py` and
+> retires `options_from()` / `ConfiqOption` / `confiq_path`. The eager-snapshot contract stands
+> unchanged.
 
 ## Context and Problem Statement
 
