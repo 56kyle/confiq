@@ -305,3 +305,34 @@ def test_iter_nested_schemas_with_schema(
     expected: list[tuple[str, type[object]]],
 ) -> None:
     assert list(iter_nested_schemas(schema)) == expected
+
+
+@dataclass
+class _DirectCyclicNode:
+    name: str
+    child: _DirectCyclicNode
+
+
+def test_build_path_table_with_self_referential_schema_terminates() -> None:
+    table = build_path_table(_DirectCyclicNode)
+
+    assert set(table) == {"name", "child"}
+
+
+class _SharedEndpoint(BaseModel):
+    host: str
+
+
+class _DiamondSettings(BaseModel):
+    primary: _SharedEndpoint
+    replica: _SharedEndpoint
+
+
+def test_build_path_table_with_diamond_schema_expands_both_branches() -> None:
+    table = build_path_table(_DiamondSettings)
+
+    assert set(table) == {"primary", "primary.host", "replica", "replica.host"}
+    assert list(iter_nested_schemas(_DiamondSettings)) == [
+        ("primary", _SharedEndpoint),
+        ("replica", _SharedEndpoint),
+    ]

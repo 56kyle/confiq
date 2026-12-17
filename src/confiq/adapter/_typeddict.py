@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Mapping
+from typing import TYPE_CHECKING
 from typing import Any
 
 from pydantic import PydanticUserError
@@ -14,6 +14,10 @@ from confiq._types import T
 from confiq.adapter._path_table import build_path_table
 from confiq.adapter._schema_adapter import SchemaAdapter
 from confiq.exceptions import SchemaError
+
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 _MIN_TYPING_TYPEDDICT_VERSION = (3, 12)
@@ -42,11 +46,11 @@ class TypedDictAdapter(SchemaAdapter[T]):
 def _build_type_adapter(schema: type[T]) -> TypeAdapter[T]:
     try:
         return TypeAdapter(schema)
-    except PydanticUserError as exc:
+    except PydanticUserError as error:
         schema_name = getattr(schema, "__name__", repr(schema))
         if sys.version_info < _MIN_TYPING_TYPEDDICT_VERSION:
             raise SchemaError(
                 f"could not adapt TypedDict schema {schema_name}: use "
                 f"typing_extensions.TypedDict instead of typing.TypedDict on Python < 3.12",
-            ) from exc
-        raise SchemaError(f"could not adapt TypedDict schema {schema_name}") from exc
+            ) from error
+        raise SchemaError(f"could not adapt TypedDict schema {schema_name}") from error

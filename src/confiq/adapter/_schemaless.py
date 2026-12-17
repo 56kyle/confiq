@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from typing import TYPE_CHECKING
 from typing import Any
 
 from confiq._schemaless import SchemalessConfig
-from confiq._types import FieldAnnotations
+
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from confiq._types import FieldAnnotations
 
 
 class SchemalessAdapter:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from typing import TYPE_CHECKING
 from typing import Any
 
 from pydantic import TypeAdapter
@@ -11,6 +11,10 @@ from confiq._types import FieldAnnotations
 from confiq._types import T
 from confiq.adapter._path_table import build_path_table
 from confiq.adapter._schema_adapter import SchemaAdapter
+
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 class PydanticAdapter(SchemaAdapter[T]):
