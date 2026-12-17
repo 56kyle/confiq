@@ -1,26 +1,31 @@
 """Module defining how configuration loading occurs throughout the confiq package."""
 from __future__ import annotations
 
-from collections.abc import Mapping
-from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import replace
+from typing import TYPE_CHECKING
 from typing import Any
 from typing import Generic
 from typing import cast
 from typing import overload
 
-from confiq._explain import Explanation
 from confiq._resolve import resolve
 from confiq._resolve import resolve_async
 from confiq._resolve import resolve_with_explanation
 from confiq._resolve import resolve_with_explanation_async
-from confiq._schemaless import SchemalessConfig
-from confiq._types import PluginList
+from confiq._types import Plugins
 from confiq._types import T
 from confiq.source._memory import MemorySource
-from confiq.source._source import Source
-from confiq.source._source import SyncCapable
+
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from collections.abc import Sequence
+
+    from confiq._explain import Explanation
+    from confiq._schemaless import SchemalessConfig
+    from confiq.source._source import Source
+    from confiq.source._source import SyncCapable
 
 
 _SPEC_WITH_SOURCE_NAME = "spec_with"
@@ -37,7 +42,7 @@ class ResolutionSpec(Generic[T]):
     schema: type[T] | None
     sources: Sequence[Source]
     profile: str | None = None
-    plugins: PluginList = ()
+    plugins: Plugins = ()
 
     def __post_init__(self) -> None:
         """Store sources as a tuple so a frozen spec cannot be mutated through a shared list."""
@@ -49,7 +54,7 @@ class ResolutionSpec(Generic[T]):
         sources: Sequence[Source],
         *,
         profile: str | None = None,
-        plugins: PluginList = (),
+        plugins: Plugins = (),
     ) -> ResolutionSpec[SchemalessConfig]:
         """Build a schemaless spec with the value type solved as SchemalessConfig.
 
@@ -80,7 +85,7 @@ def load(
     sources: Sequence[SyncCapable],
     *,
     profile: str | None = None,
-    plugins: PluginList = (),
+    plugins: Plugins = (),
 ) -> T: ...
 @overload
 def load(
@@ -88,14 +93,14 @@ def load(
     sources: Sequence[SyncCapable],
     *,
     profile: str | None = None,
-    plugins: PluginList = (),
+    plugins: Plugins = (),
 ) -> SchemalessConfig: ...
 def load(
     schema: type[T] | ResolutionSpec[T] | None,
     sources: Sequence[SyncCapable] | None = None,
     *,
     profile: str | None = None,
-    plugins: PluginList = (),
+    plugins: Plugins = (),
 ) -> T | SchemalessConfig:
     """Synchronous load entry point (design_d §7.2).
 
@@ -117,7 +122,7 @@ def _spec_from_args(
     schema: type[T] | ResolutionSpec[T] | None,
     sources: Sequence[Source] | None,
     profile: str | None,
-    plugins: PluginList,
+    plugins: Plugins,
 ) -> ResolutionSpec[T]:
     """Build the ResolutionSpec for either load entry point (design_d §7.1).
 
@@ -145,7 +150,7 @@ async def load_async(
     sources: Sequence[Source],
     *,
     profile: str | None = None,
-    plugins: PluginList = (),
+    plugins: Plugins = (),
 ) -> T: ...
 @overload
 async def load_async(
@@ -153,14 +158,14 @@ async def load_async(
     sources: Sequence[Source],
     *,
     profile: str | None = None,
-    plugins: PluginList = (),
+    plugins: Plugins = (),
 ) -> SchemalessConfig: ...
 async def load_async(
     schema: type[T] | ResolutionSpec[T] | None,
     sources: Sequence[Source] | None = None,
     *,
     profile: str | None = None,
-    plugins: PluginList = (),
+    plugins: Plugins = (),
 ) -> T | SchemalessConfig:
     """Asynchronous load entry point (design_d §7.3).
 
@@ -187,7 +192,7 @@ def explain(
     sources: Sequence[SyncCapable],
     *,
     profile: str | None = None,
-    plugins: PluginList = (),
+    plugins: Plugins = (),
 ) -> Explanation[T]: ...
 @overload
 def explain(
@@ -195,14 +200,14 @@ def explain(
     sources: Sequence[SyncCapable],
     *,
     profile: str | None = None,
-    plugins: PluginList = (),
+    plugins: Plugins = (),
 ) -> Explanation[SchemalessConfig]: ...
 def explain(
     schema: type[T] | ResolutionSpec[T] | None,
     sources: Sequence[SyncCapable] | None = None,
     *,
     profile: str | None = None,
-    plugins: PluginList = (),
+    plugins: Plugins = (),
 ) -> Explanation[T | SchemalessConfig]:
     """Synchronous resolution observability entry point (design_d §7.5, ADR 0056).
 
@@ -226,7 +231,7 @@ async def explain_async(
     sources: Sequence[Source],
     *,
     profile: str | None = None,
-    plugins: PluginList = (),
+    plugins: Plugins = (),
 ) -> Explanation[T]: ...
 @overload
 async def explain_async(
@@ -234,14 +239,14 @@ async def explain_async(
     sources: Sequence[Source],
     *,
     profile: str | None = None,
-    plugins: PluginList = (),
+    plugins: Plugins = (),
 ) -> Explanation[SchemalessConfig]: ...
 async def explain_async(
     schema: type[T] | ResolutionSpec[T] | None,
     sources: Sequence[Source] | None = None,
     *,
     profile: str | None = None,
-    plugins: PluginList = (),
+    plugins: Plugins = (),
 ) -> Explanation[T | SchemalessConfig]:
     """Asynchronous resolution observability entry point (design_d §7.5, ADR 0056).
 

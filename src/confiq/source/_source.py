@@ -1,17 +1,21 @@
-"""Module defining a base class for configuration sources."""
+"""Module defining protocols for configuration sources."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from typing import Any
 from typing import TypeAlias
 
 from typing_extensions import Protocol
 from typing_extensions import runtime_checkable
 
-from confiq._cli import ConfigBind
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from collections.abc import Sequence
+
+    from confiq._cli import ConfigBind
 
 
 @runtime_checkable

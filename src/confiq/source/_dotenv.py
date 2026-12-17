@@ -2,23 +2,26 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 from typing import Any
 from typing import cast
 
 from confiq._imports import import_optional
 from confiq.exceptions import SourceError
 from confiq.exceptions import SourceNotFoundError
-from confiq.source._base_source import BaseSource
 from confiq.source._env_mapping import flat_to_nested
+
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from collections.abc import Sequence
 
 
 _DELIMITER = "__"
 
 
-class DotenvSource(BaseSource):
+class DotenvSource:
     """Reads a .env file via python-dotenv (confiq[dotenv]).
 
     A .env file is env-shaped, so its keys nest by the same delimiter convention as EnvSource
@@ -39,7 +42,7 @@ class DotenvSource(BaseSource):
         self._path = Path(path)
         self._aliases: dict[str, str] = dict(aliases or {})
         self._required = required
-        self.profile = profile
+        self.profile: str | None = profile
 
     @property
     def name(self) -> str:

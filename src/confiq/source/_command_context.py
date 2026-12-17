@@ -70,18 +70,18 @@ class CommandContext(Protocol):
     def get_parameter_source(self, name: str) -> _ParameterSourceLike | None: ...
 
 
-def capture_bindings(ctx: CommandContext) -> tuple[RawBinding, ...]:
+def capture_bindings(context: CommandContext) -> tuple[RawBinding, ...]:
     """Snapshot every explicitly-set parameter of the command as a RawBinding (ADR 0027, 0032, 0058)."""
-    callback_binds = _callback_binds(ctx.command.callback)
+    callback_binds = _callback_binds(context.command.callback)
     bindings: list[RawBinding] = []
-    for param in ctx.command.params:
+    for param in context.command.params:
         name = param.name
         if name is None:
             continue
-        parameter_source = ctx.get_parameter_source(name)
+        parameter_source = context.get_parameter_source(name)
         if parameter_source is None or parameter_source.name in _DEFAULT_PARAMETER_SOURCE_NAMES:
             continue
-        value: object = ctx.params.get(name)
+        value: object = context.params.get(name)
         bindings.append(RawBinding(name, value, callback_binds.get(name)))
     return tuple(bindings)
 

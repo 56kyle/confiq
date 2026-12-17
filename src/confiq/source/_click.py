@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING
 from typing import cast
 
 from confiq._imports import import_optional
-from confiq.source._base_source import BaseSource
 from confiq.source._command_context import NO_ACTIVE_CONTEXT_MESSAGE_TEMPLATE
 from confiq.source._command_context import capture_bindings
 
@@ -18,7 +17,7 @@ if TYPE_CHECKING:
     from confiq.source._source import RawBinding
 
 
-class ClickSource(BaseSource):
+class ClickSource:
     """Reads explicitly-set Click parameters from the active Context as an eager snapshot (ADR 0032, 0058).
 
     A binding source (ADR 0027, 0049): it surfaces raw parameter names + ConfigBind markers via
@@ -44,7 +43,7 @@ class ClickSource(BaseSource):
             except RuntimeError as error:
                 raise RuntimeError(NO_ACTIVE_CONTEXT_MESSAGE_TEMPLATE.format(framework="Click")) from error
         self._bindings: tuple[RawBinding, ...] = capture_bindings(context)
-        self.profile = profile
+        self.profile: str | None = profile
 
     @property
     def name(self) -> str:

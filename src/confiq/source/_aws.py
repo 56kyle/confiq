@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from typing import TYPE_CHECKING
 from typing import Any
 
 from confiq._imports import import_optional
 from confiq.exceptions import SourceError
 from confiq.exceptions import SourceNotFoundError
 from confiq.loader._json import JsonLoader
-from confiq.loader._loader import Loader
-from confiq.source._base_source import BaseSource
 
 
-class AwsSecretsManagerSource(BaseSource):
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from confiq.loader._loader import Loader
+
+
+class AwsSecretsManagerSource:
     """Reads one AWS Secrets Manager secret; parses its SecretString via a Loader (ADR 0053).
 
     A secret is one opaque string, conventionally a JSON object = a config bundle -> structured
@@ -38,7 +42,7 @@ class AwsSecretsManagerSource(BaseSource):
         self._profile_name = profile_name
         self._loader: Loader = loader if loader is not None else JsonLoader()
         self._required = required
-        self.profile = profile
+        self.profile: str | None = profile
         self._boto3 = import_optional("boto3", extra="aws")
 
     @property

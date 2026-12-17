@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Mapping
+from typing import TYPE_CHECKING
 from typing import Any
 
-from confiq.source._base_source import BaseSource
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
-class MemorySource(BaseSource):
+class MemorySource:
     """In-process data source: the testing workhorse and the splice used by spec_with (design_d §5.4, §11.2)."""
 
     def __init__(
@@ -21,7 +23,7 @@ class MemorySource(BaseSource):
     ) -> None:
         self._data: dict[str, Any] = copy.deepcopy(dict(data))
         self._name = name
-        self.profile = profile
+        self.profile: str | None = profile
 
     @property
     def name(self) -> str:

@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import urllib.parse
-from collections.abc import Mapping
 from pathlib import Path
 from pathlib import PurePosixPath
+from typing import TYPE_CHECKING
 from typing import Any
 
 from confiq._imports import import_optional
 from confiq.exceptions import SourceError
 from confiq.exceptions import SourceNotFoundError
-from confiq.loader._loader import Loader
 from confiq.loader._registry import loader_for_suffix
-from confiq.source._base_source import BaseSource
+
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from confiq.loader._loader import Loader
 
 
 _REMOTE_BACKENDS: dict[str, tuple[str, str]] = {
@@ -28,8 +32,8 @@ _REMOTE_BACKENDS: dict[str, tuple[str, str]] = {
 }
 
 
-class FileSource(BaseSource):
-    """Reads a local or remote file and parses it via a Loader (design_d §5.3–5.4).
+class FileSource:
+    """Reads a local or remote file and parses it via a Loader (design_d §5.3-5.4).
 
     Local paths use stdlib pathlib; remote URIs (multi-character scheme) delegate
     to fsspec (confiq[remote]), with cloud backends routed to their extra. If loader
@@ -46,21 +50,26 @@ class FileSource(BaseSource):
         profile: str | None = None,
         storage_options: Mapping[str, Any] | None = None,
     ) -> None:
-        self._path = Path(path)
-        self._raw = str(path)
+        self._location = str(path)
         self._loader = loader
         self._required = required
-        self.profile = profile
+        self.profile: str | None = profile
         self._storage_options = storage_options
-        if storage_options is not None and not self._is_remote(self._raw):
-            raise ValueError(
-                "storage_options applies only to remote URIs (fsspec backends); "
-                f"{self._raw!r} is a local path.",
-            )
+        if self._is_remote(self._location):
+            self._local_path: Path | None = None
+            self._suffix = self._remote_suffix(self._location)
+        else:
+            if storage_options is not None:
+                raise ValueError(
+                    "storage_options applies only to remote URIs (fsspec backends); "
+                    f"{self._location!r} is a local path.",
+                )
+            self._local_path = Path(path)
+            self._suffix = self._local_path.suffix
 
     @property
     def name(self) -> str:
-        return f"file:{self._raw}"
+        return f"file:{self._location}"
 
     def fetch(self) -> Mapping[str, Any]:
         """Read and parse the file, wrapping malformed content in SourceError.
@@ -69,28 +78,27 @@ class FileSource(BaseSource):
         unknown suffix or wrapped IO/decode failure, and lets a missing loader or
         remote-backend extra's ImportError propagate.
         """
-        if self._is_remote(self._raw):
-            raw = self._read_remote(self._raw)
-            if raw is None:
+        if self._local_path is None:
+            content = self._read_remote(self._location)
+            if content is None:
                 return {}
-            return self._decode(raw, suffix=self._remote_suffix(self._raw))
+            return self._decode(content)
         try:
-            raw = self._read_local(self._path)
+            content = self._read_local(self._local_path)
         except FileNotFoundError as error:
             if self._required:
-                raise SourceNotFoundError(self.name, f"file not found: {self._path}") from error
+                raise SourceNotFoundError(self.name, f"file not found: {self._local_path}") from error
             return {}
         except OSError as error:
             raise SourceError(self.name, str(error)) from error
-        return self._decode(raw)
+        return self._decode(content)
 
-    def _decode(self, raw: bytes, *, suffix: str | None = None) -> Mapping[str, Any]:
-        resolved_suffix = suffix if suffix is not None else self._path.suffix
-        loader = self._loader if self._loader is not None else loader_for_suffix(resolved_suffix)
+    def _decode(self, content: bytes) -> Mapping[str, Any]:
+        loader = self._loader if self._loader is not None else loader_for_suffix(self._suffix)
         if loader is None:
-            raise SourceError(self.name, f"no loader for suffix {resolved_suffix!r}")
+            raise SourceError(self.name, f"no loader for suffix {self._suffix!r}")
         try:
-            return loader.parse(raw)
+            return loader.parse(content)
         except ImportError:
             raise
         except Exception as error:

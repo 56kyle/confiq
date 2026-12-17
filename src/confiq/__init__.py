@@ -19,7 +19,7 @@ from confiq._load import spec_with
 from confiq._merge import FetchedEntry
 from confiq._schemaless import SchemalessConfig
 from confiq._types import FieldAnnotations
-from confiq._types import PluginList
+from confiq._types import Plugins
 from confiq._types import Provenance
 from confiq.exceptions import AmbiguousBindingError
 from confiq.exceptions import ConfigValidationError
@@ -43,52 +43,42 @@ from confiq.source._typer import TyperSource
 
 
 __all__: list[str] = [
-    # errors
     "AmbiguousBindingError",
-    "ConfiqError",
-    "ConfigValidationError",
-    "ErrorContext",
-    "IntermediateBindTargetError",
-    "MissingConfigError",
-    "SchemaError",
-    "SourceError",
-    "SourceNotFoundError",
-    "UnknownBindTargetError",
-    # field metadata
-    "ConfigField",
-    # loading & observability
-    "Explanation",
-    "FieldOrigin",
-    "ResolutionSpec",
-    "explain",
-    "explain_async",
-    "load",
-    "load_async",
-    "spec_with",
-    # lifecycle
-    "ConfigHandle",  # blinker (confiq[reload]) required at construction time
-    "LazyConfig",
-    # CLI
-    "ConfigBind",
-    # schemaless
-    "SchemalessConfig",
-    # context override
-    "context",
-    # sources
     "ArgparseSource",
     "AwsSecretsManagerSource",
     "ClickSource",
     "CommandContext",
+    "ConfigBind",
+    "ConfigField",
+    "ConfigHandle",
+    "ConfigValidationError",
+    "ConfiqError",
     "DotenvSource",
     "EnvSource",
-    "FileSource",
-    "MemorySource",
-    "TyperSource",
-    # plugin system
-    "hookimpl",
-    # types
+    "ErrorContext",
+    "Explanation",
     "FetchedEntry",
-    "Provenance",
     "FieldAnnotations",
-    "PluginList",
+    "FieldOrigin",
+    "FileSource",
+    "IntermediateBindTargetError",
+    "LazyConfig",
+    "MemorySource",
+    "MissingConfigError",
+    "Plugins",
+    "Provenance",
+    "ResolutionSpec",
+    "SchemaError",
+    "SchemalessConfig",
+    "SourceError",
+    "SourceNotFoundError",
+    "TyperSource",
+    "UnknownBindTargetError",
+    "context",
+    "explain",
+    "explain_async",
+    "hookimpl",
+    "load",
+    "load_async",
+    "spec_with",
 ]

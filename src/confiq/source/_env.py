@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
-from collections.abc import Sequence
+from typing import TYPE_CHECKING
 from typing import Any
 
-from confiq.source._base_source import BaseSource
 from confiq.source._env_mapping import flat_to_nested
 
 
-class EnvSource(BaseSource):
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from collections.abc import Sequence
+
+
+class EnvSource:
     """Maps PREFIX__NESTED__KEY env vars to nested config paths (design_d §5.4, ADR 0048).
 
     Values are raw strings; coercion via ConfigField.parser happens in resolver step 5. An
@@ -30,7 +33,7 @@ class EnvSource(BaseSource):
         self._prefix = prefix
         self._delimiter = delimiter
         self._aliases: dict[str, str] = dict(aliases or {})
-        self.profile = profile
+        self.profile: str | None = profile
 
     @property
     def name(self) -> str:

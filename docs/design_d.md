@@ -275,8 +275,8 @@ plain class attributes and properties satisfy the property form.
 
 `Source` is the shared base for mixed-source collections; `SyncSource` and `AsyncSource`
 (§5.2) each add the matching fetch contract without re-declaring the shared attributes.
-A `BaseSource` convenience class supplies the `profile=None` default so concrete sync
-sources need only implement `name` and `fetch`.
+Concrete sources satisfy these protocols structurally (defining `name`, `profile: str | None = None`,
+and `fetch` / `fetch_async` / `raw_bindings`) without requiring a base class.
 
 The protocol carries no merge-`mode`: precedence is entirely the source list order (§6.1),
 and the merge is a single uniform overwrite (§6.3). An earlier `MergeMode.FILL` /
@@ -478,7 +478,7 @@ contract. Single-value intermediates remain plain types. (ADR 0023.)
 | `Explanation[T]` | frozen dataclass | `value: T`, `entries: tuple[FieldOrigin, ...]` | Return type of `explain()` / `explain_async()`, with human-readable `__str__` (ADR 0056) |
 | `Provenance` | `TypeAlias` | `Mapping[str, str]` | Dotted field path → winning source name |
 | `FieldAnnotations` | `TypeAlias` | `Mapping[str, list[Any]]` | Return type of `SchemaAdapter.field_metadata`; keyed by dotted field path (the path table, ADR 0026) |
-| `PluginList` | `TypeAlias` | `tuple[object, ...]` | Ordered immutable sequence of pluggy plugins in `ResolutionSpec` |
+| `Plugins` | `TypeAlias` | `tuple[object, ...]` | Ordered immutable sequence of pluggy plugins in `ResolutionSpec` |
 
 ---
 
@@ -495,7 +495,7 @@ class ResolutionSpec(Generic[T]):
     schema: type[T] | None                       # None selects schemaless resolution
     sources: Sequence[Source]
     profile: str | None = None
-    plugins: PluginList = ()                     # custom sources / adapters / transforms
+    plugins: Plugins = ()                        # custom sources / adapters / transforms
 ```
 
 `load()` (§7.2) and `ConfigHandle` (§8) both take a spec, so they cannot drift: a handle is
@@ -510,10 +510,10 @@ handle's reloads for free, because the spec persists.
 def load(spec: ResolutionSpec[T]) -> T: ...
 @overload
 def load(schema: type[T], sources: Sequence[SyncCapable], *,   # SyncCapable = SyncSource | BindingSource
-         profile: str | None = None, plugins: PluginList = ()) -> T: ...
+         profile: str | None = None, plugins: Plugins = ()) -> T: ...
 @overload
 def load(schema: None, sources: Sequence[SyncCapable], *,      # schema=None → SchemalessConfig
-         profile: str | None = None, plugins: PluginList = ()) -> SchemalessConfig: ...
+         profile: str | None = None, plugins: Plugins = ()) -> SchemalessConfig: ...
 ```
 
 The sync entry points accept `Sequence[SyncCapable]` (`SyncSource | BindingSource`) rather than
@@ -536,7 +536,7 @@ error directing the caller to `load_async()`. There is no `ThreadPoolExecutor` +
 async def load_async(spec: ResolutionSpec[T]) -> T: ...
 @overload
 async def load_async(schema: type[T], sources: Sequence[Source], *,
-                     profile: str | None = None, plugins: PluginList = ()) -> T: ...
+                     profile: str | None = None, plugins: Plugins = ()) -> T: ...
 ```
 
 Drives `AsyncSource`s natively (gathered on the running loop) and sync sources inline.
@@ -558,10 +558,10 @@ color-agnostic `_resolve_from_fetched` seam (ADR 0043, 0056):
 def explain(spec: ResolutionSpec[T], /) -> Explanation[T]: ...
 @overload
 def explain(schema: type[T], sources: Sequence[SyncCapable], *,
-            profile: str | None = None, plugins: PluginList = ()) -> Explanation[T]: ...
+            profile: str | None = None, plugins: Plugins = ()) -> Explanation[T]: ...
 @overload
 def explain(schema: None, sources: Sequence[SyncCapable], *,
-            profile: str | None = None, plugins: PluginList = ()) -> Explanation[SchemalessConfig]: ...
+            profile: str | None = None, plugins: Plugins = ()) -> Explanation[SchemalessConfig]: ...
 ```
 
 `explain_async()` carries the matching overloads accepting `Sequence[Source]`.
@@ -606,8 +606,8 @@ class ConfigHandle(Generic[T]):
     def reload(self) -> T: ...                             # returns the new snapshot (ADR 0051)
     async def reload_async(self) -> T: ...                 # async reload ships (ADR 0050)
 
-    def on_reload(self, fn: Callable[[T, T], Any]) -> Callable[[], None]: ...
-        # fn receives (old, new); returns a disconnect callable (§14.1 #3, resolved)
+    def on_reload(self, subscriber: Callable[[T, T], Any]) -> Callable[[], None]: ...
+        # subscriber receives (old, new); returns a disconnect callable (§14.1 #3, resolved)
 ```
 
 A handle is constructed from a spec (`ConfigHandle(ResolutionSpec(Settings, sources=[...]))` for

@@ -9,7 +9,6 @@ from typing import ClassVar
 from typing import cast
 
 from confiq._imports import import_optional
-from confiq.source._base_source import BaseSource
 from confiq.source._command_context import NO_ACTIVE_CONTEXT_MESSAGE_TEMPLATE
 from confiq.source._command_context import capture_bindings
 
@@ -35,7 +34,7 @@ class _ContextOutcome(enum.Enum):
     NO_CONTEXT = enum.auto()
 
 
-class TyperSource(BaseSource):
+class TyperSource:
     """Reads explicitly-set Typer parameters as raw bindings, decoupled from ClickSource (ADR 0054, 0058).
 
     Acquires the active Typer invocation context from Typer's vendored Click stack on typer >= 0.26
@@ -61,7 +60,7 @@ class TyperSource(BaseSource):
         if context is None:
             context = _current_typer_context(self._CONTEXT_STACK_MODULES)
         self._bindings: tuple[RawBinding, ...] = capture_bindings(context)
-        self.profile = profile
+        self.profile: str | None = profile
 
     @property
     def name(self) -> str:

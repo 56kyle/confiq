@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
-import argparse
-from collections.abc import Mapping
-from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 from confiq._cli import ConfigBind
-from confiq.source._base_source import BaseSource
 from confiq.source._source import RawBinding
 
 
-class ArgparseSource(BaseSource):
+if TYPE_CHECKING:
+    import argparse
+    from collections.abc import Mapping
+    from collections.abc import Sequence
+
+
+class ArgparseSource:
     """Reads explicitly-set arguments from a parsed argparse.Namespace as raw bindings (ADR 0027).
 
     A binding source (ADR 0049): it surfaces raw argument names + markers, which the resolver maps
@@ -31,7 +34,7 @@ class ArgparseSource(BaseSource):
         profile: str | None = None,
     ) -> None:
         self._bindings: tuple[RawBinding, ...] = _argparse_bindings(namespace, parser, bind_map or {})
-        self.profile = profile
+        self.profile: str | None = profile
 
     @property
     def name(self) -> str:

@@ -52,7 +52,8 @@ class ConfigHandle(Generic[T]):
         is not installed, and ConfiqError if spec contains an async-only source
         (use await ConfigHandle.create_async(spec) instead).
         """
-        blinker = _prepare_handle(spec)
+        blinker = import_optional("blinker", extra="reload")
+        _require_frozen_schema(spec.schema)
         assert_no_async_sources(
             spec.sources,
             alternative="ConfigHandle.create_async()",
@@ -69,7 +70,8 @@ class ConfigHandle(Generic[T]):
         initialization inside an active event loop. Runs the same upfront blinker
         and recursive frozen-schema checks as __init__ before performing any I/O.
         """
-        blinker = _prepare_handle(spec)
+        blinker = import_optional("blinker", extra="reload")
+        _require_frozen_schema(spec.schema)
         initial = await load_async(spec)
         instance = cls.__new__(cls)
         instance._init_state(spec, blinker, initial)  # noqa: SLF001  # same-class async factory
@@ -128,17 +130,17 @@ class ConfigHandle(Generic[T]):
 
     def on_reload(
         self,
-        fn: Callable[[T, T], Any],
+        subscriber: Callable[[T, T], Any],
     ) -> Callable[[], None]:
-        """Register *fn* as a reload subscriber.
+        """Register *subscriber* to run on reload.
 
-        *fn* receives (old, new). Returns a disconnect callable (§14.1 #3).
+        *subscriber* receives (old, new). Returns a disconnect callable (§14.1 #3).
         Uses blinker weak-reference semantics. A coroutine subscriber is routed
         to the async signal and fires only under reload_async().
         """
-        signal = self._async_signal if asyncio.iscoroutinefunction(fn) else self._sync_signal
-        _ = signal.connect(fn)
-        return lambda: signal.disconnect(fn)
+        signal = self._async_signal if asyncio.iscoroutinefunction(subscriber) else self._sync_signal
+        _ = signal.connect(subscriber)
+        return lambda: signal.disconnect(subscriber)
 
     def _swap(self, new: T) -> T:
         """Store *new* as the current snapshot and return the prior one (single-writer atomic ref)."""
@@ -157,13 +159,6 @@ class ConfigHandle(Generic[T]):
     def _live_async_receivers(self) -> list[Callable[..., Any]]:
         """Return the currently-live async subscribers (weak-dead ones are pruned by blinker)."""
         return list(self._async_signal.receivers_for(self))
-
-
-def _prepare_handle(spec: ResolutionSpec[Any]) -> ModuleType:
-    """Run upfront blinker and frozen-schema checks shared by __init__ and create_async (ADR 0057)."""
-    blinker = import_optional("blinker", extra="reload")
-    _require_frozen_schema(spec.schema)
-    return blinker
 
 
 def _require_frozen_schema(schema: type[Any] | None) -> None:
