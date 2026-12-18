@@ -438,3 +438,11 @@ def test_lazy_config_supports_dataclass_schema_with_bind_value_and_override() ->
             assert lazy.value.database.host == "dc-host"
             assert lazy.value.database.port == 6432
     assert lazy.bound is False
+
+
+def test_repr_reflects_unbound_and_bound_state() -> None:
+    lazy = _make_lazy()
+
+    assert repr(lazy.value) == "<LazyConfig value: unbound>"
+    lazy.bind()
+    assert repr(lazy.value) == "<LazyConfig value: bound to AppConfig>"

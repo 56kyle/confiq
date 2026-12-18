@@ -336,3 +336,7 @@ def test_build_path_table_with_diamond_schema_expands_both_branches() -> None:
         ("primary", _SharedEndpoint),
         ("replica", _SharedEndpoint),
     ]
+
+
+def test_iter_nested_schemas_with_non_schema_type_yields_nothing() -> None:
+    assert list(iter_nested_schemas(int)) == []

@@ -266,3 +266,14 @@ def test_file_source_name_includes_path(tmp_path: Path) -> None:
 
 def test_source_not_found_error_is_subclass_of_source_error() -> None:
     assert issubclass(SourceNotFoundError, SourceError)
+
+
+def test_file_source_fetch_wraps_os_error_when_path_is_directory(tmp_path: Path) -> None:
+    directory = tmp_path / "subdir.json"
+    directory.mkdir()
+
+    with pytest.raises(SourceError) as exc_info:
+        FileSource(directory).fetch()
+
+    assert not isinstance(exc_info.value, SourceNotFoundError)
+    assert str(directory) in str(exc_info.value)

@@ -13,12 +13,14 @@ inside sync tests, mirroring tests/unit_tests/test_context.py (ADR 0013, no thre
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import copy
 from typing import TYPE_CHECKING
 
 import pytest
 
+from confiq import ArgparseSource
 from confiq import MemorySource
 from confiq import SchemalessConfig
 from confiq._resolve import _fetch_one_async
@@ -199,3 +201,19 @@ def test__fetch_one_async_with_neither_color_raises_confiq_error_naming_source()
         asyncio.run(_fetch_one_async(_NeitherSource(name="broken")))
 
     assert "broken" in str(exc_info.value)
+
+
+def test_resolve_async_with_binding_source_binds_cli_arguments() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=argparse.SUPPRESS)
+    namespace = parser.parse_args(["--port", "9090"])
+
+    result = asyncio.run(
+        resolve_async(
+            SinglePort,
+            [AsyncMemorySource({"port": 8080}), ArgparseSource(namespace)],
+        ),
+    )
+
+    assert isinstance(result, SinglePort)
+    assert result.port == 9090
