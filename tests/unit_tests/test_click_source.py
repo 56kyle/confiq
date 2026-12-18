@@ -44,21 +44,21 @@ class _DuckParam:
     """A minimal real parameter satisfying the private capture surface."""
 
     def __init__(self, name: str) -> None:
-        self.name = name
+        self.name: str = name
 
 
 class _DuckParameterSource:
     """A minimal real parameter-source carrying only the enum member's name."""
 
     def __init__(self, name: str) -> None:
-        self.name = name
+        self.name: str = name
 
 
 class _DuckCommand:
     """A minimal real command exposing its parameters and a null callback."""
 
     def __init__(self, params: Sequence[_DuckParam]) -> None:
-        self.params = params
+        self.params: Sequence[_DuckParam] = params
         self.callback: Callable[..., object] | None = None
 
 
@@ -66,8 +66,8 @@ class _DuckContext:
     """A minimal real object satisfying CommandContext, for pinning context= without a live command."""
 
     def __init__(self, params: Mapping[str, object]) -> None:
-        self.params = params
-        self.command = _DuckCommand([_DuckParam(name) for name in params])
+        self.params: Mapping[str, object] = params
+        self.command: _DuckCommand = _DuckCommand([_DuckParam(name) for name in params])
 
     def get_parameter_source(self, name: str) -> _DuckParameterSource | None:  # noqa: ARG002
         return _DuckParameterSource(_EXPLICIT_PARAMETER_SOURCE)

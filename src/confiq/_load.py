@@ -135,7 +135,7 @@ def _spec_from_args(
         if sources is not None or profile is not None or plugins != ():
             raise TypeError(
                 "the spec form takes the spec alone; pass sources/profile/plugins through "
-                "the ResolutionSpec, or use the convenience form (schema, sources, ...).",
+                + "the ResolutionSpec, or use the convenience form (schema, sources, ...).",
             )
         return schema
     if sources is None:

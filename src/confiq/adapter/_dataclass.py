@@ -26,8 +26,8 @@ class DataclassAdapter(SchemaAdapter[T]):
     """
 
     def __init__(self, schema: type[T]) -> None:
-        self._schema = schema
-        self._type_adapter = TypeAdapter(schema)
+        self._schema: type[T] = schema
+        self._type_adapter: TypeAdapter[T] = TypeAdapter(schema)
 
     def field_metadata(self) -> FieldAnnotations:
         """Returns the schema's dotted-path table read via get_type_hints (ADR 0026)."""

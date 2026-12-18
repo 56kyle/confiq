@@ -22,7 +22,7 @@ class MemorySource:
         profile: str | None = None,
     ) -> None:
         self._data: dict[str, Any] = copy.deepcopy(dict(data))
-        self._name = name
+        self._name: str = name
         self.profile: str | None = profile
 
     @property

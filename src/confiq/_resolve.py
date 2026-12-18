@@ -188,7 +188,7 @@ def _contribute_sync(source: Source) -> ContributedEntry:
         return ContributedEntry(source, source.fetch())
     raise ConfiqError(
         f"{source.name}: source implements neither fetch() nor raw bindings; "
-        f"implement fetch() or expose it as a binding source.",
+        + "implement fetch() or expose it as a binding source.",
     )
 
 
@@ -470,7 +470,7 @@ def assert_no_async_sources(
         if isinstance(source, AsyncSource) and not isinstance(source, SyncSource):
             raise ConfiqError(
                 f"{source.name}: source is async-only and cannot be {action} synchronously; "
-                f"call {alternative} instead.",
+                + f"call {alternative} instead.",
             )
 
 

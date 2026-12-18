@@ -172,7 +172,7 @@ def _require_frozen_schema(schema: type[Any] | None) -> None:
     if schema is None:
         raise SchemaError(
             "ConfigHandle requires a frozen schema; a schemaless config has no immutable snapshot. "
-            "Use a frozen pydantic model (model_config = ConfigDict(frozen=True)) or a frozen dataclass.",
+            + "Use a frozen pydantic model (model_config = ConfigDict(frozen=True)) or a frozen dataclass.",
         )
     _require_frozen_type(schema, path=None)
     for nested_path, nested_schema in iter_nested_schemas(schema):
@@ -186,7 +186,7 @@ def _require_frozen_type(schema: type[Any], *, path: str | None) -> None:
         if not schema.model_config.get("frozen", False):
             raise SchemaError(
                 f"ConfigHandle requires a frozen schema; {subject} is not frozen. "
-                f"Set model_config = ConfigDict(frozen=True).",
+                + "Set model_config = ConfigDict(frozen=True).",
             )
         return
     if dataclasses.is_dataclass(schema):
@@ -195,10 +195,10 @@ def _require_frozen_type(schema: type[Any], *, path: str | None) -> None:
             kind_prefix = "dataclass " if path is None else ""
             raise SchemaError(
                 f"ConfigHandle requires a frozen schema; {kind_prefix}{subject} is not frozen. "
-                f"Declare it with @dataclass(frozen=True).",
+                + "Declare it with @dataclass(frozen=True).",
             )
         return
     raise SchemaError(
         f"ConfigHandle requires a frozen schema; {subject} cannot express frozenness. "
-        f"Use a frozen pydantic model (model_config = ConfigDict(frozen=True)) or a frozen dataclass.",
+        + "Use a frozen pydantic model (model_config = ConfigDict(frozen=True)) or a frozen dataclass.",
     )

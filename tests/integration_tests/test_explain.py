@@ -30,10 +30,11 @@ from confiq.exceptions import ConfiqError
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from typing import Any
+    from typing import ClassVar
 
 
 class _Db(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     host: str = "localhost"
     port: int = 5432
@@ -41,7 +42,7 @@ class _Db(BaseModel):
 
 
 class _Settings(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     db: _Db = _Db()
     api_key: SecretStr | None = None
@@ -50,7 +51,7 @@ class _Settings(BaseModel):
 
 
 class _ExtraAllowed(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="allow")
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="allow")
 
     host: str
 
@@ -69,8 +70,8 @@ class _TdSettings(typing_extensions.TypedDict):
 
 class _AsyncSource:
     def __init__(self, data: Mapping[str, Any], name: str = "async-src") -> None:
-        self._data = data
-        self._name = name
+        self._data: Mapping[str, object] = data
+        self._name: str = name
 
     @property
     def name(self) -> str:
@@ -181,7 +182,7 @@ def test_explain_ignores_dropped_unknown_keys_including_method_names() -> None:
 
 
 class _DictAndOptionalSchema(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     labels: dict[str, str]
     fallback: _Db | None = None

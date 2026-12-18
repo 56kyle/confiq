@@ -13,6 +13,7 @@ from confiq.loader._json import JsonLoader
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from types import ModuleType
 
     from confiq.loader._loader import Loader
 
@@ -37,13 +38,13 @@ class AwsSecretsManagerSource:
         required: bool = True,
         profile: str | None = None,
     ) -> None:
-        self._secret_id = secret_id
-        self._region_name = region_name
-        self._profile_name = profile_name
+        self._secret_id: str = secret_id
+        self._region_name: str | None = region_name
+        self._profile_name: str | None = profile_name
         self._loader: Loader = loader if loader is not None else JsonLoader()
-        self._required = required
+        self._required: bool = required
         self.profile: str | None = profile
-        self._boto3 = import_optional("boto3", extra="aws")
+        self._boto3: ModuleType = import_optional("boto3", extra="aws")
 
     @property
     def name(self) -> str:

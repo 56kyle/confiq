@@ -61,8 +61,8 @@ class _AsyncMemorySource:
         profile: str | None = None,
     ) -> None:
         self._data: dict[str, Any] = copy.deepcopy(dict(data))
-        self.name = name
-        self.profile = profile
+        self.name: str = name
+        self.profile: str | None = profile
 
     async def fetch_async(self) -> Mapping[str, Any]:
         return copy.deepcopy(self._data)
@@ -80,9 +80,9 @@ class _SleepingAsyncSource:
         profile: str | None = None,
     ) -> None:
         self._data: dict[str, Any] = copy.deepcopy(dict(data))
-        self._delay = delay
-        self.name = name
-        self.profile = profile
+        self._delay: float = delay
+        self.name: str = name
+        self.profile: str | None = profile
 
     async def fetch_async(self) -> Mapping[str, Any]:
         await asyncio.sleep(self._delay)
@@ -108,10 +108,10 @@ class _RendezvousAsyncSource:
         profile: str | None = None,
     ) -> None:
         self._data: dict[str, Any] = copy.deepcopy(dict(data))
-        self._started = started
-        self._peer_started = peer_started
-        self.name = name
-        self.profile = profile
+        self._started: asyncio.Event = started
+        self._peer_started: asyncio.Event = peer_started
+        self.name: str = name
+        self.profile: str | None = profile
 
     async def fetch_async(self) -> Mapping[str, Any]:
         self._started.set()
@@ -132,8 +132,8 @@ class _DualSource:
     ) -> None:
         self._sync_data: dict[str, Any] = copy.deepcopy(dict(sync_data))
         self._async_data: dict[str, Any] = copy.deepcopy(dict(async_data))
-        self.name = name
-        self.profile = profile
+        self.name: str = name
+        self.profile: str | None = profile
 
     def fetch(self) -> Mapping[str, Any]:
         return copy.deepcopy(self._sync_data)
@@ -146,8 +146,8 @@ class _NeitherSource:
     """Object satisfying only the base Source protocol: neither fetch nor fetch_async."""
 
     def __init__(self, name: str = "neither", profile: str | None = None) -> None:
-        self.name = name
-        self.profile = profile
+        self.name: str = name
+        self.profile: str | None = profile
 
 
 def test_resolve_async_with_async_only_source_resolves_to_validated_instance() -> None:

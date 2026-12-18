@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 from pydantic import BaseModel
 from pydantic import ConfigDict
@@ -20,8 +22,12 @@ from confiq.adapter._path_table import build_path_table
 from confiq.adapter._path_table import secret_paths
 
 
+if TYPE_CHECKING:
+    from typing import ClassVar
+
+
 class _Db(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     host: str = "localhost"
     port: int = 5432
@@ -29,7 +35,7 @@ class _Db(BaseModel):
 
 
 class _Settings(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     db: _Db = _Db()
     optional_secret: SecretStr | None = None

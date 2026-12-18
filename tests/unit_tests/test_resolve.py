@@ -24,8 +24,8 @@ class _AsyncOnlySource:
     """Fake source implementing only the async fetch (an AsyncSource that is not a SyncSource)."""
 
     def __init__(self, name: str = "async-only", profile: str | None = None) -> None:
-        self.name = name
-        self.profile = profile
+        self.name: str = name
+        self.profile: str | None = profile
 
     async def fetch_async(self) -> Mapping[str, Any]:
         return {}
@@ -35,8 +35,8 @@ class _DualSource:
     """Fake source implementing both fetch and fetch_async (async guard must let it pass)."""
 
     def __init__(self, name: str = "dual", profile: str | None = None) -> None:
-        self.name = name
-        self.profile = profile
+        self.name: str = name
+        self.profile: str | None = profile
 
     def fetch(self) -> Mapping[str, Any]:
         return {}

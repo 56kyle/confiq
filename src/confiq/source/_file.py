@@ -50,19 +50,19 @@ class FileSource:
         profile: str | None = None,
         storage_options: Mapping[str, Any] | None = None,
     ) -> None:
-        self._location = str(path)
-        self._loader = loader
-        self._required = required
+        self._location: str = str(path)
+        self._loader: Loader | None = loader
+        self._required: bool = required
         self.profile: str | None = profile
-        self._storage_options = storage_options
+        self._storage_options: Mapping[str, object] | None = storage_options
         if self._is_remote(self._location):
             self._local_path: Path | None = None
-            self._suffix = self._remote_suffix(self._location)
+            self._suffix: str = self._remote_suffix(self._location)
         else:
             if storage_options is not None:
                 raise ValueError(
                     "storage_options applies only to remote URIs (fsspec backends); "
-                    f"{self._location!r} is a local path.",
+                    + f"{self._location!r} is a local path.",
                 )
             self._local_path = Path(path)
             self._suffix = self._local_path.suffix

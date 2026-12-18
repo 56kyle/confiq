@@ -39,9 +39,9 @@ class DotenvSource:
         required: bool = False,
         profile: str | None = None,
     ) -> None:
-        self._path = Path(path)
+        self._path: Path = Path(path)
         self._aliases: dict[str, str] = dict(aliases or {})
-        self._required = required
+        self._required: bool = required
         self.profile: str | None = profile
 
     @property

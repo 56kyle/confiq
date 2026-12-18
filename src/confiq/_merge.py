@@ -30,7 +30,7 @@ class ResolvedSnapshot:
 
     merged: Mapping[str, Any]
     provenance: Provenance
-    shadowed: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    shadowed: Mapping[str, tuple[str, ...]] = field(default_factory=dict[str, tuple[str, ...]])
 
 
 def merge_sources(fetched: Sequence[FetchedEntry]) -> ResolvedSnapshot:

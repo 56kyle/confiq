@@ -241,7 +241,7 @@ def test_file_source_name_includes_remote_uri_without_mangling() -> None:
 
 
 class _ImportErrorLoader:
-    suffixes = frozenset({".json"})
+    suffixes: frozenset[str] = frozenset({".json"})
 
     def parse(self, raw: bytes) -> dict[str, object]:
         _ = raw

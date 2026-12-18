@@ -18,7 +18,7 @@ class SourceError(ConfiqError):
     """A configuration source failed to fetch or decode its backing input (design.md §5.7, §13)."""
 
     def __init__(self, source_name: str, message: str) -> None:
-        self.source_name = source_name
+        self.source_name: str = source_name
         super().__init__(f"{source_name}: {message}")
 
 
@@ -38,12 +38,12 @@ class AmbiguousBindingError(SchemaError):
     """
 
     def __init__(self, parameter: str, candidates: tuple[str, ...]) -> None:
-        self.parameter = parameter
-        self.candidates = candidates
+        self.parameter: str = parameter
+        self.candidates: tuple[str, ...] = candidates
         rendered = ", ".join(candidates)
         super().__init__(
             f"CLI parameter {parameter!r} is ambiguous: its name matches config paths "
-            f"{rendered}. Disambiguate with ConfigBind('dotted.path').",
+            + f"{rendered}. Disambiguate with ConfigBind('dotted.path').",
         )
 
 
@@ -55,7 +55,7 @@ class UnknownBindTargetError(SchemaError):
     """
 
     def __init__(self, target: str) -> None:
-        self.target = target
+        self.target: str = target
         super().__init__(
             f"config path {target!r} is not a field in the schema; it must name a leaf in the schema path table.",
         )
@@ -69,7 +69,7 @@ class IntermediateBindTargetError(SchemaError):
     """
 
     def __init__(self, target: str) -> None:
-        self.target = target
+        self.target: str = target
         super().__init__(
             f"config path {target!r} binds to an intermediate node, not a leaf; bind a scalar leaf path.",
         )
@@ -101,7 +101,7 @@ class _AggregateError(ConfiqError):
         coerced = tuple(contexts)
         if not coerced:
             raise ValueError(f"{type(self).__name__} requires at least one context")
-        self._contexts = coerced
+        self._contexts: tuple[ErrorContext, ...] = coerced
         super().__init__(_render_contexts(coerced))
 
     @property
@@ -139,5 +139,5 @@ class ConfigValidationError(_AggregateError):
         *,
         original: Exception | None = None,
     ) -> None:
-        self.original = original
+        self.original: Exception | None = original
         super().__init__(contexts)

@@ -54,8 +54,8 @@ class _AsyncMemorySource:
         profile: str | None = None,
     ) -> None:
         self._data: dict[str, Any] = copy.deepcopy(dict(data))
-        self.name = name
-        self.profile = profile
+        self.name: str = name
+        self.profile: str | None = profile
 
     async def fetch_async(self) -> Mapping[str, Any]:
         return copy.deepcopy(self._data)

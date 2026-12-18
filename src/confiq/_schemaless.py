@@ -12,10 +12,10 @@ class SchemalessConfig(Mapping[str, Any]):
     """Read-only mapping that wraps nested mappings recursively (design.md §7.4)."""
 
     def __init__(self, data: Mapping[str, Any]) -> None:
-        self._data = data
+        self._data: Mapping[str, object] = data
 
     def __getitem__(self, key: str) -> Any:  # pyright: ignore[reportAny]  # §7.4 opt-out: subscript is untyped by design
-        value = cast("object", self._data[key])
+        value = self._data[key]
         if isinstance(value, Mapping):
             return SchemalessConfig(cast("Mapping[str, Any]", value))
         return value

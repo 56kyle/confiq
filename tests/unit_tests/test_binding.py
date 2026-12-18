@@ -58,7 +58,7 @@ class _FakeBindingSource:
     """A minimal BindingSource yielding fixed RawBindings (test-local, no Click context)."""
 
     def __init__(self, bindings: Sequence[RawBinding]) -> None:
-        self._bindings = tuple(bindings)
+        self._bindings: tuple[RawBinding, ...] = tuple(bindings)
         self.profile: str | None = None
 
     @property

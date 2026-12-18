@@ -31,8 +31,8 @@ class TypedDictAdapter(SchemaAdapter[T]):
     """
 
     def __init__(self, schema: type[T]) -> None:
-        self._schema = schema
-        self._type_adapter = _build_type_adapter(schema)
+        self._schema: type[T] = schema
+        self._type_adapter: TypeAdapter[T] = _build_type_adapter(schema)
 
     def field_metadata(self) -> FieldAnnotations:
         """Returns the schema's dotted-path table read via get_type_hints (ADR 0026)."""
@@ -51,6 +51,6 @@ def _build_type_adapter(schema: type[T]) -> TypeAdapter[T]:
         if sys.version_info < _MIN_TYPING_TYPEDDICT_VERSION:
             raise SchemaError(
                 f"could not adapt TypedDict schema {schema_name}: use "
-                f"typing_extensions.TypedDict instead of typing.TypedDict on Python < 3.12",
+                + "typing_extensions.TypedDict instead of typing.TypedDict on Python < 3.12",
             ) from error
         raise SchemaError(f"could not adapt TypedDict schema {schema_name}") from error

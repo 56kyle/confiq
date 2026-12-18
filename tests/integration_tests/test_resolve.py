@@ -99,8 +99,8 @@ class _AsyncOnlySource:
     """Fake async-only source (implements fetch_async but not fetch)."""
 
     def __init__(self, name: str = "async-only", profile: str | None = None) -> None:
-        self.name = name
-        self.profile = profile
+        self.name: str = name
+        self.profile: str | None = profile
 
     async def fetch_async(self) -> Mapping[str, Any]:
         return {}

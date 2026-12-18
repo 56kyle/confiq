@@ -22,18 +22,18 @@ if TYPE_CHECKING:
 
 class _Param:
     def __init__(self, name: str | None) -> None:
-        self.name = name
+        self.name: str | None = name
 
 
 class _ParamSource:
     def __init__(self, name: str) -> None:
-        self.name = name
+        self.name: str = name
 
 
 class _Command:
     def __init__(self, params: Sequence[_Param], callback: Callable[..., object] | None = None) -> None:
-        self.params = params
-        self.callback = callback
+        self.params: Sequence[_Param] = params
+        self.callback: Callable[..., object] | None = callback
 
 
 class _Context:
@@ -44,9 +44,9 @@ class _Context:
         callback: Callable[..., object] | None = None,
         extra_params: Sequence[_Param] = (),
     ) -> None:
-        self.params = params
-        self._sources = sources
-        self.command = _Command([_Param(name) for name in params] + list(extra_params), callback=callback)
+        self.params: Mapping[str, object] = params
+        self._sources: Mapping[str, str | None] = sources
+        self.command: _Command = _Command([_Param(name) for name in params] + list(extra_params), callback=callback)
 
     def get_parameter_source(self, name: str) -> _ParamSource | None:
         source_name = self._sources.get(name)

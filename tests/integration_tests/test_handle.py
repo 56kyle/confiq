@@ -32,10 +32,11 @@ from confiq.exceptions import SchemaError
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from typing import Any
+    from typing import ClassVar
 
 
 class FrozenPort(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     port: int
 
@@ -73,7 +74,7 @@ class _MutableSource:
 
     def __init__(self, data: Mapping[str, Any], name: str = "mutable") -> None:
         self.data: Mapping[str, Any] = data
-        self._name = name
+        self._name: str = name
 
     @property
     def name(self) -> str:
@@ -153,7 +154,7 @@ def test_reload_skips_a_weakly_collected_subscriber() -> None:
 
     class _Subscriber:
         def __init__(self, sink: list[tuple[FrozenPort, FrozenPort]]) -> None:
-            self.sink = sink
+            self.sink: list[tuple[FrozenPort, FrozenPort]] = sink
 
         def on_reload(self, old: FrozenPort, new: FrozenPort) -> None:
             self.sink.append((old, new))
@@ -173,7 +174,7 @@ def test_reentrant_sync_subscriber_fast_fails_with_runtime_error() -> None:
     source = _MutableSource({"port": 1})
     handle = _frozen_handle(source)
 
-    def reentrant(old: FrozenPort, new: FrozenPort) -> None:
+    def reentrant(_old: FrozenPort, _new: FrozenPort) -> None:
         _ = handle.reload()
 
     handle.on_reload(reentrant)
@@ -187,7 +188,7 @@ def test_reload_refuses_when_a_live_async_subscriber_is_registered() -> None:
     source = _MutableSource({"port": 1})
     handle = _frozen_handle(source)
 
-    async def _async_subscriber(old: FrozenPort, new: FrozenPort) -> None:
+    async def _async_subscriber(_old: FrozenPort, _new: FrozenPort) -> None:
         return None
 
     handle.on_reload(_async_subscriber)
@@ -278,7 +279,7 @@ def test_reentrant_async_subscriber_fast_fails_with_runtime_error() -> None:
     source = _MutableSource({"port": 1})
     handle = _frozen_handle(source)
 
-    async def _reentrant(old: FrozenPort, new: FrozenPort) -> None:
+    async def _reentrant(_old: FrozenPort, _new: FrozenPort) -> None:
         _ = await handle.reload_async()
 
     handle.on_reload(_reentrant)
@@ -296,8 +297,8 @@ class _MutableAsyncSource:
 
     def __init__(self, data: Mapping[str, Any], name: str = "async-mutable") -> None:
         self.data: Mapping[str, Any] = data
-        self._name = name
-        self.fetch_calls = 0
+        self._name: str = name
+        self.fetch_calls: int = 0
 
     @property
     def name(self) -> str:
@@ -313,13 +314,13 @@ class _MutableAsyncSource:
 
 
 class _FrozenNestedModel(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     host: str
 
 
 class _FrozenWithContainers(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     nested: _FrozenNestedModel
     tags: list[str]
@@ -327,37 +328,37 @@ class _FrozenWithContainers(BaseModel):
 
 
 class _FrozenWithMutableNestedModel(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     nested: MutablePort
 
 
 class _FrozenWithMutableNestedDataclass(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     nested: MutablePortDataclass
 
 
 class _FrozenWithMutableNestedPydanticDataclass(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     nested: MutablePortPydanticDataclass
 
 
 class _FrozenWithNestedTypedDict(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     nested: PortTypedDict
 
 
 class _FrozenMidWithMutableLeaf(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     leaf: MutablePort
 
 
 class _FrozenDeepRoot(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     mid: _FrozenMidWithMutableLeaf
 

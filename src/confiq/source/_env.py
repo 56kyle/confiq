@@ -30,8 +30,8 @@ class EnvSource:
         aliases: Mapping[str, str] | None = None,
         profile: str | None = None,
     ) -> None:
-        self._prefix = prefix
-        self._delimiter = delimiter
+        self._prefix: str = prefix
+        self._delimiter: str = delimiter
         self._aliases: dict[str, str] = dict(aliases or {})
         self.profile: str | None = profile
 

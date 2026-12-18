@@ -107,7 +107,10 @@ def test_aws_secrets_manager_source_fetch_with_sdk_error_raises_source_error(mon
             _ = SecretId
             raise RuntimeError("boom")
 
-    monkeypatch.setattr(AwsSecretsManagerSource, "_client", lambda _self: _FakeClient())
+    def _fake_client(_self: AwsSecretsManagerSource) -> _FakeClient:
+        return _FakeClient()
+
+    monkeypatch.setattr(AwsSecretsManagerSource, "_client", _fake_client)
 
     with pytest.raises(SourceError) as excinfo:
         AwsSecretsManagerSource("app/config").fetch()
