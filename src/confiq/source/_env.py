@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
-from collections.abc import Sequence
+from typing import TYPE_CHECKING
 from typing import Any
 
-from confiq.source._base_source import BaseSource
 from confiq.source._env_mapping import flat_to_nested
 
 
-class EnvSource(BaseSource):
-    """Maps PREFIX__NESTED__KEY env vars to nested config paths (design_d §5.4, ADR 0048).
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from collections.abc import Sequence
+
+
+class EnvSource:
+    """Maps PREFIX__NESTED__KEY env vars to nested config paths (design.md §5.4, ADR 0048).
 
     Values are raw strings; coercion via ConfigField.parser happens in resolver step 5. An
     aliases map reads a specifically-named var into a declared config path, winning over the
@@ -27,10 +30,10 @@ class EnvSource(BaseSource):
         aliases: Mapping[str, str] | None = None,
         profile: str | None = None,
     ) -> None:
-        self._prefix = prefix
-        self._delimiter = delimiter
+        self._prefix: str = prefix
+        self._delimiter: str = delimiter
         self._aliases: dict[str, str] = dict(aliases or {})
-        self.profile = profile
+        self.profile: str | None = profile
 
     @property
     def name(self) -> str:

@@ -3,20 +3,23 @@
 The sole core reader is the LazyConfig proxy (Stage 8); load() never consults
 this overlay (ADR 0028).
 """
+
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator
-from collections.abc import Generator
-from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import TYPE_CHECKING
 from typing import Any
 
 
-_OVERRIDE_VAR: ContextVar[Mapping[str, Any] | None] = ContextVar(
-    "_confiq_override", default=None
-)
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+    from collections.abc import Generator
+    from collections.abc import Mapping
+
+
+_OVERRIDE_VAR: ContextVar[Mapping[str, Any] | None] = ContextVar("_confiq_override", default=None)
 
 
 @contextmanager

@@ -10,7 +10,6 @@ from dataclasses import FrozenInstanceError
 from typing import TYPE_CHECKING
 
 import pytest
-from pydantic import BaseModel
 
 from confiq import MemorySource
 from confiq import ResolutionSpec
@@ -18,27 +17,12 @@ from confiq import load
 from confiq import spec_with
 from confiq._load import _SPEC_WITH_SOURCE_NAME
 from confiq.exceptions import ConfiqError
+from tests.helpers import AsyncMemorySource
+from tests.helpers import SinglePort
 
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from collections.abc import Mapping
-    from typing import Any
-
-
-class SinglePort(BaseModel):
-    port: int
-
-
-class _AsyncOnlySource:
-    """Fake async-only source (implements fetch_async but not fetch)."""
-
-    def __init__(self, name: str = "async-only", profile: str | None = None) -> None:
-        self.name = name
-        self.profile = profile
-
-    async def fetch_async(self) -> Mapping[str, Any]:
-        return {}
 
 
 def test_resolution_spec_is_frozen() -> None:
@@ -129,6 +113,29 @@ def test_spec_with_preserves_schema_profile_and_plugins() -> None:
     assert spliced.plugins == (plugin,)
 
 
+def test_resolution_spec_with_sources_appends_in_order_leaving_original_unchanged() -> None:
+    first = MemorySource({"port": 1}, name="first")
+    second = MemorySource({"port": 2}, name="second")
+    third = MemorySource({"port": 3}, name="third")
+    plugin = object()
+    base = ResolutionSpec(SinglePort, [first], profile="prod", plugins=(plugin,))
+
+    extended = base.with_sources(second, third)
+
+    assert extended is not base
+    assert base.sources == (first,)
+    assert extended.sources == (first, second, third)
+    assert extended.schema is SinglePort
+    assert extended.profile == "prod"
+    assert extended.plugins == (plugin,)
+
+
+def test_resolution_spec_with_sources_empty_returns_self() -> None:
+    base = ResolutionSpec(SinglePort, [MemorySource({"port": 1})])
+
+    assert base.with_sources() is base
+
+
 def test_load_with_spec_form_routes_through_resolve() -> None:
     spec = ResolutionSpec(SinglePort, (MemorySource({"port": 8080}),))
 
@@ -176,7 +183,7 @@ def test_load_with_convenience_form_missing_sources_raises_type_error_naming_sou
 
 def test_load_with_async_only_source_refuses_pointing_to_load_async() -> None:
     with pytest.raises(ConfiqError) as exc_info:
-        load(SinglePort, [_AsyncOnlySource(name="vault")])  # pyright: ignore[reportCallIssue, reportArgumentType]  # async-only source deliberately violates SyncSource to exercise the guard
+        load(SinglePort, [AsyncMemorySource(name="vault")])  # pyright: ignore[reportCallIssue, reportArgumentType]  # async-only source deliberately violates SyncSource to exercise the guard
 
     message = str(exc_info.value)
     assert "vault" in message

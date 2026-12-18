@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-06-07
 ---
+
 # Refactor Source/AsyncSource into Source/SyncSource/AsyncSource
 
 ## Context and Problem Statement
@@ -79,12 +80,12 @@ class AsyncSource(Source, Protocol):
 
 ### Impact on call sites
 
-| Location | Before | After |
-|---|---|---|
-| `resolve()` | `Sequence[Source]` | `Sequence[SyncSource]` |
-| `resolve_async()` | `Sequence[Source \| AsyncSource]` | `Sequence[Source]` |
-| `_filter_by_profile()` | `Sequence[Source \| AsyncSource]` | `Sequence[Source]` |
-| `_assert_no_async_sources()` | runtime guard | replaced by static type |
+| Location                     | Before                            | After                   |
+| ---------------------------- | --------------------------------- | ----------------------- |
+| `resolve()`                  | `Sequence[Source]`                | `Sequence[SyncSource]`  |
+| `resolve_async()`            | `Sequence[Source \| AsyncSource]` | `Sequence[Source]`      |
+| `_filter_by_profile()`       | `Sequence[Source \| AsyncSource]` | `Sequence[Source]`      |
+| `_assert_no_async_sources()` | runtime guard                     | replaced by static type |
 
 The `_assert_no_async_sources()` guard is removed from the static type
 signature of `resolve()`, which now accepts `Sequence[SyncSource]`. A
@@ -105,6 +106,7 @@ source lists constructed without static type annotations.
 ### Consequences
 
 **Positive:**
+
 - Shared attribute contract in one place; adding a future attribute requires
   one edit in `Source`, not two.
 - `resolve_async()` and `_filter_by_profile()` accept `Sequence[Source]` —
@@ -113,6 +115,7 @@ source lists constructed without static type annotations.
   classify any source.
 
 **Negative:**
+
 - `Source` is a breaking rename for the sync contract. Existing source
   implementations must update their annotation from `Source` to `SyncSource`.
   Since the project is pre-release and in design_d, this is acceptable.

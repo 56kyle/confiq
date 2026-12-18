@@ -1,13 +1,19 @@
 ---
-status: accepted
+status: superseded
 date: 2026-06-12
 amended-by: "0039"
+superseded-by: "0055"
 ---
+
 # Secret Masking Refuses on Schema Kinds That Cannot Honor It
 
-> **Amended by ADR 0039.** This ADR set the *principle* (refuse `secret=True` on a kind that
-> cannot mask) but left the *locus* open; ADR 0039 pins it — the refusal is adapter-owned via a
-> `masks_secrets`/`kind` protocol and raises a dedicated `SecretMaskingError(SchemaError)`.
+> **Superseded by ADR 0055.** `ConfigField(secret=True)` and its refusal machinery are retired in
+> favor of Pydantic's native value-level `SecretStr` / `SecretBytes` / `Secret[T]` types, which mask
+> `repr()`, `str()`, and serialization (`model_dump()`, `model_dump_json()`, `asdict()`) across all
+> schema kinds — including `TypedDict` — with zero monkeypatching. ADR 0033's core principle ("never
+> silently provide a weaker secret guarantee than the user believes they have") stands; ADR 0055
+> delivers it without a `ConfigField.secret` flag. The historical reasoning below is retained for
+> the record.
 
 ## Context and Problem Statement
 
@@ -30,7 +36,7 @@ would want is for a developer to not know that it wasn't actually a secret."
 
 - A secret leak is a maximum-severity failure; the failure-moment experience dominates
   any writing-moment convenience here.
-- The user *explicitly requested* the guarantee by writing `secret=True` — this is not a
+- The user _explicitly requested_ the guarantee by writing `secret=True` — this is not a
   capability quietly absent, it is a declared intent the library cannot honor.
 - The gradient (§3) remains legitimate for capabilities the user did not ask for
   (rich serialization, attribute access); it must not extend to silently dropping
@@ -64,17 +70,19 @@ canonical silent degradation, at the highest severity the library can encounter.
 - **Refused kinds:** `TypedDict` (resolves to a plain dict; nowhere to hang a masked
   repr). Schemaless mode has no fields and therefore no `ConfigField` at all — the
   refusal is structurally unreachable there, which the gradient note should state.
-- Masking in *error output* is independent of repr and applies wherever metadata exists;
+- Masking in _error output_ is independent of repr and applies wherever metadata exists;
   the refusal is specifically about kinds where the value object itself cannot mask.
 
 ### Consequences
 
 **Positive:**
+
 - `secret=True` is now a guarantee or an error — never a decoration.
 - The failure surfaces at load time on the developer's machine, not at leak time in
   production logs.
 
 **Negative:**
+
 - A `TypedDict` user with a secret field must restructure (or wrap that section in a
   dataclass/model) rather than proceed unmasked. That friction is the point, but it is
   friction.

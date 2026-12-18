@@ -3,12 +3,13 @@ status: superseded
 date: 2026-07-13
 superseded-by: "0048"
 ---
+
 # `ConfigField(env=...)` Per-Field Override Deferred to the CLI/Binding Stage; Refused Loudly Until Then
 
 > **Superseded by ADR 0048.** When this override became concrete at Stage 7, its
 > premise — that env override is a per-field "twin" of CLI binding sharing the path-table
-> machinery — did not survive scrutiny: env override routes *field → env-var* (no dotting, no
-> ambiguity), CLI binding routes *param-name → field-path* (the whole ADR 0027 convention). It
+> machinery — did not survive scrutiny: env override routes _field → env-var_ (no dotting, no
+> ambiguity), CLI binding routes _param-name → field-path_ (the whole ADR 0027 convention). It
 > was a Model-2 (field-level binding) intrusion into confiq's Model-1 (positional cascade)
 > reconciler. ADR 0048 removes `ConfigField(env=...)` and moves custom external var names to
 > `EnvSource`/`DotenvSource` `aliases` (source-side). The historical reasoning below is retained
@@ -25,7 +26,7 @@ Stage 3 made `EnvSource` deliberately **schema-blind**: it maps `PREFIX__NESTED_
 nested dict and has never seen the schema (project status, ADR 0026 key space). Honoring a
 custom-name override therefore requires the **path table** (dotted path → `Annotated` extras),
 which only the resolver holds together with the sources. So the override is structurally a
-resolver concern — the question Stage 4 must answer is *which stage* grows that capability, and
+resolver concern — the question Stage 4 must answer is _which stage_ grows that capability, and
 what happens to a populated `env=` in the meantime.
 
 Two facts shape the answer:
@@ -48,7 +49,7 @@ Two facts shape the answer:
   list."
 - **Refusal over degradation (design_d §2, ADR 0034).** A declared annotation that silently
   does nothing is the exact failure mode the project refuses. If the capability is not yet
-  wired, a populated `env=` must *fail loudly*, not no-op.
+  wired, a populated `env=` must _fail loudly_, not no-op.
 - **Sequencing, not scope (ADR 0035, capacity vs membership).** Deferral here is a "later,"
   driven by shared-machinery sequencing — not a claim that env override is out of scope.
 
@@ -81,6 +82,7 @@ coerce behavior Stage 4 ships.
 ### Consequences
 
 **Positive:**
+
 - The resolver stays decoupled from `os.environ`; env precedence stays entirely in the source
   list (§6.1).
 - Env override and `ConfigBind` will share one path-table-validated implementation — no twin
@@ -88,10 +90,11 @@ coerce behavior Stage 4 ships.
 - A populated `env=` fails at load with an actionable message, honoring §2 — no silent gap.
 
 **Negative:**
+
 - `ConfigField(env=...)` is unusable until Stage 7; a user who wants it today is blocked, not
   degraded. Acceptable under capacity-sequences-essential-work (ADR 0035): the capability is
   in scope, just later, and the interim refusal is honest.
-- A schema that merely *declares* `env=` cannot be resolved at all until Stage 7, even if that
+- A schema that merely _declares_ `env=` cannot be resolved at all until Stage 7, even if that
   field is otherwise satisfied by another source. This is the deliberate loud-refusal cost;
   the alternative (silent no-op) was rejected as worse.
 
@@ -99,5 +102,5 @@ coerce behavior Stage 4 ships.
 
 Updates §6.2 step 5 to record that per-field env override lands with `ConfigBind` (Stage 7) and
 is refused with `SchemaError` until then. The §6.2 step 2 mention of `ConfigField.env` /
-`ConfigBind` overrides during fetch remains the eventual design; this ADR sequences *when* it
+`ConfigBind` overrides during fetch remains the eventual design; this ADR sequences _when_ it
 is honored and specifies the interim refusal.

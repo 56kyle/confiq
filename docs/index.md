@@ -1,10 +1,17 @@
 ```{include} ../README.md
+---
+end-before: "<!-- github-links -->"
+---
 
 ```
 
-[license]: license
+[design specification]: design
+[implementation plan]: https://github.com/56kyle/confiq/blob/main/docs/implementation_plan.md
+[adrs]: https://github.com/56kyle/confiq/tree/main/docs/decisions
+[usage guide]: usage
 [contributor guide]: contributing
-[command-line reference]: usage
+[code of conduct]: codeofconduct
+[license]: license
 
 ```{toctree}
 ---
@@ -13,6 +20,7 @@ maxdepth: 1
 ---
 
 usage
+design
 reference
 contributing
 Code of Conduct <codeofconduct>

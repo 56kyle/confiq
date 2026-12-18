@@ -1,0 +1,168 @@
+"""Unit tests pinning the resolution explanation projection (`confiq._explain`, ADR 0056)."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pytest
+from pydantic import BaseModel
+from pydantic import ConfigDict
+from pydantic import SecretStr
+
+from confiq._explain import SECRET_MASK
+from confiq._explain import Explanation
+from confiq._explain import FieldOrigin
+from confiq._explain import _format_entry
+from confiq._explain import _mask_if_secret
+from confiq._explain import _read_resolved_path
+from confiq._explain import build_explanation
+from confiq._merge import ResolvedSnapshot
+from confiq._schemaless import SchemalessConfig
+from confiq.adapter._path_table import build_path_table
+from confiq.adapter._path_table import secret_paths
+
+
+if TYPE_CHECKING:
+    from typing import ClassVar
+
+
+class _Db(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
+
+    host: str = "localhost"
+    port: int = 5432
+    password: SecretStr = SecretStr("")
+
+
+class _Settings(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
+
+    db: _Db = _Db()
+    optional_secret: SecretStr | None = None
+
+
+@pytest.mark.parametrize(
+    ("value", "is_secret", "expected"),
+    [
+        pytest.param("plain", False, "plain", id="non-secret"),
+        pytest.param(SecretStr("hunter2"), True, SECRET_MASK, id="non-none-secret"),
+        pytest.param(None, True, None, id="none-secret"),
+    ],
+)
+def test__mask_if_secret_with_axis(value: object, is_secret: bool, expected: object) -> None:
+    assert _mask_if_secret(value, is_secret=is_secret) == expected
+
+
+@pytest.mark.parametrize(
+    ("root", "parts", "expected"),
+    [
+        pytest.param(_Settings(db=_Db(host="prod")), ["db", "host"], (True, "prod"), id="model-field"),
+        pytest.param(_Settings(db=_Db(host="prod")), ["db", "missing"], (False, None), id="model-missing"),
+        pytest.param(_Settings(db=_Db(host="prod")), ["model_dump"], (False, None), id="model-method-ignored"),
+        pytest.param({"a": {"b": 1}}, ["a", "b"], (True, 1), id="mapping-key"),
+        pytest.param({"a": {"b": 1}}, ["a", "c"], (False, None), id="mapping-missing"),
+    ],
+)
+def test__read_resolved_path_with_axis(root: object, parts: list[str], expected: tuple[bool, object]) -> None:
+    assert _read_resolved_path(root, parts) == expected
+
+
+@pytest.mark.parametrize(
+    ("entry", "expected"),
+    [
+        pytest.param(
+            FieldOrigin(path="db.port", value=5432, source=None),
+            "db.port = 5432  (<default>)",
+            id="default",
+        ),
+        pytest.param(
+            FieldOrigin(path="db.host", value="prod", source="env:APP"),
+            "db.host = 'prod'  (from env:APP)",
+            id="single-source",
+        ),
+        pytest.param(
+            FieldOrigin(
+                path="db.host",
+                value="prod",
+                source="cli:click",
+                shadowed=("file:base.toml", "env:APP"),
+            ),
+            "db.host = 'prod'  (from cli:click, overriding file:base.toml, env:APP)",
+            id="shadowed-trail",
+        ),
+    ],
+)
+def test__format_entry_with_axis(entry: FieldOrigin, expected: str) -> None:
+    assert _format_entry(entry) == expected
+
+
+def test_build_explanation_for_typed_schema_sorts_masks_secrets_and_marks_defaults() -> None:
+    value = _Settings(db=_Db(host="prod", port=5432, password=SecretStr("topsecret")))
+    snapshot = ResolvedSnapshot(
+        merged={"db": {"host": "prod", "password": "topsecret"}},
+        provenance={"db.host": "env:APP", "db.password": "aws-secrets:db"},
+        shadowed={"db.host": ("file:base.toml",)},
+    )
+
+    explanation = build_explanation(
+        _Settings,
+        value,
+        build_path_table(_Settings),
+        snapshot,
+        secret_paths(_Settings),
+    )
+
+    assert explanation.value is value
+    by_path = {entry.path: entry for entry in explanation.entries}
+    assert list(by_path) == ["db.host", "db.password", "db.port", "optional_secret"]
+    assert by_path["db.host"] == FieldOrigin(
+        path="db.host",
+        value="prod",
+        source="env:APP",
+        shadowed=("file:base.toml",),
+        is_secret=False,
+    )
+    assert by_path["db.password"] == FieldOrigin(
+        path="db.password",
+        value=SECRET_MASK,
+        source="aws-secrets:db",
+        shadowed=(),
+        is_secret=True,
+    )
+    assert by_path["db.port"] == FieldOrigin(
+        path="db.port",
+        value=5432,
+        source=None,
+        shadowed=(),
+        is_secret=False,
+    )
+    assert by_path["optional_secret"] == FieldOrigin(
+        path="optional_secret",
+        value=None,
+        source=None,
+        shadowed=(),
+        is_secret=True,
+    )
+    rendered = str(explanation)
+    assert "topsecret" not in rendered
+    assert SECRET_MASK in rendered
+
+
+def test_build_explanation_for_schemaless_projects_snapshot_leaves() -> None:
+    merged = {"db": {"host": "prod"}, "debug": True}
+    snapshot = ResolvedSnapshot(
+        merged=merged,
+        provenance={"db.host": "env:APP", "debug": "file:base.toml"},
+        shadowed={"db.host": ("file:base.toml",)},
+    )
+    value = SchemalessConfig(merged)
+
+    explanation = build_explanation(None, value, {}, snapshot, frozenset())
+
+    assert explanation == Explanation(
+        value=value,
+        entries=(
+            FieldOrigin(path="db.host", value="prod", source="env:APP", shadowed=("file:base.toml",), is_secret=False),
+            FieldOrigin(path="debug", value=True, source="file:base.toml", shadowed=(), is_secret=False),
+        ),
+    )

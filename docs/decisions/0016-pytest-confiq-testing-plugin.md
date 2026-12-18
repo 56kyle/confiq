@@ -2,14 +2,16 @@
 status: accepted
 date: 2026-06-05
 ---
+
 # First-Class Testing via a `pytest-confiq` Companion Plugin
 
-> Amended by [ADR 0028](0028-context-override-data-overlay-proxy-only.md):
-> `context.override()` takes a **data mapping** read only by the LazyConfig proxy, not a
-> source list read by `load()`; the autouse isolation fixture works by scrubbing
-> `os.environ` (Jail-style) rather than intercepting `load()`, and layering helpers are
-> sugar over the pure `spec_with()` helper. The packaging and fixture-surface decisions
-> below stand.
+> Amended by [ADR 0028](0028-context-override-data-overlay-proxy-only.md) and
+> [ADR 0059](0059-core-testing-ergonomics-and-defer-pytest-confiq.md):
+> `context.override()` takes a **data mapping** read only by the `LazyConfig` proxy, not a
+> source list read by `load()`, and `spec_with()` provides explicit spec layering. Under ADR 0059,
+> shipping a separate `pytest-confiq` distribution is **deferred** after improving the core
+> primitives directly (`LazyConfig.bound_to()` / `bind_value()`, `ResolutionSpec.with_sources()`,
+> and `MutableMemorySource`), and autouse `os.environ` / `cwd` mutation is rejected.
 
 ## Context and Problem Statement
 

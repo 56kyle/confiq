@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-06-12
 ---
+
 # Complexity Is Judged by Inherence to the Problem, Not by Maintenance Burden
 
 ## Context and Problem Statement
@@ -28,7 +29,7 @@ when it happens to be cheap.
   which is where the project owner wants the battle fought.
 - A concrete instance proved the redirect productive: the twin `load`/`load_async`
   overload bug was cited as doubled-maintenance evidence; under this frame it is a
-  *representation* defect (hand-maintained duplicates that can drift), fixed by sharing
+  _representation_ defect (hand-maintained duplicates that can drift), fixed by sharing
   the pipeline, not by deleting a capability.
 
 ## The principle
@@ -49,13 +50,13 @@ most, capacity sequences the order in which essential work is done.**
    except at the fetch step; sync and async entry points are thin shells over the same
    steps (§9.4).
 3. **Argument classes that survive the filter** (because they claim the complexity is
-   *accidental*):
+   _accidental_):
    - **False structure** — an interface asserting a property its implementations lack
      (e.g. built-in `AsyncSource`s wrapping sync-only SDKs: async clothing on blocking
      calls).
    - **Out-of-problem structure** — capability serving users outside the §1 triangle
      without an explicit case (§15's concept-cost orientation; the user-side tax is
-     legitimate exactly when the concept is accidental *for the user*).
+     legitimate exactly when the concept is accidental _for the user_).
    - **Defects against the problem itself** — e.g. a recommended workaround that
      corrupts provenance undermines §1 criterion 4 directly.
    - **Inherent-to-environment costs are accepted, not litigated** — Python's colored
@@ -69,7 +70,7 @@ most, capacity sequences the order in which essential work is done.**
 ### Capacity vs membership
 
 "We have to prioritize what we support" remains legitimate: finite capacity sequences
-*when* essential work happens. It never converts essential complexity into a refusal —
+_when_ essential work happens. It never converts essential complexity into a refusal —
 the recorded outcome of capacity pressure is "later," not "no."
 
 ## Considered Options
@@ -89,6 +90,7 @@ redirects duplication pain into representation work.
 ### Consequences
 
 **Positive:**
+
 - Scope arguments must be phrased as claims about the problem ("async fetch is not a
   shape our users' config takes today") rather than about effort — claims that can be
   checked against evidence and revisited when the ecosystem changes.
@@ -100,6 +102,7 @@ redirects duplication pain into representation work.
   complexity obliges factoring that prevents drift.
 
 **Negative:**
+
 - Essential complexity, once admitted, is genuinely more work — and this ADR forbids
   using that work as a brake. The brake must come from honest problem-boundary
   judgment, which is harder to argue than effort.

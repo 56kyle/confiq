@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-07-06
 ---
+
 # Deep-Merge Conflict Semantics: Uniform Overwrite, Validation as the Refusal Locus
 
 ## Context and Problem Statement
@@ -26,7 +27,7 @@ schema.
   clobber — a scalar quietly discarding a configured nested object is the invisible
   coupling the principle targets.
 - **Declared guarantees are honored, never subverted.** A union field
-  (`db: NestedModel | str`) makes a scalar-over-dict conflict *valid*: a defaults layer
+  (`db: NestedModel | str`) makes a scalar-over-dict conflict _valid_: a defaults layer
   supplies the object form, a higher layer supplies the connection-string form. A
   merge-time raise would reject config the user's own schema permits.
 - **Validation already refuses the genuinely-wrong case, with provenance.** In schema'd
@@ -38,7 +39,7 @@ schema.
   vs. schemaless at merge time would thread a coarse policy flag derived from schema
   presence into `deep_merge`, coupling the merge to a distinction it otherwise never makes.
 - **`None`-as-unset lives in the sources, not the merge (design_d §10.3).** CLI/env express
-  *unset* by omitting the key or via `argparse.SUPPRESS` sentinels, so a `None` that reaches
+  _unset_ by omitting the key or via `argparse.SUPPRESS` sentinels, so a `None` that reaches
   the merge is an explicit null, not "I didn't touch this."
 
 ## Considered Options
@@ -70,12 +71,14 @@ validation step, which refuses before any value is returned from `load()`.
 ### Consequences
 
 **Positive:**
+
 - One merge behaviour for both schema'd and schemaless modes; no policy parameter.
 - `load(schema=None, ...)` faithfully reflects the same merged shape the schema'd path
   produces — a reliable debugging view.
 - Union fields whose shape differs across layers resolve correctly.
 
 **Negative:**
+
 - The refusal for a subtree clobber is the validation message ("field `db`: expected
   `NestedModel`, got `str` [from source]") rather than a merge-time "source A's subtree was
   clobbered by source B's scalar." Less pointed, enrichable later if it bites.

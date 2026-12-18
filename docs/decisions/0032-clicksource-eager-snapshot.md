@@ -1,8 +1,16 @@
 ---
 status: accepted
 date: 2026-06-12
+amended-by: "0054, 0058"
 ---
+
 # CLI Sources Snapshot Their Context Eagerly; `fetch()` Is a Pure Replay
+
+> **Amended by ADR 0054 and ADR 0058.** ADR 0054 replaced shared `click.get_current_context()`
+> acquisition with per-framework context acquisition after Typer 0.26 vendored Click. ADR 0058
+> decouples `ClickSource` and `TyperSource` into sibling classes over `_command_context.py` and
+> retires `options_from()` / `ConfiqOption` / `confiq_path`. The eager-snapshot contract stands
+> unchanged.
 
 ## Context and Problem Statement
 
@@ -21,7 +29,7 @@ binding metadata live for generated options?
 
 ## Decision Drivers
 
-- Reload determinism: `ConfigHandle.reload()` exists to re-read *changeable* sources
+- Reload determinism: `ConfigHandle.reload()` exists to re-read _changeable_ sources
   (files, env); the CLI invocation that started the process cannot change, so its
   contribution should be stable across reloads, not error or drift.
 - No retained live framework objects: holding a `Context` pins the whole Click context
@@ -49,11 +57,14 @@ ambient grab to the constructor, the one place the user visibly wrote `TyperSour
 ### Contract
 
 At construction, `ClickSource` (and `TyperSource`, which shares the mechanism since
-Typer's context is a Click context):
+Typer's context is a Click context — **premise falsified by typer 0.26.0's vendored Click;
+acquisition amended by ADR 0054, snapshot contract below unchanged**):
 
 1. Calls `click.get_current_context()` — raising `RuntimeError` with a clear message if
    no Click invocation is active (already specified), and `ImportError` with an install
-   hint if click is absent.
+   hint if click is absent. **(Amended by ADR 0054: the context is acquired from an
+   ordered list of provider modules — Typer's vendored stack first for `TyperSource` —
+   with the same failure modes.)**
 2. Reads, for every parameter: its value, whether it was explicitly set
    (`ctx.get_parameter_source()` not in {`DEFAULT`, `DEFAULT_MAP`}), and its binding
    marker (`ConfigBind` from the command callback's annotations, or the attached path
@@ -74,6 +85,7 @@ over convention — the same precedence on both the consumer and generator paths
 ### Consequences
 
 **Positive:**
+
 - Reload behavior is defined and deterministic; no post-command `RuntimeError`s, no
   retained context graphs.
 - The ambient grab happens exactly where the user wrote the constructor call, inside an
@@ -83,7 +95,8 @@ over convention — the same precedence on both the consumer and generator paths
   the object that defines the option.
 
 **Negative:**
-- A `ClickSource` constructed in one command cannot observe a *different* later
+
+- A `ClickSource` constructed in one command cannot observe a _different_ later
   invocation — true by construction and correct: one process, one parse.
 - The constructor does nontrivial work (full parameter sweep). Acceptable: it runs once
   per invocation and replaces equivalent work in every `fetch()`.

@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-06-12
 ---
+
 # Config Errors Aggregate Multiple `ErrorContext`s
 
 ## Context and Problem Statement
@@ -68,7 +69,7 @@ class ConfigValidationError(ConfiqError):
   `ConfigValidationError(contexts)` carrying all contexts, missing and invalid alike.
 - **Forwarding semantics.** `field_path`/`sources` forward to `contexts[0]` — the
   first error in pydantic's stable reporting order — so existing single-error call
-  sites and messages keep working. The human-readable message always renders *all*
+  sites and messages keep working. The human-readable message always renders _all_
   contexts; the singular properties are a convenience, not the report.
 - `contexts` is non-empty by construction (constructing either error with zero
   contexts is a programming error and raises `ValueError`).
@@ -76,12 +77,14 @@ class ConfigValidationError(ConfiqError):
 ### Consequences
 
 **Positive:**
+
 - A failed load reports every problem at once, with per-field provenance — the §6.4
   promise at full fidelity.
 - The all-missing case keeps its distinct, actionable type.
 - Existing `err.field_path` call sites need no change.
 
 **Negative:**
+
 - Mixed missing+invalid failures surface as `ConfigValidationError`, so a handler
   catching only `MissingConfigError` will not see missing fields when an invalid value
   co-occurs. Documented: catch `ConfiqError` (or both) for completeness; per-context

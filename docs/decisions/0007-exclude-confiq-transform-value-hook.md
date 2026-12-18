@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-05-29
 ---
+
 # Exclude `confiq_transform_value` Hook from v1.0
 
 ## Context and Problem Statement

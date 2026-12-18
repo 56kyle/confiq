@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-06-12
 ---
+
 # LazyConfig Override Overlay Resolves a Full Validated Snapshot
 
 ## Context and Problem Statement
@@ -25,7 +26,7 @@ breaks nested access as above.
 - Nested attribute access must see overrides — it is the common case
   (`config.database.host`), not an edge.
 - Every read through the proxy must remain typed as the schema; an override must not
-  change the *type* of anything a caller observes.
+  change the _type_ of anything a caller observes.
 - An override is also subject to validation — a test overriding `port` with `"not-a-port"`
   should fail loudly at the validation boundary like any other source, not leak an
   unvalidated value into typed code.
@@ -45,7 +46,7 @@ breaks nested access as above.
 ## Decision Outcome
 
 Chosen option: **Option A**, because it is the only mechanism where nested access,
-typedness, and validation all hold simultaneously: the overlaid result *is* an ordinary
+typedness, and validation all hold simultaneously: the overlaid result _is_ an ordinary
 validated schema instance, so everything past the first hop is plain attribute access on
 plain frozen values.
 
@@ -79,6 +80,7 @@ fixture has established a base via `bind()` with test sources (§11.3's document
 ### Consequences
 
 **Positive:**
+
 - `config.database.host` sees nested overrides; the §11.3 testing story is mechanically
   real.
 - Overridden config is validated config — tests cannot accidentally inject values the
@@ -87,6 +89,7 @@ fixture has established a base via `bind()` with test sources (§11.3's document
   the no-override production path.
 
 **Negative:**
+
 - The proxy needs access to the spec's adapter and `deep_merge` at read time —
   `LazyConfig` holds the resolved spec, which it already does for `bind()`.
 - Schema kinds without a rich dump (schemaless is already excluded from the proxy;

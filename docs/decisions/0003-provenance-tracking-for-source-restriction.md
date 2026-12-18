@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-05-29
 ---
+
 # Track Merge Provenance to Surface Source Names in Error Messages
 
 ## Context and Problem Statement
@@ -22,7 +23,7 @@ phase are deliberately kept separate.
   no per-field logic. It is a pure data operation on ordered mappings.
 - The schema-walk and validation phase should be the single place where
   per-field metadata is read and acted on.
-- Attribution must reflect the *winning* source — the last one to set a key
+- Attribution must reflect the _winning_ source — the last one to set a key
   under the "later sources win" merge semantics — not any intermediate source
   that was overridden.
 
@@ -54,7 +55,7 @@ validation consumes it.
 - `_resolver.py` reads `provenance` when constructing error objects.
   `MissingConfigError` and `ConfigValidationError` include the responsible
   source name in their human-readable message.
-- Provenance records the *last* source to set a key, consistent with the
+- Provenance records the _last_ source to set a key, consistent with the
   "later sources win" merge semantics. This is the value the user will see;
   it is the source worth naming.
 - `ResolvedSnapshot.provenance` is also available to callers of internal

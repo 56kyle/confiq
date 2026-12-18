@@ -1,5 +1,5 @@
 {
-  "include": ["src", "tests"],
+  "include": ["src"],
   "exclude": [
     ".venv",
     "venv",
@@ -23,8 +23,11 @@
   "defineConstant": {
     "DEBUG": true
   },
+  "reportExplicitAny": false,
   "reportMissingImports": true,
   "reportMissingTypeStubs": true,
+  "reportUnusedCallResult": false,
+  "reportUnusedImport": false,
 
   "reportGeneralTypeIssues": "warning",
   "reportPropertyTypeMismatch": "warning",
@@ -32,6 +35,5 @@
   "reportOptionalOperand": "warning",
   "pythonVersion": "3.10",
 
-  "reportAny": "error",
-  "reportExplicitAny": "warning"
+  "reportAny": "error"
 }

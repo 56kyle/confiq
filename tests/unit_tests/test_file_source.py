@@ -84,13 +84,17 @@ def test_file_source_fetch_with_non_mapping_top_level_raises_source_error(tmp_pa
         FileSource(path).fetch()
 
 
-def test_file_source_fetch_with_remote_json_selects_loader_by_uri_suffix(write_memory: Callable[[str, bytes], None]) -> None:
+def test_file_source_fetch_with_remote_json_selects_loader_by_uri_suffix(
+    write_memory: Callable[[str, bytes], None],
+) -> None:
     write_memory("/remote/json/app.json", b'{"host": "localhost", "port": 5432}')
 
     assert FileSource("memory://remote/json/app.json").fetch() == {"host": "localhost", "port": 5432}
 
 
-def test_file_source_fetch_with_remote_yaml_selects_loader_by_uri_suffix(write_memory: Callable[[str, bytes], None]) -> None:
+def test_file_source_fetch_with_remote_yaml_selects_loader_by_uri_suffix(
+    write_memory: Callable[[str, bytes], None],
+) -> None:
     pytest.importorskip("yaml")
     write_memory("/remote/yaml/app.yaml", b"host: localhost\nport: 5432\n")
 
@@ -112,7 +116,9 @@ def test_file_source_fetch_with_missing_optional_remote_returns_empty() -> None:
     assert FileSource("memory://remote/missing/optional.json", required=False).fetch() == {}
 
 
-def test_file_source_fetch_with_unknown_remote_suffix_raises_source_error(write_memory: Callable[[str, bytes], None]) -> None:
+def test_file_source_fetch_with_unknown_remote_suffix_raises_source_error(
+    write_memory: Callable[[str, bytes], None],
+) -> None:
     uri = "memory://remote/unknown/app.txt"
     write_memory("/remote/unknown/app.txt", b"irrelevant")
 
@@ -122,7 +128,9 @@ def test_file_source_fetch_with_unknown_remote_suffix_raises_source_error(write_
     assert uri in str(excinfo.value)
 
 
-def test_file_source_fetch_with_malformed_remote_content_raises_source_error_naming_uri(write_memory: Callable[[str, bytes], None]) -> None:
+def test_file_source_fetch_with_malformed_remote_content_raises_source_error_naming_uri(
+    write_memory: Callable[[str, bytes], None],
+) -> None:
     uri = "memory://remote/malformed/app.json"
     write_memory("/remote/malformed/app.json", b"{not valid json")
 
@@ -132,7 +140,9 @@ def test_file_source_fetch_with_malformed_remote_content_raises_source_error_nam
     assert uri in str(excinfo.value)
 
 
-def test_file_source_fetch_with_missing_cloud_backend_raises_branded_import_error(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_file_source_fetch_with_missing_cloud_backend_raises_branded_import_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setitem(sys.modules, "s3fs", None)
 
     with pytest.raises(ImportError) as excinfo:
@@ -231,7 +241,7 @@ def test_file_source_name_includes_remote_uri_without_mangling() -> None:
 
 
 class _ImportErrorLoader:
-    suffixes = frozenset({".json"})
+    suffixes: frozenset[str] = frozenset({".json"})
 
     def parse(self, raw: bytes) -> dict[str, object]:
         _ = raw
@@ -256,3 +266,14 @@ def test_file_source_name_includes_path(tmp_path: Path) -> None:
 
 def test_source_not_found_error_is_subclass_of_source_error() -> None:
     assert issubclass(SourceNotFoundError, SourceError)
+
+
+def test_file_source_fetch_wraps_os_error_when_path_is_directory(tmp_path: Path) -> None:
+    directory = tmp_path / "subdir.json"
+    directory.mkdir()
+
+    with pytest.raises(SourceError) as exc_info:
+        FileSource(directory).fetch()
+
+    assert not isinstance(exc_info.value, SourceNotFoundError)
+    assert str(directory) in str(exc_info.value)

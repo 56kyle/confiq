@@ -140,3 +140,41 @@ def test_merge_sources_with_three_layers_folds_low_to_high() -> None:
 
     assert snapshot.merged == {"a": 1, "b": 2, "c": 3}
     assert snapshot.provenance == {"a": "defaults", "b": "file", "c": "env"}
+    assert snapshot.shadowed == {"b": ("defaults",), "c": ("defaults", "file")}
+
+
+def test_merge_sources_with_no_collisions_leaves_shadowed_empty() -> None:
+    snapshot = merge_sources(
+        [
+            FetchedEntry("file", {"db": {"host": "localhost"}}),
+            FetchedEntry("env", {"db": {"port": 5432}}),
+        ],
+    )
+
+    assert snapshot.shadowed == {}
+
+
+def test_merge_sources_with_scalar_over_dict_purges_descendant_shadowed_trails() -> None:
+    snapshot = merge_sources(
+        [
+            FetchedEntry("base", {"db": {"host": "a"}}),
+            FetchedEntry("override", {"db": {"host": "b"}}),
+            FetchedEntry("env", {"db": "postgres://dsn"}),
+        ],
+    )
+
+    assert snapshot.provenance == {"db": "env"}
+    assert snapshot.shadowed == {}
+
+
+def test_merge_sources_with_dict_over_scalar_purges_scalar_shadowed_trail() -> None:
+    snapshot = merge_sources(
+        [
+            FetchedEntry("base", {"db": "dsn-1"}),
+            FetchedEntry("mid", {"db": "dsn-2"}),
+            FetchedEntry("env", {"db": {"host": "localhost"}}),
+        ],
+    )
+
+    assert snapshot.provenance == {"db.host": "env"}
+    assert snapshot.shadowed == {}

@@ -1,16 +1,22 @@
-"""Module defining an in-process configuration source for testing."""
+"""Module defining in-process configuration sources (immutable and mutable)."""
 
 from __future__ import annotations
 
 import copy
-from collections.abc import Mapping
+import threading
+from typing import TYPE_CHECKING
 from typing import Any
 
-from confiq.source._base_source import BaseSource
+from confiq._merge import FetchedEntry
+from confiq._merge import merge_sources
 
 
-class MemorySource(BaseSource):
-    """In-process data source: the testing workhorse and the splice used by spec_with (design_d §5.4, §11.2)."""
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+
+class MemorySource:
+    """Immutable in-process data source for defaults, overrides, and tests (design.md §5.4, §11.2)."""
 
     def __init__(
         self,
@@ -20,8 +26,8 @@ class MemorySource(BaseSource):
         profile: str | None = None,
     ) -> None:
         self._data: dict[str, Any] = copy.deepcopy(dict(data))
-        self._name = name
-        self.profile = profile
+        self._name: str = name
+        self.profile: str | None = profile
 
     @property
     def name(self) -> str:
@@ -30,3 +36,57 @@ class MemorySource(BaseSource):
     def fetch(self) -> Mapping[str, Any]:
         """Return a deep-copied snapshot so neither caller nor input can corrupt the source."""
         return copy.deepcopy(self._data)
+
+
+class MutableMemorySource:
+    """Thread-safe mutable in-process source for dynamic overrides and live-reload tests (ADR 0059).
+
+    Unlike MemorySource (which snapshots once at construction), MutableMemorySource exposes
+    replace() for full swaps, update() for deep-merged patches matching confiq's merge semantics,
+    and clear() to reset to an empty mapping. Reads and writes acquire a lock and deep-copy so
+    callers cannot alias internal state or observe partial updates during reload.
+    """
+
+    def __init__(
+        self,
+        data: Mapping[str, Any] | None = None,
+        *,
+        name: str = "memory",
+        profile: str | None = None,
+    ) -> None:
+        self._lock: threading.Lock = threading.Lock()
+        self._data: dict[str, Any] = copy.deepcopy(dict(data)) if data is not None else {}
+        self._name: str = name
+        self.profile: str | None = profile
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    def fetch(self) -> Mapping[str, Any]:
+        """Return a deep-copied snapshot of the current mapping."""
+        with self._lock:
+            return copy.deepcopy(self._data)
+
+    def replace(self, data: Mapping[str, Any]) -> None:
+        """Replace the entire stored mapping with a deep copy of *data*."""
+        snapshot = copy.deepcopy(dict(data))
+        with self._lock:
+            self._data = snapshot
+
+    def update(self, data: Mapping[str, Any]) -> None:
+        """Deep-merge *data* into the stored mapping using confiq's merge semantics."""
+        patch = copy.deepcopy(dict(data))
+        with self._lock:
+            merged = merge_sources(
+                [
+                    FetchedEntry(self._name, self._data),
+                    FetchedEntry(self._name, patch),
+                ],
+            ).merged
+            self._data = dict(merged)
+
+    def clear(self) -> None:
+        """Remove all stored keys, resetting the source to an empty mapping."""
+        with self._lock:
+            self._data = {}

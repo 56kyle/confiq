@@ -13,19 +13,24 @@ inside sync tests, mirroring tests/unit_tests/test_context.py (ADR 0013, no thre
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import copy
 from typing import TYPE_CHECKING
 
 import pytest
-from pydantic import BaseModel
 
+from confiq import ArgparseSource
 from confiq import MemorySource
 from confiq import SchemalessConfig
 from confiq._resolve import _fetch_one_async
 from confiq._resolve import resolve_async
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
+from tests.helpers import AsyncMemorySource
+from tests.helpers import DbConfig
+from tests.helpers import DualSource
+from tests.helpers import SinglePort
 
 
 if TYPE_CHECKING:
@@ -34,38 +39,6 @@ if TYPE_CHECKING:
 
 
 _SLEEP_SECONDS = 0.05
-
-
-class DbConfig(BaseModel):
-    host: str
-    port: int
-
-
-class SinglePort(BaseModel):
-    port: int
-
-
-class _AsyncMemorySource:
-    """Genuinely async, async-only in-memory source: fetch_async only, no fetch (ADR 0047).
-
-    confiq ships no AsyncSource; this is the test-local driver for the async path. It
-    deep-copies on fetch so neither caller nor input can corrupt the source, matching
-    MemorySource's contract.
-    """
-
-    def __init__(
-        self,
-        data: Mapping[str, Any],
-        *,
-        name: str = "async-memory",
-        profile: str | None = None,
-    ) -> None:
-        self._data: dict[str, Any] = copy.deepcopy(dict(data))
-        self.name = name
-        self.profile = profile
-
-    async def fetch_async(self) -> Mapping[str, Any]:
-        return copy.deepcopy(self._data)
 
 
 class _SleepingAsyncSource:
@@ -80,9 +53,9 @@ class _SleepingAsyncSource:
         profile: str | None = None,
     ) -> None:
         self._data: dict[str, Any] = copy.deepcopy(dict(data))
-        self._delay = delay
-        self.name = name
-        self.profile = profile
+        self._delay: float = delay
+        self.name: str = name
+        self.profile: str | None = profile
 
     async def fetch_async(self) -> Mapping[str, Any]:
         await asyncio.sleep(self._delay)
@@ -108,10 +81,10 @@ class _RendezvousAsyncSource:
         profile: str | None = None,
     ) -> None:
         self._data: dict[str, Any] = copy.deepcopy(dict(data))
-        self._started = started
-        self._peer_started = peer_started
-        self.name = name
-        self.profile = profile
+        self._started: asyncio.Event = started
+        self._peer_started: asyncio.Event = peer_started
+        self.name: str = name
+        self.profile: str | None = profile
 
     async def fetch_async(self) -> Mapping[str, Any]:
         self._started.set()
@@ -119,39 +92,16 @@ class _RendezvousAsyncSource:
         return copy.deepcopy(self._data)
 
 
-class _DualSource:
-    """Source implementing both colors, returning different data per color to prove preference."""
-
-    def __init__(
-        self,
-        *,
-        sync_data: Mapping[str, Any],
-        async_data: Mapping[str, Any],
-        name: str = "dual",
-        profile: str | None = None,
-    ) -> None:
-        self._sync_data: dict[str, Any] = copy.deepcopy(dict(sync_data))
-        self._async_data: dict[str, Any] = copy.deepcopy(dict(async_data))
-        self.name = name
-        self.profile = profile
-
-    def fetch(self) -> Mapping[str, Any]:
-        return copy.deepcopy(self._sync_data)
-
-    async def fetch_async(self) -> Mapping[str, Any]:
-        return copy.deepcopy(self._async_data)
-
-
 class _NeitherSource:
     """Object satisfying only the base Source protocol: neither fetch nor fetch_async."""
 
     def __init__(self, name: str = "neither", profile: str | None = None) -> None:
-        self.name = name
-        self.profile = profile
+        self.name: str = name
+        self.profile: str | None = profile
 
 
 def test_resolve_async_with_async_only_source_resolves_to_validated_instance() -> None:
-    source = _AsyncMemorySource({"port": 8080})
+    source = AsyncMemorySource({"port": 8080})
 
     result = asyncio.run(resolve_async(SinglePort, [source]))
 
@@ -171,12 +121,8 @@ def test_resolve_async_gathers_sources_concurrently() -> None:
         first_started = asyncio.Event()
         second_started = asyncio.Event()
         sources = [
-            _RendezvousAsyncSource(
-                {"host": "a"}, started=first_started, peer_started=second_started, name="first"
-            ),
-            _RendezvousAsyncSource(
-                {"port": 1}, started=second_started, peer_started=first_started, name="second"
-            ),
+            _RendezvousAsyncSource({"host": "a"}, started=first_started, peer_started=second_started, name="first"),
+            _RendezvousAsyncSource({"port": 1}, started=second_started, peer_started=first_started, name="second"),
         ]
         return await asyncio.wait_for(resolve_async(DbConfig, sources), timeout=5.0)
 
@@ -198,7 +144,7 @@ def test_resolve_async_lets_later_listed_source_win_even_when_it_completes_first
 
 
 def test_resolve_async_with_async_earlier_sync_later_lets_sync_win() -> None:
-    async_early = _AsyncMemorySource({"port": 1}, name="async-early")
+    async_early = AsyncMemorySource({"port": 1}, name="async-early")
     sync_late = MemorySource({"port": 2}, name="sync-late")
 
     result = asyncio.run(resolve_async(SinglePort, [async_early, sync_late]))
@@ -209,7 +155,7 @@ def test_resolve_async_with_async_earlier_sync_later_lets_sync_win() -> None:
 
 def test_resolve_async_with_sync_earlier_async_later_lets_async_win() -> None:
     sync_early = MemorySource({"port": 1}, name="sync-early")
-    async_late = _AsyncMemorySource({"port": 2}, name="async-late")
+    async_late = AsyncMemorySource({"port": 2}, name="async-late")
 
     result = asyncio.run(resolve_async(SinglePort, [sync_early, async_late]))
 
@@ -218,7 +164,7 @@ def test_resolve_async_with_sync_earlier_async_later_lets_async_win() -> None:
 
 
 def test_resolve_async_with_invalid_field_names_winning_source_in_provenance() -> None:
-    source = _AsyncMemorySource({"host": "localhost", "port": "not-a-port"}, name="vault")
+    source = AsyncMemorySource({"host": "localhost", "port": "not-a-port"}, name="vault")
 
     with pytest.raises(ConfigValidationError) as exc_info:
         asyncio.run(resolve_async(DbConfig, [source]))
@@ -229,7 +175,7 @@ def test_resolve_async_with_invalid_field_names_winning_source_in_provenance() -
 
 
 def test__fetch_one_async_with_async_only_source_awaits_fetch_async() -> None:
-    entry = asyncio.run(_fetch_one_async(_AsyncMemorySource({"port": 8080}, name="async")))
+    entry = asyncio.run(_fetch_one_async(AsyncMemorySource({"port": 8080}, name="async")))
 
     assert entry.source.name == "async"
     assert entry.data == {"port": 8080}
@@ -243,7 +189,7 @@ def test__fetch_one_async_with_sync_only_source_calls_fetch_inline() -> None:
 
 
 def test__fetch_one_async_with_dual_source_prefers_fetch_async() -> None:
-    source = _DualSource(sync_data={"color": "sync"}, async_data={"color": "async"})
+    source = DualSource(sync_data={"color": "sync"}, async_data={"color": "async"})
 
     entry = asyncio.run(_fetch_one_async(source))
 
@@ -255,3 +201,19 @@ def test__fetch_one_async_with_neither_color_raises_confiq_error_naming_source()
         asyncio.run(_fetch_one_async(_NeitherSource(name="broken")))
 
     assert "broken" in str(exc_info.value)
+
+
+def test_resolve_async_with_binding_source_binds_cli_arguments() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=argparse.SUPPRESS)
+    namespace = parser.parse_args(["--port", "9090"])
+
+    result = asyncio.run(
+        resolve_async(
+            SinglePort,
+            [AsyncMemorySource({"port": 8080}), ArgparseSource(namespace)],
+        ),
+    )
+
+    assert isinstance(result, SinglePort)
+    assert result.port == 9090

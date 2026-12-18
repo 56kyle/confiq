@@ -18,7 +18,6 @@ from confiq.adapter._pydantic import PydanticAdapter
 from confiq.adapter._schemaless import SchemalessAdapter
 from confiq.adapter._typeddict import TypedDictAdapter
 from confiq.exceptions import SchemaError
-from confiq.exceptions import SecretMaskingError
 
 
 if TYPE_CHECKING:
@@ -62,10 +61,8 @@ def test_resolve_schema_adapter_selects_built_in(
 
 @pytest.mark.parametrize("schema", [pytest.param(int, id="scalar type"), pytest.param(BareClass, id="bare class")])
 def test_resolve_schema_adapter_with_unclaimed_schema_raises_plain_schema_error(schema: type[object]) -> None:
-    with pytest.raises(SchemaError) as exc_info:
+    with pytest.raises(SchemaError):
         resolve_schema_adapter(make_plugin_manager(), schema)
-
-    assert not isinstance(exc_info.value, SecretMaskingError)
 
 
 class _OverridingPlugin:

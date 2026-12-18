@@ -38,6 +38,7 @@ For Click/Typer, "explicitly set" is determined by `ctx.get_parameter_source(par
 ## Consequences
 
 **Positive:**
+
 - Config schema (`ConfigField`) is fully ignorant of CLI. The `cli` field removal shrinks the schema surface and eliminates a category of coupling.
 - Framework-parsed values are used directly — no re-parsing of `sys.argv`, no type coercion duplication, no divergence from what the framework already validated.
 - The default-precedence problem is explicitly solved: only parameters the user actually typed on the command line enter the config merge chain.
@@ -45,6 +46,7 @@ For Click/Typer, "explicitly set" is determined by `ctx.get_parameter_source(par
 - `ConfigBind` is framework-agnostic; the binding declaration lives on the CLI side alongside the framework-specific option markers.
 
 **Negative:**
+
 - `CliSource` is removed. Any code using the old `sys.argv`-parsing approach must migrate to one of the framework-specific adapters, or construct a `MemorySource` manually if framework integration is not desired.
 - `ArgparseSource`'s default-detection uses value equality (`actual == default`), which fails for mutable or non-comparable defaults. This is an edge case in typical CLI usage but is a known limitation.
 - `ClickSource` requires `click` to be installed (`confiq[click]` extra). Importing `ClickSource` without click raises `ImportError` at construction time, not import time.

@@ -2,13 +2,13 @@
 status: superseded by 0012
 date: 2026-05-29
 ---
+
 # `ConfigHandle.on_reload` Accepts Sync Callables Only in v1
 
 ## Context and Problem Statement
 
 `ConfigHandle.on_reload` registers subscriber functions that are called after a
-successful `reload()` or `reload_async()` completes. Subscribers receive `(old: T,
-new: T)` and are dispatched on a daemon thread outside the write lock.
+successful `reload()` or `reload_async()` completes. Subscribers receive `(old: T, new: T)` and are dispatched on a daemon thread outside the write lock.
 
 Some callers will use confiq inside async frameworks (asyncio, trio, uvloop) and
 may want to schedule async work in response to a reload — for example, pushing
@@ -51,6 +51,7 @@ bridge is a single line and the coupling it expresses belongs at the call site.
 - `on_reload` type signature is `Callable[[T, T], None]` — no `Coroutine` or
   `Awaitable` variant.
 - Callers who need async notification in v1 use the sync bridge:
+
   ```python
   loop = asyncio.get_event_loop()
 
@@ -58,7 +59,9 @@ bridge is a single line and the coupling it expresses belongs at the call site.
   def _notify_async(old: Settings, new: Settings) -> None:
       loop.call_soon_threadsafe(asyncio.ensure_future, _async_handler(old, new))
   ```
+
   This pattern is documented in the `ConfigHandle` reference.
+
 - The v1.1 async callback surface will be designed with real usage patterns as
   input rather than speculative API design.
 

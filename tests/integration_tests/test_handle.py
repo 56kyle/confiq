@@ -3,7 +3,7 @@
 These drive real load()/load_async() cycles through the assembled resolver. A test-local
 mutable source stands in for a live backing store (MemorySource deep-copies at construction,
 so it cannot change between reloads); frozen schemas satisfy the immutable-snapshot contract
-that the lock-free read depends on (design_d §8-9). Async paths run via asyncio.run inside
+that the lock-free read depends on (design.md §8-9). Async paths run via asyncio.run inside
 sync tests, matching the repo convention (no pytest-asyncio).
 """
 
@@ -22,19 +22,22 @@ from pydantic.dataclasses import dataclass as pydantic_dataclass
 from typing_extensions import TypedDict
 
 from confiq import ConfigHandle
+from confiq import MutableMemorySource
 from confiq import ResolutionSpec
 from confiq._handle import _ASYNC_SUBSCRIBER_MESSAGE
 from confiq._locks import _REENTRY_MESSAGE
+from confiq.exceptions import ConfiqError
 from confiq.exceptions import SchemaError
 
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from typing import Any
+    from typing import ClassVar
 
 
 class FrozenPort(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     port: int
 
@@ -67,40 +70,21 @@ class PortTypedDict(TypedDict):
     port: int
 
 
-class _MutableSource:
-    """A live sync source whose fetched data can be reassigned between reloads."""
-
-    def __init__(self, data: Mapping[str, Any], name: str = "mutable") -> None:
-        self.data: Mapping[str, Any] = data
-        self._name = name
-
-    @property
-    def name(self) -> str:
-        return self._name
-
-    @property
-    def profile(self) -> str | None:
-        return None
-
-    def fetch(self) -> Mapping[str, Any]:
-        return dict(self.data)
-
-
-def _frozen_handle(source: _MutableSource) -> ConfigHandle[FrozenPort]:
+def _frozen_handle(source: MutableMemorySource) -> ConfigHandle[FrozenPort]:
     return ConfigHandle(ResolutionSpec(FrozenPort, [source]))
 
 
 def test_construction_eagerly_loads_a_valid_current_snapshot() -> None:
-    handle = _frozen_handle(_MutableSource({"port": 1}))
+    handle = _frozen_handle(MutableMemorySource({"port": 1}))
 
     assert handle.current.port == 1
 
 
 def test_reload_swaps_current_to_a_fresh_snapshot_and_returns_it() -> None:
-    source = _MutableSource({"port": 1})
+    source = MutableMemorySource({"port": 1})
     handle = _frozen_handle(source)
 
-    source.data = {"port": 2}
+    source.replace({"port": 2})
     returned = handle.reload()
 
     assert returned.port == 2
@@ -109,7 +93,7 @@ def test_reload_swaps_current_to_a_fresh_snapshot_and_returns_it() -> None:
 
 
 def test_on_reload_fires_with_the_previous_and_new_snapshots() -> None:
-    source = _MutableSource({"port": 1})
+    source = MutableMemorySource({"port": 1})
     handle = _frozen_handle(source)
     received: list[tuple[FrozenPort, FrozenPort]] = []
 
@@ -117,14 +101,14 @@ def test_on_reload_fires_with_the_previous_and_new_snapshots() -> None:
         received.append((old, new))
 
     handle.on_reload(subscriber)
-    source.data = {"port": 2}
+    source.replace({"port": 2})
     handle.reload()
 
     assert received == [(FrozenPort(port=1), FrozenPort(port=2))]
 
 
 def test_disconnect_stops_a_subscriber_while_a_sibling_keeps_firing() -> None:
-    source = _MutableSource({"port": 1})
+    source = MutableMemorySource({"port": 1})
     handle = _frozen_handle(source)
     dropped: list[tuple[FrozenPort, FrozenPort]] = []
     kept: list[tuple[FrozenPort, FrozenPort]] = []
@@ -138,7 +122,7 @@ def test_disconnect_stops_a_subscriber_while_a_sibling_keeps_firing() -> None:
     disconnect = handle.on_reload(dropped_subscriber)
     handle.on_reload(kept_subscriber)
     disconnect()
-    source.data = {"port": 2}
+    source.replace({"port": 2})
     handle.reload()
 
     assert dropped == []
@@ -146,13 +130,13 @@ def test_disconnect_stops_a_subscriber_while_a_sibling_keeps_firing() -> None:
 
 
 def test_reload_skips_a_weakly_collected_subscriber() -> None:
-    source = _MutableSource({"port": 1})
+    source = MutableMemorySource({"port": 1})
     handle = _frozen_handle(source)
     fired: list[tuple[FrozenPort, FrozenPort]] = []
 
     class _Subscriber:
         def __init__(self, sink: list[tuple[FrozenPort, FrozenPort]]) -> None:
-            self.sink = sink
+            self.sink: list[tuple[FrozenPort, FrozenPort]] = sink
 
         def on_reload(self, old: FrozenPort, new: FrozenPort) -> None:
             self.sink.append((old, new))
@@ -162,31 +146,31 @@ def test_reload_skips_a_weakly_collected_subscriber() -> None:
     del subscriber
     gc.collect()
 
-    source.data = {"port": 2}
+    source.replace({"port": 2})
     handle.reload()
 
     assert fired == []
 
 
 def test_reentrant_sync_subscriber_fast_fails_with_runtime_error() -> None:
-    source = _MutableSource({"port": 1})
+    source = MutableMemorySource({"port": 1})
     handle = _frozen_handle(source)
 
-    def reentrant(old: FrozenPort, new: FrozenPort) -> None:
+    def reentrant(_old: FrozenPort, _new: FrozenPort) -> None:
         _ = handle.reload()
 
     handle.on_reload(reentrant)
-    source.data = {"port": 2}
+    source.replace({"port": 2})
 
     with pytest.raises(RuntimeError, match=re.escape(_REENTRY_MESSAGE)):
         handle.reload()
 
 
 def test_reload_refuses_when_a_live_async_subscriber_is_registered() -> None:
-    source = _MutableSource({"port": 1})
+    source = MutableMemorySource({"port": 1})
     handle = _frozen_handle(source)
 
-    async def _async_subscriber(old: FrozenPort, new: FrozenPort) -> None:
+    async def _async_subscriber(_old: FrozenPort, _new: FrozenPort) -> None:
         return None
 
     handle.on_reload(_async_subscriber)
@@ -208,18 +192,18 @@ def test_reload_refuses_when_a_live_async_subscriber_is_registered() -> None:
 )
 def test_construction_refuses_a_non_frozen_schema(schema: type[Any] | None) -> None:
     with pytest.raises(SchemaError):
-        ConfigHandle(ResolutionSpec(schema, [_MutableSource({"port": 1})]))
+        ConfigHandle(ResolutionSpec(schema, [MutableMemorySource({"port": 1})]))
 
 
 def test_construction_accepts_a_frozen_model() -> None:
-    handle: ConfigHandle[FrozenPort] = ConfigHandle(ResolutionSpec(FrozenPort, [_MutableSource({"port": 1})]))
+    handle: ConfigHandle[FrozenPort] = ConfigHandle(ResolutionSpec(FrozenPort, [MutableMemorySource({"port": 1})]))
 
     assert handle.current.port == 1
 
 
 def test_construction_accepts_a_frozen_dataclass() -> None:
     handle: ConfigHandle[FrozenPortDataclass] = ConfigHandle(
-        ResolutionSpec(FrozenPortDataclass, [_MutableSource({"port": 1})]),
+        ResolutionSpec(FrozenPortDataclass, [MutableMemorySource({"port": 1})]),
     )
 
     assert handle.current.port == 1
@@ -227,14 +211,14 @@ def test_construction_accepts_a_frozen_dataclass() -> None:
 
 def test_construction_accepts_a_frozen_pydantic_dataclass() -> None:
     handle: ConfigHandle[FrozenPortPydanticDataclass] = ConfigHandle(
-        ResolutionSpec(FrozenPortPydanticDataclass, [_MutableSource({"port": 1})]),
+        ResolutionSpec(FrozenPortPydanticDataclass, [MutableMemorySource({"port": 1})]),
     )
 
     assert handle.current.port == 1
 
 
 def test_reload_async_swaps_current_and_awaits_an_async_subscriber() -> None:
-    source = _MutableSource({"port": 1})
+    source = MutableMemorySource({"port": 1})
     handle = _frozen_handle(source)
     awaited: list[tuple[FrozenPort, FrozenPort]] = []
 
@@ -244,7 +228,7 @@ def test_reload_async_swaps_current_and_awaits_an_async_subscriber() -> None:
     handle.on_reload(_async_subscriber)
 
     async def scenario() -> FrozenPort:
-        source.data = {"port": 2}
+        source.replace({"port": 2})
         return await handle.reload_async()
 
     returned = asyncio.run(scenario())
@@ -255,7 +239,7 @@ def test_reload_async_swaps_current_and_awaits_an_async_subscriber() -> None:
 
 
 def test_reload_async_still_fires_sync_subscribers_inline() -> None:
-    source = _MutableSource({"port": 1})
+    source = MutableMemorySource({"port": 1})
     handle = _frozen_handle(source)
     fired: list[tuple[FrozenPort, FrozenPort]] = []
 
@@ -265,7 +249,7 @@ def test_reload_async_still_fires_sync_subscribers_inline() -> None:
     handle.on_reload(subscriber)
 
     async def scenario() -> None:
-        source.data = {"port": 2}
+        source.replace({"port": 2})
         _ = await handle.reload_async()
 
     asyncio.run(scenario())
@@ -274,17 +258,192 @@ def test_reload_async_still_fires_sync_subscribers_inline() -> None:
 
 
 def test_reentrant_async_subscriber_fast_fails_with_runtime_error() -> None:
-    source = _MutableSource({"port": 1})
+    source = MutableMemorySource({"port": 1})
     handle = _frozen_handle(source)
 
-    async def _reentrant(old: FrozenPort, new: FrozenPort) -> None:
+    async def _reentrant(_old: FrozenPort, _new: FrozenPort) -> None:
         _ = await handle.reload_async()
 
     handle.on_reload(_reentrant)
 
     async def scenario() -> None:
-        source.data = {"port": 2}
+        source.replace({"port": 2})
         _ = await handle.reload_async()
 
     with pytest.raises(RuntimeError, match=re.escape(_REENTRY_MESSAGE)):
         asyncio.run(scenario())
+
+
+class _MutableAsyncSource:
+    """A live async-only source whose fetched data can be reassigned between async reloads."""
+
+    def __init__(self, data: Mapping[str, Any], name: str = "async-mutable") -> None:
+        self.data: Mapping[str, Any] = data
+        self._name: str = name
+        self.fetch_calls: int = 0
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def profile(self) -> str | None:
+        return None
+
+    async def fetch_async(self) -> Mapping[str, Any]:
+        self.fetch_calls += 1
+        return dict(self.data)
+
+
+class _FrozenNestedModel(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
+
+    host: str
+
+
+class _FrozenWithContainers(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
+
+    nested: _FrozenNestedModel
+    tags: list[str]
+    labels: dict[str, str]
+
+
+class _FrozenWithMutableNestedModel(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
+
+    nested: MutablePort
+
+
+class _FrozenWithMutableNestedDataclass(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
+
+    nested: MutablePortDataclass
+
+
+class _FrozenWithMutableNestedPydanticDataclass(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
+
+    nested: MutablePortPydanticDataclass
+
+
+class _FrozenWithNestedTypedDict(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
+
+    nested: PortTypedDict
+
+
+class _FrozenMidWithMutableLeaf(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
+
+    leaf: MutablePort
+
+
+class _FrozenDeepRoot(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
+
+    mid: _FrozenMidWithMutableLeaf
+
+
+def test_create_async_loads_async_source_and_supports_reload_async() -> None:
+    source = _MutableAsyncSource({"port": 1})
+
+    async def scenario() -> tuple[int, int]:
+        handle = await ConfigHandle.create_async(ResolutionSpec(FrozenPort, [source]))
+        first = handle.current.port
+        source.data = {"port": 2}
+        reloaded = await handle.reload_async()
+        return first, reloaded.port
+
+    first, second = asyncio.run(scenario())
+
+    assert (first, second) == (1, 2)
+
+
+def test_create_async_refuses_non_frozen_schema_before_fetching_sources() -> None:
+    source = _MutableAsyncSource({"port": 1})
+
+    async def scenario() -> None:
+        _ = await ConfigHandle.create_async(ResolutionSpec(MutablePort, [source]))
+
+    with pytest.raises(SchemaError):
+        asyncio.run(scenario())
+
+    assert source.fetch_calls == 0
+
+
+def test_sync_reload_on_async_source_handle_refuses_pointing_to_reload_async() -> None:
+    source = _MutableAsyncSource({"port": 1})
+    handle = asyncio.run(ConfigHandle.create_async(ResolutionSpec(FrozenPort, [source])))
+
+    with pytest.raises(ConfiqError) as exc_info:
+        handle.reload()
+
+    message = str(exc_info.value)
+    assert "async-mutable" in message
+    assert "reload_async" in message
+
+
+def test_sync_construction_on_async_source_refuses_pointing_to_create_async() -> None:
+    source = _MutableAsyncSource({"port": 1})
+
+    with pytest.raises(ConfiqError) as exc_info:
+        ConfigHandle(ResolutionSpec(FrozenPort, [source]))
+
+    message = str(exc_info.value)
+    assert "async-mutable" in message
+    assert "ConfigHandle.create_async()" in message
+
+
+@pytest.mark.parametrize(
+    ("schema", "expected_path"),
+    [
+        pytest.param(_FrozenWithMutableNestedModel, "nested", id="mutable-nested-model"),
+        pytest.param(_FrozenWithMutableNestedDataclass, "nested", id="mutable-nested-dataclass"),
+        pytest.param(_FrozenWithMutableNestedPydanticDataclass, "nested", id="mutable-nested-pydantic-dataclass"),
+        pytest.param(_FrozenWithNestedTypedDict, "nested", id="nested-typeddict"),
+        pytest.param(_FrozenDeepRoot, "mid.leaf", id="deeply-nested-mutable-model"),
+    ],
+)
+def test_construction_refuses_mutable_nested_schema_naming_path(
+    schema: type[Any],
+    expected_path: str,
+) -> None:
+    with pytest.raises(SchemaError) as exc_info:
+        ConfigHandle(ResolutionSpec(schema, [MutableMemorySource({})]))
+
+    assert expected_path in str(exc_info.value)
+
+
+def test_construction_accepts_recursively_frozen_schema_with_collection_fields() -> None:
+    source = MutableMemorySource({"nested": {"host": "db"}, "tags": ["a"], "labels": {"env": "prod"}})
+    handle: ConfigHandle[_FrozenWithContainers] = ConfigHandle(ResolutionSpec(_FrozenWithContainers, [source]))
+
+    assert handle.current.nested.host == "db"
+    assert handle.current.tags == ["a"]
+    assert handle.current.labels == {"env": "prod"}
+
+
+def test_mutable_memory_source_drives_config_handle_reload_and_subscribers() -> None:
+    source = MutableMemorySource({"nested": {"host": "db-1"}, "tags": ["a"], "labels": {"env": "dev"}})
+    handle: ConfigHandle[_FrozenWithContainers] = ConfigHandle(ResolutionSpec(_FrozenWithContainers, [source]))
+    transitions: list[tuple[str, str]] = []
+
+    def _on_reload(old: _FrozenWithContainers, new: _FrozenWithContainers) -> None:
+        transitions.append((old.nested.host, new.nested.host))
+
+    disconnect = handle.on_reload(_on_reload)
+    try:
+        source.update({"nested": {"host": "db-2"}})
+        updated = handle.reload()
+        assert updated.nested.host == "db-2"
+        assert updated.labels == {"env": "dev"}
+
+        source.replace({"nested": {"host": "db-3"}, "tags": ["b"], "labels": {"env": "prod"}})
+        replaced = handle.reload()
+        assert replaced.nested.host == "db-3"
+        assert replaced.tags == ["b"]
+    finally:
+        disconnect()
+
+    assert transitions == [("db-1", "db-2"), ("db-2", "db-3")]

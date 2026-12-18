@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 
-class ConfiqError(Exception): ...
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+
+class ConfiqError(Exception):
+    """Base exception for all runtime configuration errors raised by confiq (design.md §13)."""
 
 
 class SourceError(ConfiqError):
+    """A configuration source failed to fetch or decode its backing input (design.md §5.7, §13)."""
+
     def __init__(self, source_name: str, message: str) -> None:
-        self.source_name = source_name
+        self.source_name: str = source_name
         super().__init__(f"{source_name}: {message}")
 
 
@@ -19,26 +26,8 @@ class SourceNotFoundError(SourceError):
     """A source's backing input is absent, distinct from malformed content (ADR 0040)."""
 
 
-class SchemaError(ConfiqError): ...
-
-
-class SecretMaskingError(SchemaError):
-    """A schema kind that cannot mask secrets carries ConfigField(secret=True) (ADR 0039).
-
-    Subclasses SchemaError, so `except SchemaError` still catches it; the offending
-    field paths and schema kind are kept on attributes so callers need not parse the
-    message.
-    """
-
-    def __init__(self, field_paths: tuple[str, ...], schema_kind: str) -> None:
-        self.field_paths = field_paths
-        self.schema_kind = schema_kind
-        rendered = ", ".join(field_paths)
-        super().__init__(
-            f"{schema_kind} schema cannot mask secrets, but ConfigField(secret=True) is set on "
-            f"{rendered}. Use a pydantic model or a stdlib/pydantic dataclass for that structure, "
-            f"or drop secret=True.",
-        )
+class SchemaError(ConfiqError):
+    """A schema is unclaimed by any adapter, misconfigured, or violates a binding/frozen contract."""
 
 
 class AmbiguousBindingError(SchemaError):
@@ -49,12 +38,12 @@ class AmbiguousBindingError(SchemaError):
     """
 
     def __init__(self, parameter: str, candidates: tuple[str, ...]) -> None:
-        self.parameter = parameter
-        self.candidates = candidates
+        self.parameter: str = parameter
+        self.candidates: tuple[str, ...] = candidates
         rendered = ", ".join(candidates)
         super().__init__(
             f"CLI parameter {parameter!r} is ambiguous: its name matches config paths "
-            f"{rendered}. Disambiguate with ConfigBind('dotted.path').",
+            + f"{rendered}. Disambiguate with ConfigBind('dotted.path').",
         )
 
 
@@ -66,7 +55,7 @@ class UnknownBindTargetError(SchemaError):
     """
 
     def __init__(self, target: str) -> None:
-        self.target = target
+        self.target: str = target
         super().__init__(
             f"config path {target!r} is not a field in the schema; it must name a leaf in the schema path table.",
         )
@@ -80,7 +69,7 @@ class IntermediateBindTargetError(SchemaError):
     """
 
     def __init__(self, target: str) -> None:
-        self.target = target
+        self.target: str = target
         super().__init__(
             f"config path {target!r} binds to an intermediate node, not a leaf; bind a scalar leaf path.",
         )
@@ -93,6 +82,8 @@ def join_loc(loc: Sequence[str | int]) -> str:
 
 @dataclass(frozen=True)
 class ErrorContext:
+    """Field path and winning source names for one configuration failure (ADR 0025, 0029)."""
+
     field_path: str
     sources: Sequence[str]
 
@@ -110,7 +101,7 @@ class _AggregateError(ConfiqError):
         coerced = tuple(contexts)
         if not coerced:
             raise ValueError(f"{type(self).__name__} requires at least one context")
-        self._contexts = coerced
+        self._contexts: tuple[ErrorContext, ...] = coerced
         super().__init__(_render_contexts(coerced))
 
     @property
@@ -148,5 +139,5 @@ class ConfigValidationError(_AggregateError):
         *,
         original: Exception | None = None,
     ) -> None:
-        self.original = original
+        self.original: Exception | None = original
         super().__init__(contexts)

@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-06-07
 ---
+
 # `Source` Carries No Output Generic
 
 ## Context and Problem Statement
@@ -55,6 +56,7 @@ every call site that passes sources.
 ### Consequences
 
 **Positive:**
+
 - Source implementations are simpler: no type parameter to declare or
   propagate.
 - `ResolutionSpec[T]` keeps `T` cleanly at the schema level; sources are
@@ -62,6 +64,7 @@ every call site that passes sources.
 - The "typed at edges, dynamic in middle" contract is explicit and enforced.
 
 **Negative:**
+
 - The str-valued vs native-valued category difference has no static
   representation. This is acceptable because Pydantic coercion handles the
   conversion at validation time.

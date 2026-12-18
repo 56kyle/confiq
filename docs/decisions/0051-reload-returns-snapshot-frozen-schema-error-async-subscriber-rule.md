@@ -2,8 +2,14 @@
 status: accepted
 date: 2026-07-14
 amends: "0018"
+amended-by: "0057"
 ---
+
 # Reload Reconciliation: Returns `T`, Refuses With `SchemaError`, Async-Subscriber Rule at `reload()`
+
+> **Amended by ADR 0057.** Extends construction-time frozen-schema enforcement from root-only to
+> recursive across nested schema structs, and adds `await ConfigHandle.create_async(spec)` for
+> async construction.
 
 ## Context and Problem Statement
 
@@ -24,8 +30,8 @@ so these are reconciled now, alongside the code.
   refusal-names-remediation principle wants the message to point at "use a frozen schema" under
   the type callers already `except` for schema problems.
 - **Dispatch on knowable facts.** ADR 0018's rule — "an async subscriber raises at registration
-  time *if only sync `reload()` will be used*" — conditions on a fact unknowable at
-  `on_reload()` time: a handle always *has* `reload_async`, so whether the caller will use it is
+  time _if only sync `reload()` will be used_" — conditions on a fact unknowable at
+  `on_reload()` time: a handle always _has_ `reload_async`, so whether the caller will use it is
   not decidable there. The honest split is: at `on_reload()`, only the subscriber's color is
   known (never enough to refuse — the handle can always be driven async); at `reload()`, both
   facts are known (a live async subscriber exists AND the sync path is being taken), so that is
@@ -34,16 +40,19 @@ so these are reconciled now, alongside the code.
 ## Considered Options
 
 ### Return type
+
 - **Option A (chosen): `-> T`**, returning the new snapshot.
 - **Option B: `-> None`** (ADR 0018). Rejected: forces a follow-up `.current` read and diverges
   from `load()`.
 
 ### Frozen-schema refusal type
+
 - **Option A (chosen): `SchemaError`.**
 - **Option B: `ValueError`** (ADR 0018). Rejected: outside the §13 taxonomy; callers catching
   `SchemaError` for schema-shape problems would miss it.
 
 ### Async-subscriber dispatch
+
 - **Option A (chosen): `on_reload` never refuses an async subscriber; `reload()` raises
   `RuntimeError` when a live async subscriber exists.** Registering an async subscriber commits
   the handle to `reload_async()`.
@@ -69,11 +78,13 @@ dataclasses); TypedDict and schemaless are refused (they cannot express frozenne
 ### Consequences
 
 **Positive:**
+
 - `reload()`/`reload_async()` hand back the snapshot they compute; no follow-up `.current` read.
 - Frozen-schema refusal lives in the §13 taxonomy under `SchemaError`.
 - Async-subscriber dispatch conditions only on facts knowable at each site; no silent no-fire.
 
 **Negative:**
+
 - Registering an async subscriber makes a later sync `reload()` raise. Accepted: it is a clear,
   early `RuntimeError` naming `reload_async()`, strictly better than ADR 0018's unknowable-fact
   refusal or a silent skip.

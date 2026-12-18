@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-06-12
 ---
+
 # `context.override()` Is a Data Overlay Consulted Only by the LazyConfig Proxy
 
 ## Context and Problem Statement
@@ -25,7 +26,7 @@ arguments.
 - `load()`'s purity is the foundation of the testing story (§11.1): a value computed
   from explicit inputs needs no isolation machinery. An ambient hook in `load()` would
   re-import the very state-management problem the library exists to remove.
-- The proxy (§8.4) is the one construct that *cannot* take config as a parameter — its
+- The proxy (§8.4) is the one construct that _cannot_ take config as a parameter — its
   reads are ambient by design — so it is the one legitimate consumer of a scoped
   ambient override.
 - Test isolation from environment variables is achievable without intercepting
@@ -77,7 +78,7 @@ def spec_with(spec: ResolutionSpec[T], overrides: Mapping[str, Any]) -> Resoluti
 
 ### pytest-confiq isolation mechanism (amends ADR 0016)
 
-The autouse isolation fixture isolates the *inputs*, not the loader: it scrubs
+The autouse isolation fixture isolates the _inputs_, not the loader: it scrubs
 `os.environ` (Jail-style, via monkeypatch-equivalent machinery) and chdirs to a tmp path
 so `EnvSource`/`FileSource` find nothing unless a test adds data explicitly. ADR 0016's
 `override(sources)` wording is superseded by this contract; everything else in ADR 0016
@@ -86,12 +87,14 @@ so `EnvSource`/`FileSource` find nothing unless a test adds data explicitly. ADR
 ### Consequences
 
 **Positive:**
+
 - `load()` remains referentially transparent; no hidden control flow in the core path.
 - One ambient mechanism in the library instead of two, with one documented reader.
 - The proxy testing story (§11.3) is unchanged — it was specified against the data
   overlay already.
 
 **Negative:**
+
 - Code that calls `load()` directly inside a test is not affected by
   `context.override()` — by design. Tests of such code pass sources explicitly (the
   §11.1 story) or use `spec_with`. This is a real, documented asymmetry between the

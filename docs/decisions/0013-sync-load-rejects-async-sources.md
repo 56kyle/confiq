@@ -3,6 +3,7 @@ status: accepted
 date: 2026-06-05
 supersedes: 0008
 ---
+
 # Sync `load()` Rejects Async Sources; No Sync→Async Bridge
 
 ## Context and Problem Statement

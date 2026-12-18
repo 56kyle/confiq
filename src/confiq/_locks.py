@@ -1,10 +1,15 @@
 """Module containing threading primitives used throughout the confiq package."""
+
 from __future__ import annotations
 
 import threading
-from types import TracebackType
+from typing import TYPE_CHECKING
 
 from typing_extensions import Self
+
+
+if TYPE_CHECKING:
+    from types import TracebackType
 
 
 _REENTRY_MESSAGE = (
@@ -22,7 +27,7 @@ class ReentrancyGuard:
 
     A plain non-reentrant lock cannot distinguish reentry from genuine
     cross-thread contention; both surface as the same RuntimeError. This is
-    acceptable under the infrequent, deliberate reload contract (design_d §9.2).
+    acceptable under the infrequent, deliberate reload contract (design.md §9.2).
     """
 
     def __init__(self) -> None:

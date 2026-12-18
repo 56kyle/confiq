@@ -1,5 +1,7 @@
 # `confiq` — Proposed ADRs
 
+> **Historical note:** Every proposal below was finalized into an ADR under [`docs/decisions/`](decisions/) (`0021`–`0025`). ADR `0024` (`MergeMode`) was later retired by ADR `0036`, and `PluginList` (ADR `0023`) was renamed to `Plugins`. Kept for historical context only.
+
 Decisions to be written up as ADRs. Each gives the decision and what the ADR should capture.
 Numbering is placeholder; assign your own.
 
@@ -13,6 +15,7 @@ stays tuned for Python ergonomics. If a port happens, the PyO3 binding layer rec
 internal Rust representation with the Python surface.
 
 **Capture:**
+
 - Tiebreak rule: genuine toss-ups resolve toward the structured/enum form; clear Python
   ergonomic wins keep the Python form.
 - Layer separation: internal representation ≠ public contract, so port-friendly internals do not
@@ -29,6 +32,7 @@ internal Rust representation with the Python surface.
 (`load`, `SchemaAdapter`, `ResolutionSpec`, `ConfigHandle`, `LazyConfig`).
 
 **Capture (the reasoning, since this is a deliberate "no"):**
+
 - Sources produce partial, schema-agnostic `Mapping[str, Any]` fragments; the merge collapses
   heterogeneous fragments to `Mapping[str, Any]`; validation is post-merge by necessity (a
   required field absent from the top source may be supplied below; partial fragments can't be
@@ -48,6 +52,7 @@ domain vocabulary.
 **Touches:** §4.3, §6.2, §6.4, §7.1–7.3.
 
 **Capture:**
+
 - `FetchedEntry` (name + data + mode) — the fetch→merge unit; decouples merge from `Source`
   objects.
 - `ResolvedSnapshot` (`merged` + `Provenance`) — the merge output; keeps `merged` and provenance
@@ -57,7 +62,7 @@ domain vocabulary.
 - `FieldAnnotations` alias — replaces the bare `Mapping[str, list[Any]]` return of
   `SchemaAdapter.field_metadata`.
 - `PluginList` alias — replaces `tuple[object, ...]` in `ResolutionSpec` and the `load` overloads.
-- Threshold to state: name boundaries carrying *multiple correlated values*; leave single values
+- Threshold to state: name boundaries carrying _multiple correlated values_; leave single values
   (e.g. the merged dict between coerce and validate) as a plain `dict`.
 - These map ~1:1 to Rust structs (ADR 1), so naming them now is port-aligned at near-zero Python
   cost.
@@ -72,9 +77,10 @@ domain vocabulary.
 **Touches:** §5.1, §5.5.
 
 **Capture:**
-- Two fixes in one: the *naming* (`ListFillBehavior` reads as list-merge behavior, but it governs
+
+- Two fixes in one: the _naming_ (`ListFillBehavior` reads as list-merge behavior, but it governs
   the source's override-vs-fill precedence mode; list replacement is a separate concern, §6.3)
-  and the *form* (an enum over an ad-hoc string type).
+  and the _form_ (an enum over an ad-hoc string type).
 - String-compatibility sub-decision to settle: enum-only (call sites pass `MergeMode.OVERRIDE`;
   fits the type-safety priority) vs `MergeMode | str` with coercion at the public boundary. A
   `(str, Enum)` mixin does not make strings acceptable under a strict type checker.
@@ -93,7 +99,8 @@ domain vocabulary.
 **Touches:** §13.
 
 **Capture:**
-- The two errors share `field_path` + provenance *because* they carry the same diagnostic
+
+- The two errors share `field_path` + provenance _because_ they carry the same diagnostic
   concept; a named context gives one place to evolve it.
 - Adopt now because the payload is expected to grow (provenance-in-errors, secret-masking), so it
   is not ceremony.

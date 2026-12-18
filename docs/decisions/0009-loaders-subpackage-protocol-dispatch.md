@@ -36,6 +36,7 @@ Introduce a `confiq.loaders` subpackage that mirrors the structure of `confiq.so
 ## Consequences
 
 **Positive:**
+
 - `FileSource` is self-contained; it has no dependency on the plugin system.
 - Loaders are independently testable and directly importable.
 - Custom file format support is explicit — `FileSource("x.custom", loaders=[MyLoader(), *default_loaders()])` — rather than implicit via a global plugin manager.
@@ -43,5 +44,6 @@ Introduce a `confiq.loaders` subpackage that mirrors the structure of `confiq.so
 - Optional loaders (`YamlLoader`, `TomlLoader`) guard their imports at module level; `ImportError` is handled at the `default_loaders()` callsite.
 
 **Negative:**
+
 - Custom file loaders can no longer be registered via `load(plugins=[...])`. They must be passed per `FileSource`. This is a breaking change for any code using `confiq_load_file` hookimpl plugins.
 - The `plugin_manager` parameter previously accepted by `FileSource.__init__` is removed. Any code injecting a custom plugin manager for file loading must migrate to the `loaders` parameter.

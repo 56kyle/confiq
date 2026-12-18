@@ -1,9 +1,17 @@
 ---
-status: accepted
+status: superseded
 date: 2026-07-07
 amends: "0033"
+superseded-by: "0055"
 ---
+
 # Adapter-Owned Secret-Masking Refusal with a Dedicated `SecretMaskingError`
+
+> **Superseded by ADR 0055.** `ConfigField.secret`, `SecretMaskingError`, `enforce_secret_masking()`,
+> and the `masks_secrets` / `kind` attributes on `SchemaAdapter` are retired. Secrets are declared
+> via Pydantic's native `SecretStr` / `SecretBytes` / `Secret[T]` types, which mask across all
+> schema kinds (including `TypedDict`) without adapter-level refusal. The historical reasoning below
+> is retained for the record.
 
 ## Context and Problem Statement
 
@@ -11,7 +19,7 @@ ADR 0033 decided that `ConfigField(secret=True)` on a schema kind that cannot ho
 masking (e.g. `TypedDict`) must refuse at load rather than proceed unmasked, and closed
 with an unresolved obligation: "adapters must be able to answer 'can this schema kind honor
 masking?' — one more obligation on the adapter contract." Stage 2 implements the adapters,
-so the *locus* of that refusal must be settled now — the `SchemaAdapter` Protocol as
+so the _locus_ of that refusal must be settled now — the `SchemaAdapter` Protocol as
 stubbed has only `field_metadata()` and `validate()`, no seam for it.
 
 Two things are undecided:
@@ -29,7 +37,7 @@ Two things are undecided:
   dict-like schema could never be recognized as unmaskable — the resolver would silently
   fail to protect it. The adapter is the thing that knows its own kind.
 - **DRY.** The scan for `secret=True` fields is identical across kinds; duplicating it into
-  four adapters (and every plugin) is needless. The *capability* is per-kind; the *scan* is
+  four adapters (and every plugin) is needless. The _capability_ is per-kind; the _scan_ is
   shared.
 - **Failures should be distinguishable by type, not message text** (operating ethos). A
   test that pins "`secret=True` on a `TypedDict` is refused" should not have to match a
@@ -59,7 +67,7 @@ Chosen: **Option A**, with a dedicated **`SecretMaskingError(SchemaError)`**.
   plain dict, nowhere to hang a masked repr); `SchemalessAdapter` → `False` (a plain
   mapping cannot mask — though it has no fields, so the refusal is structurally
   unreachable, per ADR 0033/0038). Plugin adapters declare their own capability.
-- **Kind label on the adapter.** The refusal message must name the schema *kind* (per
+- **Kind label on the adapter.** The refusal message must name the schema _kind_ (per
   ADR 0033's remediation obligation), and that label must be adapter-owned for the same
   extensibility reason the capability is — deriving it in the shared helper (e.g. a
   hardcoded map, or `type(adapter).__name__` which yields `"TypedDictAdapter"` rather than
@@ -78,12 +86,14 @@ Chosen: **Option A**, with a dedicated **`SecretMaskingError(SchemaError)`**.
 ### Consequences
 
 **Positive:**
+
 - The unmaskable-secret refusal is plugin-extensible: any adapter, built-in or third-party,
   declares whether it can honor masking.
 - The scan lives in exactly one place.
 - The two `SchemaError`-family failures are distinguishable by type.
 
 **Negative:**
+
 - The `SchemaAdapter` Protocol gains two members every adapter (and plugin) must provide:
   `masks_secrets: bool` (the ADR 0033 "one more obligation") and `kind: str` (the
   human-readable label the refusal message needs, adapter-owned for extensibility). Both

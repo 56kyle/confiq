@@ -1,12 +1,12 @@
-# `confiq` — Design Specification (`design_d`)
+# `confiq` — Design Specification
 
 > A configuration library for Python that treats configuration as an immutable, typed
 > value computed from an explicit, ordered list of sources — and treats the command line
 > and the test suite as first-class parts of that computation rather than afterthoughts.
 
-This is a complete, standalone specification. It supersedes `design_c.md`. Decision
-rationale lives in the ADRs under `docs/decisions/`. A small number of signature-level
-choices are marked **(provisional)** and collected in §14; everything else is settled.
+This document is the standalone design specification for `confiq`. Decision rationale lives
+in the ADRs under `docs/decisions/`. All signature and scope questions in §14
+are resolved.
 
 ---
 
@@ -69,8 +69,8 @@ decision rules — everything depends on the situation. Full rationale: ADR 0034
 4. **Refusal over degradation.** Never silently provide a weaker guarantee than the user
    believes they have. Where a promise cannot be kept, fail loudly at the earliest
    moment — and every refusal names a remediation path in its message (a "no" without a
-   "do this instead" is a bug). See §3 (secrets, ADR 0033), §7.2 (async rejection), §8.2
-   (frozen-schema requirement).
+   "do this instead" is a bug). See §7.2 (async rejection), §8.2 (recursive frozen-schema
+   requirement, ADR 0057), §10.2 (binding ambiguity).
 5. **Complexity is judged by inherence, not burden.** Complexity inherent to the problem
    (including the language environment) is simply the work, and is paid willingly;
    complexity that is an artifact of representation, false structure, or out-of-problem
@@ -90,11 +90,11 @@ decision rules — everything depends on the situation. Full rationale: ADR 0034
    reload.
 8. **Schema non-invasion.** confiq never appears in your domain types: no base class, no
    decorator; per-field metadata rides in `Annotated` as additive freight. (Which schema
-   *kinds* are supported is a separate scope question — see §4.1.)
+   _kinds_ are supported is a separate scope question — see §4.1.)
 9. **Type safety by default, opt-out on purpose.** The common path is fully typed with no
    `Any` on reads. Every relaxation is an explicit, named choice.
 10. **No DSL in the values.** No string interpolation, computed expressions, or object
-    instantiation inside config values. Computed values are the job of a *source*.
+    instantiation inside config values. Computed values are the job of a _source_.
 11. **Boundaries are named contracts.** Multi-value pipeline boundaries get named types;
     domain variants get enums (ADR 0023, ADR 0024) — on legibility merits alone. That
     these forms also map cleanly to Rust is an acknowledged side benefit, not a driver
@@ -111,32 +111,36 @@ annotation is honest; the type checker sees your exact type.
 Because the returned type is the one you declared, `confiq`'s guarantees form an explicit
 **gradient** rather than a constant. This is intentional:
 
-| Schema type | Access | Mutability | Secret-masked `repr` | Rich serialization |
-|---|---|---|---|---|
-| `BaseModel(frozen=True)` | attribute | immutable | full | full (`model_dump`) |
-| `BaseModel` (default) | attribute | mutable | full | full |
-| `@dataclass(frozen=True)` | attribute | immutable | invasive¹ | via `TypeAdapter` |
-| `@dataclass` | attribute | mutable | invasive¹ | via `TypeAdapter` |
-| `TypedDict` | subscript | mutable dict | refused at load² | already a dict |
-| schemaless | subscript | read-only `Mapping` | n/a³ | none |
+| Schema type               | Access    | Mutability          | Secret masking¹ | Rich serialization  |
+| ------------------------- | --------- | ------------------- | --------------- | ------------------- |
+| `BaseModel(frozen=True)`  | attribute | immutable           | full            | full (`model_dump`) |
+| `BaseModel` (default)     | attribute | mutable             | full            | full                |
+| `@dataclass(frozen=True)` | attribute | immutable           | full            | via `TypeAdapter`   |
+| `@dataclass`              | attribute | mutable             | full            | via `TypeAdapter`   |
+| `TypedDict`               | subscript | mutable dict        | full            | already a dict      |
+| schemaless                | subscript | read-only `Mapping` | n/a²            | none                |
 
-¹ Masking a secret on a stdlib dataclass requires `confiq` to generate a custom `__repr__`.
-² A `TypedDict` resolves to a plain dict with nowhere to hang a masked repr — so
-  `ConfigField(secret=True)` on a `TypedDict` field raises `SchemaError` at load rather
-  than silently not masking. A declared secret is a guarantee or an error, never a
-  decoration. (ADR 0033.)
-³ Schemaless mode has no fields and therefore no `ConfigField` at all; the question
-  cannot arise.
+¹ Secrets are declared using Pydantic's native value-level types (`pydantic.SecretStr`,
+`pydantic.SecretBytes`, `pydantic.Secret[T]`), imported directly from `pydantic` (not
+re-exported by `confiq`). Because masking lives on the value object rather than a container
+`__repr__`, it holds uniformly across `BaseModel`, dataclasses, and `TypedDict` — covering
+`repr()`, `str()`, `model_dump()`, `model_dump_json()`, and `dataclasses.asdict()` with zero
+monkeypatching. `confiq` also detects `Secret*` annotations automatically to mask values in
+`explain()` (§7.5) and prevent leaking raw secret inputs in validation/parser errors. (ADR 0055,
+superseding ADR 0033 and ADR 0039.)
+² Schemaless mode has no field annotations and therefore no `Secret*` declarations; values appear
+as-is.
 
 Three consequences are stated loudly, not buried:
 
 - **The immutability pillar holds only when the schema is frozen.** Frozen pydantic is the
   safe default; a non-frozen dataclass yielding mutable config is a legitimate informed
-  choice. The lock-free-read guarantee in §9 applies only to frozen schemas.
+  choice. The lock-free-read guarantee in §9 applies only to recursively frozen schemas.
 - **Richer per-field features are pydantic-strong** and degrade on other schema types.
 - **The gradient covers capabilities, not requested guarantees.** A capability the user
-  did not ask for may be absent; a guarantee the user *declared* (`secret=True`) is
-  honored or refused at load — never silently dropped (§2 principle 4, ADR 0033).
+  did not ask for may be absent; a guarantee the user _relies on_ (e.g. `ConfigHandle`'s
+  frozen-schema contract, §8.2) is honored or refused loudly — never silently dropped
+  (§2 principle 4).
 
 The honest pitch: bring any structure; frozen pydantic is where every guarantee is on, and
 each step away trades one named guarantee for one named convenience, visibly.
@@ -158,22 +162,25 @@ Per-field configuration metadata travels in `Annotated[...]` as a frozen `Config
 ```python
 @dataclass(frozen=True)
 class ConfigField:
-    secret: bool = False                       # mask in repr and in error output
     parser: Callable[[str], Any] | None = None # pre-validation coercion from a raw string
 ```
 
-There is no `cli` member and no `env` member: both CLI binding and custom env-var naming
-live on the *source*, not the schema field. A field never declares where it is read from —
+There is no `secret`, `cli`, or `env` member: secrets are declared natively with Pydantic's
+`SecretStr` / `SecretBytes` / `Secret[T]` (ADR 0055), and both CLI binding and custom env-var
+naming live on the _source_, not the schema field. A field never declares where it is read from —
 that would make precedence a per-field property invisible in the source list. CLI binding
 lives on the CLI parameter (see §10); a custom env-var name is an `EnvSource`/`DotenvSource`
 `aliases` entry (§5.4). This is the positional-cascade identity: sources translate their key
 space, fields do not bind (ADR 0048). Example schema, with no `confiq` import required for the types themselves:
 
 ```python
+from pydantic import BaseModel, ConfigDict, SecretStr
+
 class Database(BaseModel):
+    model_config = ConfigDict(frozen=True)
     host: str = "localhost"
     port: int = 5432
-    password: Annotated[str, ConfigField(secret=True)] = ""
+    password: SecretStr = SecretStr("")
 
 class Settings(BaseModel):
     model_config = ConfigDict(frozen=True)
@@ -244,7 +251,7 @@ full opt-out.
 
 ### 5.1 `Source` / `SyncSource` / `AsyncSource`
 
-A source is *where* configuration comes from. The protocol hierarchy has three levels:
+A source is _where_ configuration comes from. The protocol hierarchy has three levels:
 
 ```python
 @runtime_checkable
@@ -268,8 +275,8 @@ plain class attributes and properties satisfy the property form.
 
 `Source` is the shared base for mixed-source collections; `SyncSource` and `AsyncSource`
 (§5.2) each add the matching fetch contract without re-declaring the shared attributes.
-A `BaseSource` convenience class supplies the `profile=None` default so concrete sync
-sources need only implement `name` and `fetch`.
+Concrete sources satisfy these protocols structurally (defining `name`, `profile: str | None = None`,
+and `fetch` / `fetch_async` / `raw_bindings`) without requiring a base class.
 
 The protocol carries no merge-`mode`: precedence is entirely the source list order (§6.1),
 and the merge is a single uniform overwrite (§6.3). An earlier `MergeMode.FILL` /
@@ -295,7 +302,7 @@ level; sources are `Sequence[Source]`, not `Sequence[Source[???]]`. (ADR 0022.)
 
 ### 5.3 `Loader`
 
-A loader is *what format* raw bytes are in. The split (Koanf-style) means a new file format
+A loader is _what format_ raw bytes are in. The split (Koanf-style) means a new file format
 is one small object and a new backend is another, with no combinatorial explosion.
 
 ```python
@@ -305,18 +312,19 @@ class Loader(Protocol):
 
 ### 5.4 Built-in sources and their extras
 
-| Source | Purpose | Dependency / extra |
-|---|---|---|
-| `EnvSource(prefix=..., delimiter="__", *, aliases=...)` | environment variables | core (stdlib) |
-| `DotenvSource(path=".env", *, aliases=..., required=False)` | `.env` files | `[dotenv]` (python-dotenv) |
-| `FileSource(path, loader=..., *, required=True, storage_options=...)` | local + remote files | core for local I/O; `[remote]` (fsspec) for remote URIs — per-backend extras `[s3]`, `[gcs]`, `[adl]` pull the matching fsspec filesystem |
-| `MemorySource(mapping)` | in-process data; the testing workhorse | core |
-| `ClickSource` / `TyperSource` | consume an existing Click/Typer command | `[cli]` (click/typer) |
-| `ArgparseSource` | consume an argparse namespace | core (argparse is stdlib) |
-| `AwsSecretsManagerSource(secret_id, ...)` | AWS Secrets Manager | `[aws]` (boto3) |
-| cloud secret/param stores *(PLANNED)* | GCP/Azure/Vault/Consul + AWS Parameter Store | `[gcp]`, `[azure]`, `[vault]`, `[consul]` |
+| Source                                                                | Purpose                                      | Dependency / extra                                                                                                                        |
+| --------------------------------------------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `EnvSource(prefix=..., delimiter="__", *, aliases=...)`               | environment variables                        | core (stdlib)                                                                                                                             |
+| `DotenvSource(path=".env", *, aliases=..., required=False)`           | `.env` files                                 | `[dotenv]` (python-dotenv)                                                                                                                |
+| `FileSource(path, loader=..., *, required=True, storage_options=...)` | local + remote files                         | core for local I/O; `[remote]` (fsspec) for remote URIs — per-backend extras `[s3]`, `[gcs]`, `[adl]` pull the matching fsspec filesystem |
+| `MemorySource(mapping)`                                               | immutable in-process data; testing & overrides | core                                                                                                                                      |
+| `MutableMemorySource(mapping=None)`                                   | thread-safe mutable in-process source (ADR 0059) | core                                                                                                                                    |
+| `ClickSource` / `TyperSource`                                         | consume an existing Click/Typer command      | `[click]` / `[typer]` — `[cli]` installs both (ADR 0054)                                                                                  |
+| `ArgparseSource`                                                      | consume an argparse namespace                | core (argparse is stdlib)                                                                                                                 |
+| `AwsSecretsManagerSource(secret_id, ...)`                             | AWS Secrets Manager                          | `[aws]` (boto3)                                                                                                                           |
+| cloud secret/param stores _(PLANNED)_                                 | GCP/Azure/Vault/Consul + AWS Parameter Store | `[gcp]`, `[azure]`, `[vault]`, `[consul]`                                                                                                 |
 
-Everything above is shipped **except the rows marked *(PLANNED)***: **AWS Secrets Manager is wired**
+Everything above is shipped **except the rows marked _(PLANNED)_**: **AWS Secrets Manager is wired**
 (ADR 0053 — the built-in cloud-source pattern; JSON `SecretString` decoded via a reused `Loader`,
 `ResourceNotFoundError`→`SourceNotFoundError`, `import_optional`-guarded), but the remaining cloud
 stores (GCP/Azure/Vault/Consul + AWS Parameter Store) have no code yet — they land per-backend in a
@@ -336,9 +344,10 @@ Loaders: JSON (core), YAML (`[yaml]`), TOML (stdlib `tomllib` on 3.11+, `[toml]`
 path to the external var name that fills it — `aliases={"database.url": "DATABASE_URL"}` reads
 `$DATABASE_URL` and places it at `database.url`, overriding the prefix convention for that path.
 This is the source-side home for externally-fixed var names (`DATABASE_URL`, `PORT`) that do not
-fit an app's prefix; a field never declares its own var name (ADR 0048). Alias *targets* are
-validated against the schema path table (§6.2 step 4), so a typo fails loudly. (Structured
-sources — `FileSource`, `MemorySource` — already speak config paths and take no aliases.)
+fit an app's prefix; a field never declares its own var name (ADR 0048). Alias _targets_ are
+validated against the schema path table when a schema is present (§6.2 step 4), so a typo fails
+loudly; in schemaless mode (`schema=None`), there is no path table so target validation is skipped.
+(Structured sources — `FileSource`, `MemorySource` — already speak config paths and take no aliases.)
 
 ### 5.5 `required`: source presence
 
@@ -376,7 +385,7 @@ failure names its source (§2 legibility; §6.4 provenance):
   `yaml.YAMLError`), and rejects a non-mapping top level (a bare list or scalar) with a
   `ValueError`. The owning source catches loader and I/O errors and re-raises
   `SourceError(name, …) from <original>`, so the message names the file and the cause
-  chains. A `SourceNotFoundError` and the missing-extra `ImportError` below are *not*
+  chains. A `SourceNotFoundError` and the missing-extra `ImportError` below are _not_
   wrapped — they pass through as themselves.
 - **Empty is not malformed.** An empty or whitespace-only file parses to `{}` (YAML's
   `None` result is normalised to `{}`), because "this file supplies nothing" is a valid
@@ -402,38 +411,41 @@ Given a `ResolutionSpec` (schema — possibly `None` — sources, profile, plugi
 1. **Profile filter.** If `profile` is given, drop any source whose `profile` is set and
    does not equal it.
 2. **Fetch.** Drive each remaining source in order, pairing each source with its output so the
-   bind step can detect the *producing* source, not just its name. A normal source's `fetch()`
+   bind step can detect the _producing_ source, not just its name. A normal source's `fetch()`
    (or `fetch_async()`) returns a config-path-shaped `Mapping[str, Any]`. File-backed sources
    read bytes (stdlib for local paths, fsspec for remote) through their `Loader`. Env/dotenv
    sources translate their flat key space to config paths **source-side** (prefix + delimiter
    convention, plus any `aliases`, §5.4). A **binding source** (the CLI sources) instead
-   surfaces *raw parameter names + binding markers* via `raw_bindings()` — its config paths
+   surfaces _raw parameter names + binding markers_ via `raw_bindings()` — its config paths
    depend on the schema, so no data is produced here (ADR 0027, 0032).
 3. **Adapter.** Resolve the `SchemaAdapter` for the schema type via the pluggy hook
    (`schema=None` selects the schemaless adapter). This moves ahead of merge because the
    next step needs the path table, and the adapter depends only on `schema` + `plugins`
    (ADR 0049).
 4. **Bind.** Read `field_metadata` (the path table). Rewrite each binding source's raw names
-   into config-path shape: an explicit marker (`ConfigBind` / a generated option's
-   `confiq_path`) wins; otherwise the name↔path convention (§10.2) binds against the leaf
-   paths (ambiguity → `SchemaError`, no match → non-participating). Validate any source-side
-   `aliases` *targets* against the path table here too (a bad target → `SchemaError`). A
-   bound entry becomes config-path-shaped like any other before merge, so its leaves collide
-   correctly and provenance names the binding source (ADR 0049, 0027, 0048).
+   into config-path shape: an explicit `ConfigBind` marker wins; otherwise the name↔path
+   convention (§10.2) binds against the leaf paths (ambiguity → `SchemaError`, no match →
+   non-participating). Validate any source-side `aliases` _targets_ against the path table
+   here too when a schema is present (a bad target → `SchemaError`; skipped when `schema=None`
+   so schemaless debugging accepts production sources). A bound entry becomes config-path-shaped
+   like any other before merge, so its leaves collide correctly and provenance names the
+   binding source (ADR 0049, 0027, 0048, 0058).
 5. **Merge.** Deep-merge the resulting entries low → high: later wins, uniformly. Lists
    are replaced, not concatenated, and a type conflict (scalar over map, or vice versa)
    replaces wholesale rather than raising — validation (step 7) is the sole refusal locus
    for a genuinely wrong shape. A parallel `Provenance` map (`Mapping[str, str]`: dotted
-   field path → source name) records the winning source name per leaf. The step produces a
-   `ResolvedSnapshot(merged, provenance)`. (ADR 0037.)
+   field path → source name) records the winning source name per leaf, alongside the
+   ordered override trail of lower-precedence shadowed sources per leaf (`shadowed`). The
+   step produces a `ResolvedSnapshot(merged, provenance, shadowed)`. (ADR 0037, 0056.)
 6. **Coerce.** Apply each field's `ConfigField.parser` to raw string values before validation;
    a raising parser folds into `ConfigValidationError` with the field path + provenance
    (ADR 0045).
 7. **Validate.** `adapter.validate(merged)` constructs the typed value. On failure, raise
    `ConfigValidationError` carrying the field path and the provenance (which source supplied
-   the offending value) in the human-readable message.
-8. **Return** the value; the `ResolvedSnapshot` is retained at the color-agnostic seam for a
-   future `explain()` (ADR 0043).
+   the offending value) in the human-readable message, without leaking raw values on secret
+   paths (ADR 0055).
+8. **Return** the value; the `ResolvedSnapshot` is retained at the color-agnostic seam and
+   projected into `Explanation[T]` by `explain()` / `explain_async()` (§7.5, ADR 0043, 0056).
 
 ### 6.3 Merge semantics
 
@@ -447,24 +459,27 @@ winning source. (ADR 0037.)
 
 ### 6.4 Provenance
 
-Provenance is tracked during the merge **and surfaced in error messages** — a validation or
-missing-field error names the source responsible, rather than provenance being internal
-bookkeeping only.
+Provenance is tracked during the merge **and surfaced on both failure and success**: a validation
+or missing-field error names the source responsible, and `explain()` / `explain_async()` (§7.5)
+exposes the winning source, any shadowed lower-precedence sources, and schema defaults for every
+leaf (ADR 0056).
 
 ### 6.5 Named pipeline boundary types
 
 Multi-value boundaries in the resolver pipeline are named when their fields constitute a
 contract. Single-value intermediates remain plain types. (ADR 0023.)
 
-| Name | Kind | Fields / alias target | Purpose |
-|------|------|-----------------------|---------|
-| `ContributedEntry` | frozen dataclass | `source: Source`, `data: Mapping[str, Any] \| None` | Unit passed from fetch step to the bind step; carries the *source* (not just its name) so the bind step can detect binding sources. `data` is `None` for a binding source, whose contribution the bind step computes (ADR 0049) |
-| `FetchedEntry` | frozen dataclass | `name: str`, `data: Mapping[str, Any]` | Config-path-shaped unit passed from the bind step to merge; a binding source's rewritten entry and a normal source's data are indistinguishable here |
-| `RawBinding` | frozen dataclass | `name: str`, `value: object`, `bind: ConfigBind \| None` | One explicitly-set CLI parameter surfaced by a `BindingSource.raw_bindings()` for the bind step (ADR 0027, 0032) |
-| `ResolvedSnapshot` | frozen dataclass | `merged: Mapping[str, Any]`, `provenance: Provenance` | Output of the merge step |
-| `Provenance` | `TypeAlias` | `Mapping[str, str]` | Dotted field path → winning source name |
-| `FieldAnnotations` | `TypeAlias` | `Mapping[str, list[Any]]` | Return type of `SchemaAdapter.field_metadata`; keyed by dotted field path (the path table, ADR 0026) |
-| `PluginList` | `TypeAlias` | `tuple[object, ...]` | Ordered immutable sequence of pluggy plugins in `ResolutionSpec` |
+| Name               | Kind             | Fields / alias target                                                                               | Purpose                                                                                                                                                                                                                         |
+| ------------------ | ---------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ContributedEntry` | frozen dataclass | `source: Source`, `data: Mapping[str, Any] \| None`                                                 | Unit passed from fetch step to the bind step; carries the _source_ (not just its name) so the bind step can detect binding sources. `data` is `None` for a binding source, whose contribution the bind step computes (ADR 0049) |
+| `FetchedEntry`     | frozen dataclass | `name: str`, `data: Mapping[str, Any]`                                                              | Config-path-shaped unit passed from the bind step to merge; a binding source's rewritten entry and a normal source's data are indistinguishable here                                                                            |
+| `RawBinding`       | frozen dataclass | `name: str`, `value: object`, `bind: ConfigBind \| None`                                            | One explicitly-set CLI parameter surfaced by a `BindingSource.raw_bindings()` for the bind step (ADR 0027, 0032)                                                                                                                |
+| `ResolvedSnapshot` | frozen dataclass | `merged: Mapping[str, Any]`, `provenance: Provenance`, `shadowed: Mapping[str, tuple[str, ...]]`    | Output of the merge step, including per-leaf winning source and shadowed override trail (ADR 0056)                                                                                                                              |
+| `FieldOrigin`      | frozen dataclass | `path: str`, `value: object`, `source: str \| None`, `shadowed: tuple[str, ...]`, `is_secret: bool` | One leaf entry in an `Explanation[T]` (ADR 0056)                                                                                                                                                                                |
+| `Explanation[T]`   | frozen dataclass | `value: T`, `entries: tuple[FieldOrigin, ...]`                                                      | Return type of `explain()` / `explain_async()`, with human-readable `__str__` (ADR 0056)                                                                                                                                        |
+| `Provenance`       | `TypeAlias`      | `Mapping[str, str]`                                                                                 | Dotted field path → winning source name                                                                                                                                                                                         |
+| `FieldAnnotations` | `TypeAlias`      | `Mapping[str, list[Any]]`                                                                           | Return type of `SchemaAdapter.field_metadata`; keyed by dotted field path (the path table, ADR 0026)                                                                                                                            |
+| `Plugins`          | `TypeAlias`      | `tuple[object, ...]`                                                                                | Ordered immutable sequence of pluggy plugins in `ResolutionSpec`                                                                                                                                                                |
 
 ---
 
@@ -481,12 +496,13 @@ class ResolutionSpec(Generic[T]):
     schema: type[T] | None                       # None selects schemaless resolution
     sources: Sequence[Source]
     profile: str | None = None
-    plugins: PluginList = ()                     # custom sources / adapters / transforms
+    plugins: Plugins = ()                        # custom sources / adapters / transforms
+    def with_sources(self, *extra_sources: Source) -> ResolutionSpec[T]: ...  # append sources at highest precedence (ADR 0059)
 ```
 
 `load()` (§7.2) and `ConfigHandle` (§8) both take a spec, so they cannot drift: a handle is
 exactly "hold this spec and re-run it." Plugins live here, not on the handle, because they
-describe *how to resolve*, not the reload lifecycle — and they therefore persist across a
+describe _how to resolve_, not the reload lifecycle — and they therefore persist across a
 handle's reloads for free, because the spec persists.
 
 ### 7.2 `load` (synchronous)
@@ -496,10 +512,10 @@ handle's reloads for free, because the spec persists.
 def load(spec: ResolutionSpec[T]) -> T: ...
 @overload
 def load(schema: type[T], sources: Sequence[SyncCapable], *,   # SyncCapable = SyncSource | BindingSource
-         profile: str | None = None, plugins: PluginList = ()) -> T: ...
+         profile: str | None = None, plugins: Plugins = ()) -> T: ...
 @overload
 def load(schema: None, sources: Sequence[SyncCapable], *,      # schema=None → SchemalessConfig
-         profile: str | None = None, plugins: PluginList = ()) -> SchemalessConfig: ...
+         profile: str | None = None, plugins: Plugins = ()) -> SchemalessConfig: ...
 ```
 
 The sync entry points accept `Sequence[SyncCapable]` (`SyncSource | BindingSource`) rather than
@@ -522,7 +538,7 @@ error directing the caller to `load_async()`. There is no `ThreadPoolExecutor` +
 async def load_async(spec: ResolutionSpec[T]) -> T: ...
 @overload
 async def load_async(schema: type[T], sources: Sequence[Source], *,
-                     profile: str | None = None, plugins: PluginList = ()) -> T: ...
+                     profile: str | None = None, plugins: Plugins = ()) -> T: ...
 ```
 
 Drives `AsyncSource`s natively (gathered on the running loop) and sync sources inline.
@@ -532,6 +548,34 @@ Drives `AsyncSource`s natively (gathered on the running loop) and sync sources i
 A spec with `schema=None` (or `load(None, sources)`) returns a `SchemalessConfig` — a
 read-only `Mapping` supporting `config["a"]["b"]` subscript access. No types, no validation,
 no nesting guarantees beyond the merged structure.
+
+### 7.5 `explain` and `explain_async`
+
+Success-path resolution observability mirrors `load()` and `load_async()` (spec form and
+convenience form, including `schema=None` schemaless), running as thin shells over the same
+color-agnostic `_resolve_from_fetched` seam (ADR 0043, 0056):
+
+```python
+@overload
+def explain(spec: ResolutionSpec[T], /) -> Explanation[T]: ...
+@overload
+def explain(schema: type[T], sources: Sequence[SyncCapable], *,
+            profile: str | None = None, plugins: Plugins = ()) -> Explanation[T]: ...
+@overload
+def explain(schema: None, sources: Sequence[SyncCapable], *,
+            profile: str | None = None, plugins: Plugins = ()) -> Explanation[SchemalessConfig]: ...
+```
+
+`explain_async()` carries the matching overloads accepting `Sequence[Source]`.
+
+Both return a frozen `Explanation[T]` holding the validated `value: T` alongside sorted
+`entries: tuple[FieldOrigin, ...]` — one per resolved leaf, recording its `path`, masked
+`value`, winning `source` (`None` / `<default>` for schema defaults), `shadowed` lower-precedence
+sources in cascade order, and `is_secret`. Any field annotated with a Pydantic `Secret*` type is
+automatically masked (`"**********"`) in `FieldOrigin.value` and `str(explanation)` (ADR 0055,
+0056). Validation matches `load()` (invalid config raises `ConfigValidationError` /
+`MissingConfigError` with provenance; `explain(None, sources)` provides the untyped debugging
+view).
 
 ---
 
@@ -552,7 +596,11 @@ the load-once majority — and the core itself — carry none of its machinery.
 ```python
 class ConfigHandle(Generic[T]):
     def __init__(self, spec: ResolutionSpec[T]) -> None: ...
-        # rejects a non-frozen schema — see below
+        # sync initial load; rejects a non-frozen schema (recursively) or AsyncSource — see below
+
+    @classmethod
+    async def create_async(cls, spec: ResolutionSpec[T]) -> ConfigHandle[T]: ...
+        # async initial load via load_async(); required for specs with AsyncSources (ADR 0057)
 
     @property
     def current(self) -> T: ...                            # property (§14.1 #1, resolved)
@@ -560,25 +608,32 @@ class ConfigHandle(Generic[T]):
     def reload(self) -> T: ...                             # returns the new snapshot (ADR 0051)
     async def reload_async(self) -> T: ...                 # async reload ships (ADR 0050)
 
-    def on_reload(self, fn: Callable[[T, T], Any]) -> Callable[[], None]: ...
-        # fn receives (old, new); returns a disconnect callable (§14.1 #3, resolved)
+    def on_reload(self, subscriber: Callable[[T, T], Any]) -> Callable[[], None]: ...
+        # subscriber receives (old, new); returns a disconnect callable (§14.1 #3, resolved)
 ```
 
-A handle is constructed from a spec (`ConfigHandle(ResolutionSpec(Settings, sources=[...]))`),
-so it shares the resolution surface with `load()` and cannot drift from it.
+A handle is constructed from a spec (`ConfigHandle(ResolutionSpec(Settings, sources=[...]))` for
+sync specs, or `await ConfigHandle.create_async(spec)` for specs containing `AsyncSource`s or
+non-blocking startup inside an event loop, ADR 0057), so it shares the resolution surface with
+`load()` / `load_async()` and cannot drift from them.
 
-- **A handle requires a frozen schema.** Its lock-free read guarantee (§9.1) depends on each
-  snapshot being immutable, so the constructor rejects a non-frozen schema (non-frozen pydantic
-  model, non-frozen dataclass, TypedDict, or schemaless) with a `SchemaError` naming the frozen
-  remediation — in the §13 taxonomy, not a bare `ValueError` (ADR 0051). Plain `load()` still
-  accepts non-frozen schemas per the §3 gradient; only the *live, shared* path is constrained.
+- **A handle requires a recursively frozen schema.** Its lock-free read guarantee (§9.1) depends
+  on snapshots being immutable, so construction validates both the root schema and every reachable
+  nested schema struct (`BaseModel`, Pydantic dataclass, stdlib `@dataclass`, rejecting nested
+  `TypedDict`s as well as non-frozen models/dataclasses and schemaless specs) with a `SchemaError`
+  naming the offending path and remediation (ADR 0051, amended by ADR 0057). Ordinary collection
+  fields (`list`, `dict`, `set`) remain permitted — Python's shallow-container mutability is
+  documented as a caller discipline rather than banned outright. Plain `load()` still accepts
+  non-frozen schemas per the §3 gradient; only the _live, shared_ path is constrained.
 - **No `loop` parameter and no per-handle plugin registry.** Plugins come from the spec
   (§7.1) and persist across reloads because the spec persists. `reload()`/`reload_async()`
   return the freshly-computed snapshot (ADR 0051). Async subscribers are driven by
   `reload_async()`; a live async subscriber makes sync `reload()` refuse with a `RuntimeError`
   pointing to `reload_async()` (registering one commits the handle to the async path) rather than
   silently skipping it — the dispatch conditions only on facts knowable at each call site
-  (ADR 0051). There is no scheduling of async subscribers from sync `reload()` (§9.3).
+  (ADR 0051). Likewise, calling sync `reload()` on a handle created via `create_async()` whose
+  spec includes an `AsyncSource` refuses and points to `reload_async()` (ADR 0057). There is no
+  scheduling of async subscribers from sync `reload()` (§9.3).
 
 ### 8.3 Ambient access (user-owned)
 
@@ -591,12 +646,12 @@ so it shares the resolution surface with `load()` and cannot drift from it.
   settings = load(Settings, sources=[EnvSource("APP"), FileSource("config.toml")])
   ```
 - If config draws on the **CLI**, the value cannot exist at import time (the CLI is not parsed
-  until a command runs), so the singleton is *initialized in the entry point* — typically the
-  app callback, once for the whole command tree (§10.6):
+  until a command runs), so the singleton is _initialized in the entry point_ — typically the
+  app callback, once for the whole command tree (§10.5):
   ```python
   # myapp/config.py
   _settings: Settings | None = None
-  def init_settings(*, cli: SyncSource | None = None) -> Settings:
+  def init_settings(*, cli: SyncCapable | None = None) -> Settings:
       global _settings
       _settings = load(settings_spec(cli=cli)); return _settings
   def settings() -> Settings:
@@ -620,25 +675,36 @@ so nothing is returned as a tuple:
 
 ```python
 class LazyConfig(Generic[T]):
-    def __init__(self, spec_builder: Callable[..., ResolutionSpec[T]]) -> None: ...
+    @overload
+    def __init__(self, spec: ResolutionSpec[T], /) -> None: ...
+    @overload
+    def __init__(self, schema: type[T], sources: Sequence[SyncCapable], *,
+                 profile: str | None = None, plugins: Plugins = ()) -> None: ...
+
     @property
-    def value(self) -> T: ...                                  # the proxy, typed as the schema
-    def bind(self, *, cli: SyncSource | None = None) -> None: ...  # resolve the base value once
-    def reset(self) -> None: ...                               # clear it (used by pytest-confiq, §11.3)
+    def value(self) -> T: ...                                          # the proxy, typed as the schema
+    def bind(self, *extra_sources: SyncCapable) -> None: ...           # resolve base spec + runtime sources
+    def bind_spec(self, spec: ResolutionSpec[T]) -> None: ...          # resolve an explicit one-off spec
+    def bind_value(self, value: T) -> None: ...                        # bind directly to a value (no I/O)
+    def bound_to(self, target: T | ResolutionSpec[T]) -> ContextManager[None]: ...  # scoped bind + restore
+    def reset(self) -> None: ...                                       # clear bound state
     @property
     def bound(self) -> bool: ...
 ```
 
-`bind`/`reset`/`bound` live on the handle, not on the proxy, on purpose: `value` forwards every
-attribute to the wrapped config, so a `bind` method on *it* would shadow a schema field named
-`bind` (a plausible field). Putting control on the handle keeps a clean, well-named `bind` with
+`bind`/`bind_spec`/`bind_value`/`bound_to`/`reset`/`bound` live on the handle, not on the proxy, on purpose: `value` forwards every
+attribute to the wrapped config, so a `bind` method on _it_ would shadow a schema field named
+`bind` (a plausible field). Putting control on the handle keeps a clean, well-named surface with
 no shadowing and no invented dunder.
 
 ```python
 # myapp/config.py
-from confiq import LazyConfig
+from confiq import EnvSource, FileSource, LazyConfig
 
-config_handle = LazyConfig(settings_spec)   # the lazy handle; bind it in the entry point
+config_handle = LazyConfig(
+    Settings,
+    sources=[FileSource("config.toml", required=False), EnvSource("MYAPP")],
+)
 config = config_handle.value                # the proxy, typed Settings, for everyday imports
 ```
 
@@ -648,7 +714,7 @@ from myapp.config import config_handle
 
 @app.callback()
 def _bootstrap(database_host: Annotated[str | None, typer.Option()] = None):
-    config_handle.bind(cli=TyperSource())   # resolve the base once, post-parse (§10.6)
+    config_handle.bind(TyperSource())       # append CLI source and resolve once, post-parse (§10.5)
 ```
 
 ```python
@@ -657,11 +723,11 @@ from myapp.config import config
 host = config.database.host                 # type-checked at use sites; CLI-aware after binding
 ```
 
-`LazyConfig` takes the same spec-builder the rest of the app uses
-(`settings_spec(*, cli=...) -> ResolutionSpec[T]`) and is generic in `T`, so `value` — and the
-re-exported `config` — is typed as the schema with no manual `cast`. `config_handle.value`
-returns the same stable proxy on every call; you grab it once, import it everywhere, and
-binding/override changes happen inside it.
+`LazyConfig` accepts a `ResolutionSpec[T]` or `(schema, sources, *, profile, plugins)` directly
+(mirroring `load()` — no `build_spec` wrapper function required) and refuses `schema=None` and
+`TypedDict` upfront with `SchemaError` (ADR 0059). Because it is generic in `T`, `value` — and the re-exported `config`
+— is typed as the schema with no manual `cast`. `config_handle.value` returns the same stable proxy
+on every call; you grab it once, import it everywhere, and binding/override changes happen inside it.
 
 **Resolution is override-aware, not cache-only.** On each access the proxy first checks the
 active `context.override()` ContextVar (§11); if an override is in scope it overlays it,
@@ -688,17 +754,18 @@ What the proxy keeps and what it costs:
   proxy path — each access is a `ContextVar` check plus the base read (cheap, and a no-op when no
   override is active, i.e. normal production).
 
-  The proxy contract, stated precisely (it is a read-*through* handle, not a value):
+  The proxy contract, stated precisely (it is a read-_through_ handle, not a value):
+
   - `isinstance(config, Settings)` is `True`; but `type(config) is Settings` is `False`, and
     `==`/`hash` are the proxy's own identity — compare `config.field`, not `config` itself.
   - The proxy is **read-only** (`config.x = v` raises `AttributeError`) and **not copyable**
     (`copy`/`deepcopy` raise `TypeError` — copy `config_handle.value`'s target instead).
   - A direct attribute read on an **unbound** proxy raises `AttributeError` naming the `bind()`
-    fix; because that is an `AttributeError` (deliberately *outside* the `ConfiqError` tree — it
+    fix; because that is an `AttributeError` (deliberately _outside_ the `ConfiqError` tree — it
     is a programmer usage error surfaced through attribute-access semantics), `hasattr(config, x)`
     and `getattr(config, x, default)` degrade normally rather than crashing third-party code.
 
-If you would rather the control be discoverable *through* the proxy than via a separate handle
+If you would rather the control be discoverable _through_ the proxy than via a separate handle
 name, the collision-safe form is a single reserved attribute, `config.__confiq__.bind(...)` —
 the dunder namespace cannot clash with a schema field. The handle above is preferred for its
 cleaner surface.
@@ -712,11 +779,13 @@ The value and accessor forms (§8.1, §8.3) remain the recommended, maximally-te
 
 ### 9.1 Lock-free reads
 
-A `ConfigHandle` requires a frozen schema (§8.2), so its current snapshot is always immutable
-and `current` is a single atomic attribute read under CPython — no torn-read hazard, no lock.
-Thread safety is a property of immutability, not of a locking discipline. (Plain `load()` may
-return a mutable value per the §3 gradient, but that value has no shared identity to protect;
-the live, shared path is the one held to frozenness.)
+A `ConfigHandle` requires a recursively frozen schema (§8.2, ADR 0057), so its current snapshot
+and nested config structs are immutable and `current` is a single atomic attribute read under
+CPython — no torn-read hazard, no lock. Thread safety is a property of immutability, not of a
+locking discipline. (As with Python's `frozen=True` generally, ordinary collection fields such as
+`list` or `dict` are not deep-frozen; callers must not mutate container fields on `handle.current`
+in place. Plain `load()` may return a mutable value per the §3 gradient, since that value has no
+shared identity to protect; the live, shared path is the one held to frozenness.)
 
 ### 9.2 Reload is copy-on-write
 
@@ -729,11 +798,11 @@ concurrency cost lives here, in the opt-in path — never in the common `load()`
 `on_reload` is modeled on a **blinker** signal: weak-referenced subscribers (a handler's
 lifetime is not accidentally extended) and documented connect/disconnect semantics, instead
 of a bespoke callback list. (blinker is pulled in by the `[reload]` extra, not the core.)
-`on_reload` returns a disconnect callable; note that callable holds `fn` *strongly*, so the
+`on_reload` returns a disconnect callable; note that callable holds `fn` _strongly_, so the
 weak-ref auto-cleanup only applies once the disconnect handle is discarded (a subscriber you
-neither disconnect nor otherwise keep alive is collected and stops firing). This "a *collected*
-subscriber silently stops firing" is deliberate and correct — it is a *dead* observer vanishing,
-categorically different from *skipping a live* subscriber, which the sync-`reload()`-with-an-
+neither disconnect nor otherwise keep alive is collected and stops firing). This "a _collected_
+subscriber silently stops firing" is deliberate and correct — it is a _dead_ observer vanishing,
+categorically different from _skipping a live_ subscriber, which the sync-`reload()`-with-an-
 async-subscriber path refuses loudly rather than silently skips (ADR 0051). Refusal-over-
 degradation applies to the live case; GC of a dead observer is not a degradation.
 
@@ -749,18 +818,18 @@ call `reload()` synchronously (the `ReentrancyGuard` fast-fails).
 ### 9.4 Async entry points
 
 Async is a clean second entry point, not a colored twin of every method. `SyncSource` and
-`AsyncSource` share the read-only base `Source`; `load`/`reload` accept `Sequence[SyncCapable]`
-(`SyncSource | BindingSource` — the synchronously-drivable sources); `load_async`/`reload_async`
-accept `Sequence[Source]` (the shared base, covering both sync and async sources). Sync entry
-points reject async sources rather than bridging them.
+`AsyncSource` share the read-only base `Source`; `load`/`explain`/`ConfigHandle(spec)`/`reload`
+accept `Sequence[SyncCapable]` (`SyncSource | BindingSource` — the synchronously-drivable
+sources); `load_async`/`explain_async`/`ConfigHandle.create_async(spec)`/`reload_async` accept
+`Sequence[Source]` (the shared base, covering both sync and async sources). Sync entry points
+reject async sources rather than bridging them.
 
 Implementation requirement: the resolver pipeline (§6.2) is **color-agnostic except at
-the fetch step** — profile filtering, merge, provenance, adapter resolution, coercion,
-and validation are the same functions on both paths, and the entry points are thin
-shells over them. Hand-maintained sync/async twins that can drift are accidental
+the fetch step** — profile filtering, adapter resolution, bind, merge, provenance, coercion,
+validation, and explanation projection are the same functions on both paths, and the entry points
+are thin shells over them. Hand-maintained sync/async twins that can drift are accidental
 complexity of the representation, not of async support (ADR 0035); Python's two calling
 colors are the environment's essential complexity, accepted rather than litigated.
-(Whether async entry points ship at all, and where, remains the §14.2 open question.)
 
 ---
 
@@ -768,13 +837,14 @@ colors are the environment's essential complexity, accepted rather than litigate
 
 ### 10.1 Philosophy
 
-`confiq` is a **consumer** of whichever CLI framework the application already uses — Typer,
-Click, or argparse. It never owns or generates the command by default. This keeps integration
-seamless and keeps the framework's full option surface out of `confiq`'s maintenance burden.
-The CLI is just another source, slotted into the precedence list at the position the
-application chooses (typically highest).
+`confiq` is strictly a **consumer** of whichever CLI framework the application already uses —
+Typer, Click, or argparse. It never owns or generates commands or CLI options (an earlier
+Click-only `options_from()` generator was retired in ADR 0058). This keeps integration
+seamless, avoids generating flags for secret fields, and keeps each framework's full option
+surface out of `confiq`'s maintenance burden. The CLI is just another source, slotted into the
+precedence list at the position the application chooses (typically highest).
 
-### 10.2 Consumer path (default)
+### 10.2 Consumer path
 
 The application writes its command as normal. `confiq` reads only the parameters the user
 **explicitly set** and folds them in as a source. Two rules make this painless:
@@ -782,15 +852,14 @@ The application writes its command as normal. `confiq` reads only the parameters
 - **Defaults live only in the schema.** Consumer-path CLI options omit their defaults (or use
   an unset sentinel), so a value is never declared in two places.
 - **Convention binding.** A parameter maps to its config path by its exact
-  underscore-joined name, validated against the schema's path table (§4.3): the candidate
-  paths are every dotting of the parameter's underscores, intersected with the table's
-  leaf paths. Exactly one match binds (`database_host` ↔ `database.host`); more than one
-  is a `SchemaError` naming the candidates; zero matches means the parameter is an
-  ordinary CLI flag and does not participate. An explicit `ConfigBind("database.host")`
-  annotation (Typer/Click) — or a `bind={...}` dict entry (argparse) — is needed when the
-  CLI name and the config path genuinely diverge (abbreviations like `db_host`), and
-  `ConfigBind(None)` opts a matching parameter out. (ADR 0027, superseding ADR 0011's
-  opt-in model.)
+  underscore-joined name, validated against the schema's path table (§4.3): a leaf matches
+  when `leaf.replace(".", "_") == param_name`. Exactly one match binds (`database_host` ↔
+  `database.host`); more than one is a `SchemaError` naming the candidates; zero matches means
+  the parameter is an ordinary CLI flag and does not participate. An explicit
+  `ConfigBind("database.host")` annotation (Typer/Click) — or a `bind_map={...}` dict entry
+  (argparse) — is needed when the CLI name and the config path genuinely diverge (abbreviations
+  like `db_host`), and `ConfigBind(None)` opts a matching parameter out. (ADR 0027, superseding
+  ADR 0011's opt-in model; amended by ADR 0058.)
 
 ```python
 @app.command()
@@ -804,7 +873,7 @@ def main(
     ])
 ```
 
-### 10.3 Explicit-set detection
+### 10.3 Explicit-set detection and context acquisition
 
 - **Click/Typer:** use `Context.get_parameter_source()` to distinguish a user-supplied value
   from a framework default.
@@ -813,43 +882,37 @@ def main(
   against `parser.get_default()` is the degraded fallback (it cannot tell a user-supplied
   value that equals the default).
 
-`ClickSource`/`TyperSource` capture the active Click `Context` **eagerly at
-construction**: the explicitly-set parameters, their values, and their binding markers
-are read into an immutable snapshot, and no `Context` reference survives `__init__`.
-`fetch()` is a pure replay of that snapshot, so a CLI source held in a `ResolutionSpec`
-behaves deterministically under `ConfigHandle.reload()` — files and env re-read; the CLI
-layer replays the invocation, which has not changed. The `get_current_context()` grab in
-the constructor is the library's one documented use of ambient state, confined to the
-line where the user visibly wrote the constructor call inside a running command.
-(ADR 0032.)
+`ClickSource` and `TyperSource` are **sibling classes** (neither subclasses the other,
+ADR 0058) sharing a private `_command_context` snapshot helper (`CommandContext` protocol +
+`capture_bindings()`). Both capture the command `Context` **eagerly at construction**: the
+explicitly-set parameters, their values, and their `ConfigBind` markers are read into an
+immutable snapshot, and no `Context` reference survives `__init__`. `raw_bindings()` is a pure
+replay of that snapshot, so a CLI source held in a `ResolutionSpec` behaves deterministically
+under `ConfigHandle.reload()` — files and env re-read; the CLI layer replays the invocation,
+which has not changed. (ADR 0032, amended by ADR 0054 and ADR 0058.)
 
-### 10.4 Opt-in generator
+Both sources support two ways to supply the context:
 
-For applications that want a single declaration site (add a field → get a flag),
-`options_from(schema)` emits options from the schema. Because `confiq` controls the
-generated options, it sets their defaults to the unset sentinel automatically, so the
-"no duplicated default" property comes for free on this path. Both paths obey the same
-name↔path convention — the consumer path runs it backward (parameter → path), the generator
-runs it forward (path → parameter); they never disagree. Generated options are emitted as a
-`click.Option` subclass carrying the dotted path directly on the option object (imperative
-`params=[...]` construction has no function annotation to hang `ConfigBind` on); the
-snapshot step prefers that attached path over annotations over convention, on both paths.
-(ADR 0032.)
+- **Ambient (default):** `ClickSource()` reads `click.get_current_context()`. `TyperSource()`
+  reads Typer's own vendored `typer._click.globals` stack on typer ≥ 0.26 and falls back to
+  `click.globals` only when `typer._click` is absent (typer < 0.26, ADR 0054). This grab is
+  the library's one documented use of ambient state, confined to the constructor call inside a
+  running command.
+- **Explicit (`context=ctx`):** `ClickSource(context=ctx)` / `TyperSource(context=ctx)`
+  bypasses ambient acquisition and snapshots the passed `CommandContext` directly (no reference
+  retained). For Typer users who want zero reliance on private `typer._click` internals, passing
+  Typer's public `ctx: typer.Context` is a first-class, version-independent path (ADR 0054,
+  0058).
 
-### 10.5 Framework support is asymmetric
+### 10.4 Framework support summary
 
-| | Consume (read what the user set) | Generate (emit options from schema) |
-|---|---|---|
-| Click | easy — `Context` + `get_parameter_source()` | easy — imperative (`params=[...]`) |
-| Typer | easy — Click underneath | awkward — signature-driven; params can't be injected |
-| argparse | awkward — sentinel needed, no annotations | easy — imperative (`add_argument`) |
+| Framework | Source                    | Explicit-set detection                                                     | Explicit binding channel                      |
+| --------- | ------------------------- | -------------------------------------------------------------------------- | --------------------------------------------- |
+| Click     | `ClickSource` (`[click]`) | `Context.get_parameter_source()`                                           | `Annotated[..., ConfigBind(...)]` on callback |
+| Typer     | `TyperSource` (`[typer]`) | `Context.get_parameter_source()`                                           | `Annotated[..., ConfigBind(...)]` on callback |
+| argparse  | `ArgparseSource` (core)   | `default=argparse.SUPPRESS` (preferred) or `parser.get_default()` fallback | `bind_map={"arg": "dotted.path"}`             |
 
-Each framework is hard on exactly one side; Click is easy on both. The generator therefore
-lives most naturally at the Click layer; Typer generation needs a drop-to-Click path or a
-Typer-aware command factory. This asymmetry is documented rather than hidden behind a promise
-of symmetric behavior.
-
-### 10.6 Bootstrapping ambient config in the app callback
+### 10.5 Bootstrapping ambient config in the app callback
 
 When the CLI is a source, ambient config (§8.3, §8.4) is established **once** in the Typer/Click
 app callback, which runs before any command in the tree (including nested sub-apps), so no
@@ -860,7 +923,7 @@ from .config import config_handle, config   # handle for bootstrap; config (prox
 
 @app.callback()
 def _bootstrap(database_host: Annotated[str | None, typer.Option()] = None):   # global config flags
-    config_handle.bind(cli=TyperSource())   # resolve the proxy's base once, post-parse
+    config_handle.bind(TyperSource())        # resolve the proxy's base once, post-parse
 
 @app.command()
 def serve():
@@ -868,7 +931,7 @@ def serve():
 ```
 
 Config-overriding flags live on the callback (group-level), not on individual subcommands: the
-callback parses before a subcommand's own options exist, and a flag that tweaks *configuration*
+callback parses before a subcommand's own options exist, and a flag that tweaks _configuration_
 is naturally global. Per-command flags that are not config stay on their command. (If a config
 flag must live on a single subcommand, a `@with_config`-style decorator on that command performs
 the bind at command-invocation time instead.)
@@ -882,61 +945,43 @@ the bind at command-invocation time instead.)
 A first-class goal, not a consequence. Because configuration is a plain value with no global
 identity, a test constructs the value it wants instead of mutating and restoring shared state.
 
-### 11.2 Primitives and fixtures
+### 11.2 Core testing primitives (and deferring `pytest-confiq`)
 
-The core provides the primitives the testing story rests on: `MemorySource` (in-process
-data), `context.override(data)` (a `ContextVar`-based scoped **data overlay**, async-safe,
-read only by the `LazyConfig` proxy — `load()` never consults it, staying a pure function
-of its arguments), and `spec_with(spec, overrides)` (a pure helper returning a new
-`ResolutionSpec` with a `MemorySource(overrides)` appended at highest precedence — the
-"splice one key" operation as explicit data flow). A `pytest-confiq` plugin — modeled on
-Rust Figment's `Jail` — delivers the fixtures:
+The core provides the testing primitives directly, with no pytest dependency (ADR 0028, 0059):
 
-- a `config` fixture that builds from a `MemorySource` base, overridable per test and per
-  parametrization;
-- an autouse isolation fixture that scrubs `os.environ` and chdirs to a tmp path,
-  Jail-style, so no environment or file source finds anything unless a test adds data
-  explicitly — what `monkeypatch` otherwise forces you to do by hand. Isolation works on
-  the *inputs* (the environment itself), never by intercepting `load()`;
-- layering helpers (sugar over `spec_with`) so a test can say "the production sources, but
-  with this one value overridden" without rebuilding the stack;
-- async support via `context.override()`, giving per-task config isolation in async tests
-  of proxy-reading code.
+- **`MemorySource(mapping)`** — immutable in-process source for static test data and overrides.
+- **`MutableMemorySource(mapping=None)`** — thread-safe mutable in-process source with `replace()`,
+  deep-merging `update()`, and `clear()`, enabling zero-mocking tests of `ConfigHandle.reload()` and
+  reload subscribers.
+- **`spec.with_sources(*extra_sources)`** and **`spec_with(spec, overrides)`** — pure helpers for
+  appending runtime sources or highest-precedence overrides to a `ResolutionSpec`.
+- **`context.override(data)`** / **`context.async_override(data)`** — `ContextVar`-based scoped data
+  overlay, async-safe, read only by the `LazyConfig` proxy (`load()` never consults it).
 
-Two requirements fall back onto the core so the plugin stays thin: `MemorySource` and
-`override()` must be ergonomic, and `spec_with` must make splicing or overriding a single
-key in an existing source list one call. (ADR 0028, amending ADR 0016.)
+An earlier plan for a separate `pytest-confiq` companion plugin (ADR 0016) was **deferred** in
+ADR 0059: autouse `os.environ`/`cwd` mutation fights confiq's explicitness ethos, an untyped
+`config: Any` fixture loses static type safety, and putting `bound_to()` / `MutableMemorySource`
+directly in core removes the primary reasons a plugin existed. Users writing end-to-end CLI or
+file/env tests isolate inputs explicitly with pytest's built-in `tmp_path` and `monkeypatch`.
 
-### 11.3 Testing code that uses `lazy_config`
+### 11.3 Testing code that uses `LazyConfig`
 
-`lazy_config` (§8.4) reintroduces a process-global value — the situation that makes
-`pytest-django` necessary — so code that reads the ambient `config` needs lifecycle handling in
-tests. Two design choices make this nearly free rather than a second isolation system:
+`LazyConfig` (§8.4) reintroduces a module-level ambient object, so code that reads `config` needs
+explicit lifecycle binding in tests. Two core mechanisms keep those tests free of mocking
+(ADR 0031, 0059):
 
-- **The proxy is override-aware.** Because each access consults the active `context.override()`
-  ContextVar before its bound base, the *existing* `config` fixture and autouse reset (§11.2)
-  flow straight through the proxy. A test sets `context.override({...})`; code-under-test doing
-  `from myapp.config import config; config.x` sees the overridden value; the autouse reset
-  clears it afterward. No proxy-specific set/reset machinery is required beyond the binder
-  (below).
-- **Unbound by default between tests.** The app callback that calls `config_handle.bind(...)`
-  does not run under pytest, so the proxy is left *unbound*; an accidental read of ambient
-  `config` in a test that did not establish one raises a clear "not bound" error rather than
-  leaking a stale value or a production default. `pytest-confiq`'s autouse fixture calls the
-  `LazyConfig` handle's `reset()` between tests to guarantee this; tests that want ambient config
-  establish it via the `config` fixture / `context.override()` (or, when they need a concrete
-  bound base, `config_handle.bind(...)` with a `MemorySource` standing in for the CLI layer).
-
-The honest asterisk: testing `lazy_config`-based code is still *less* trivial than the
-value/accessor path — you establish ambient config through a fixture and rely on autouse
-isolation, rather than simply passing a value in. That is the inherent cost of ambient access,
-with a real upside: you can test code that reads the global *without* refactoring it to accept a
-config parameter (the reason `pytest-django` exists). Non-proxy users are unaffected — their
-testing is §11.1–§11.2 with no proxy surface.
-
-(Had the proxy been cache-only instead of override-aware, `pytest-confiq` would have needed its
-own `set`/`reset` fixtures and a second autouse reset distinct from the override path; the
-override-aware design in §8.4 is what avoids that fork.)
+- **Scoped test binding via `bound_to()`.** `with config_handle.bound_to(test_settings):` binds
+  the handle directly to an already-constructed `Settings(...)` value (or a test `ResolutionSpec`)
+  without touching production sources, and restores the prior bound state on exit. A user can bind
+  per test or write a 5-line fixture in `conftest.py` that binds a default test `Settings` for the
+  suite.
+- **Override-aware reads via `context.override()`.** Once a test base is bound, individual tests
+  (including async tests via `context.async_override()`) can override specific fields cleanly:
+  `with context.override({"dry_run": True}):` deep-merges over the bound base and validates through
+  the schema adapter, reverting automatically when the block exits.
+- **Unbound by default.** Because `bind()` does not run automatically in tests, an accidental read
+  of ambient `config` without binding raises a clear `AttributeError` rather than leaking a
+  production default. Non-proxy users are unaffected — their testing is §11.1 with plain values.
 
 ---
 
@@ -947,8 +992,8 @@ override-aware design in §8.4 is what avoids that fork.)
 - **Built-in cloud sources behind extras** (`confiq[aws]`, …) ship in-tree so they share one
   `Source` contract and release in lockstep with it.
 - **A `confiq.sources` entry-point group** lets third parties publish sources discovered
-  without a pull request. Consumption semantics: the group is a *discoverability naming
-  convention* — tooling and humans can enumerate installed source packages — and the core
+  without a pull request. Consumption semantics: the group is a _discoverability naming
+  convention_ — tooling and humans can enumerate installed source packages — and the core
   does nothing with it at runtime. Sources are classes the user imports and instantiates
   into the source list; there is no registry, no auto-loading, and confiq does not
   register its own built-ins in the group.
@@ -956,7 +1001,7 @@ override-aware design in §8.4 is what avoids that fork.)
   `confiq_get_schema_adapter`.
 - **Plugins are part of the resolution spec** (§7.1), not a handle responsibility: the same
   `plugins` apply whether you `load()` once or hold a `ConfigHandle`, and they persist across a
-  handle's reloads because the handle persists its spec. (If per-handle plugin *isolation* ever
+  handle's reloads because the handle persists its spec. (If per-handle plugin _isolation_ ever
   proves necessary, it returns as a spec built per handle — never as a handle-owned manager.)
 
 ### 12.4 Dependency discipline
@@ -964,13 +1009,12 @@ override-aware design in §8.4 is what avoids that fork.)
 The governing rule (Koanf-style): **the core depends on nothing optional.** Core runtime
 dependencies are `pydantic` (≥2), `pluggy`, and `typing-extensions` (for `Self`/`Protocol`
 back-compat on the 3.10 floor). Everything else sits behind an extra:
-CLI frameworks (`[cli]`), dotenv (`[dotenv]`), non-stdlib loaders (`[yaml]`, `[toml]`), remote
+CLI frameworks (`[click]`, `[typer]`; `[cli]` for both), dotenv (`[dotenv]`), non-stdlib loaders (`[yaml]`, `[toml]`), remote
 filesystems (`[remote]`, fsspec), cloud SDKs (`[aws]`/`[gcp]`/`[vault]`), and the
 **live-reload layer** — `ConfigHandle`, its notification machinery, and `blinker` — behind
 `[reload]`. A user who only reads environment variables installs nothing but the core, and the
-load-once majority never pays for reload. (This corrects `design_c`'s treatment of
-`typer`/`python-dotenv` as mandatory; local file reading uses the stdlib, so fsspec is needed
-only for remote URIs.)
+load-once majority never pays for reload. Local file reading uses the stdlib, so `fsspec` is
+needed only for remote URIs.
 
 ---
 
@@ -981,7 +1025,6 @@ ConfiqError                     # base
 ├── SourceError                 # a source failed to fetch (malformed input, I/O)
 │   └── SourceNotFoundError     # a required source's backing input is absent (§5.5, ADR 0040)
 ├── SchemaError                 # no adapter for the schema type, or schema misconfigured
-│   ├── SecretMaskingError            # secret=True on a kind that cannot mask (§3, ADR 0039)
 │   ├── AmbiguousBindingError         # a CLI param name matches >1 config leaf (§10.2, ADR 0027)
 │   ├── UnknownBindTargetError        # a ConfigBind / alias target is not a schema field (ADR 0027, 0048)
 │   └── IntermediateBindTargetError   # a ConfigBind / alias target is a node, not a leaf (ADR 0049)
@@ -989,12 +1032,11 @@ ConfiqError                     # base
 └── ConfigValidationError       # validation/coercion failed
 ```
 
-A missing *optional dependency* is intentionally not in this tree: it surfaces as a stdlib
+A missing _optional dependency_ is intentionally not in this tree: it surfaces as a stdlib
 `ImportError` naming the extra (§5.7), because it is an install-time programmer error, not a
 runtime config failure.
 
-Both `MissingConfigError` and `ConfigValidationError` hold `contexts: tuple[ErrorContext,
-...]` — one `ErrorContext(field_path, sources)` frozen dataclass per failure, because the
+Both `MissingConfigError` and `ConfigValidationError` hold `contexts: tuple[ErrorContext, ...]` — one `ErrorContext(field_path, sources)` frozen dataclass per failure, because the
 validation engine (§4.5) reports every failure in one raise and confiq preserves that
 yield rather than reporting only the first. `field_path` values are dotted paths in the
 §4.3 path-table key space. Classification: if every underlying error is a missing-field
@@ -1004,22 +1046,22 @@ contexts; `err.field_path` and `err.sources` remain as forwarding properties to
 `contexts[0]` for the dominant single-error case, so existing call sites require no
 changes. `ErrorContext` is a standalone passable value: an error formatter or logger can
 accept it directly without the full exception object, and it is the single evolution
-point for future diagnostic extensions (provenance detail, secret-masking flags,
-structured output). (ADR 0025, amended by ADR 0029.) Secret fields
-(`ConfigField(secret=True)`) are masked in all error output wherever field metadata
-exists.
+point for future diagnostic extensions (provenance detail, structured output). (ADR 0025,
+amended by ADR 0029.) Fields annotated with Pydantic `Secret*` types (`SecretStr`,
+`SecretBytes`, `Secret[T]`) are protected from leaking raw values in validation/parser
+error output wherever field metadata exists (ADR 0055).
 
 Two obligations apply to every error the library raises:
 
-- **A declared guarantee is honored or refused, never silently dropped.**
-  `ConfigField(secret=True)` on a schema kind that cannot honor masking raises
-  `SchemaError` at load, naming the field path, the schema kind, and the fix — use a
-  pydantic model or dataclass for that structure, or remove the flag. (§3, ADR 0033.)
+- **A guarantee the user relies on is honored or refused, never silently dropped.**
+  Where a contract cannot be upheld (such as `ConfigHandle`'s recursive frozen-schema
+  requirement, ADR 0057, or an async-only source passed to sync `load()`), confiq
+  refuses at the earliest moment rather than silently weakening the guarantee.
 - **Every refusal names a remediation path.** A "no" without a "do this instead" is a
   bug against the UX principle (§2). The exemplar is `load()` rejecting an async
   source while pointing the caller to `load_async()` (§7.2); the same standard applies
-  to the frozen-schema requirement (§8.2), the unbound proxy read (§8.4), the
-  CLI-binding ambiguity error (§10.2), and the secrets refusal above.
+  to the recursive frozen-schema requirement (§8.2), the unbound proxy read (§8.4), and
+  the CLI-binding ambiguity error (§10.2).
 
 ---
 
@@ -1040,17 +1082,16 @@ parameter is gone (§9.3) — so they are no longer open.)
    keyword-only-`sources` alternative was declined as needlessly restrictive. `load_async`
    mirrors it. (The skeleton's positional-only `/` was a bug that forbade the
    `load(Settings, sources=[...])` form the examples rely on.)
-3. **`on_reload(fn)` passes `(old, new)` and returns a disconnect callable. — RESOLVED: kept.**
+3. **`on_reload(subscriber)` passes `(old, new)` and returns a disconnect callable. — RESOLVED: kept.**
    `old` earns its place — a diffing subscriber ("act only on what changed") needs it, and
    passing it is free since the handle holds it during the swap. The disconnect return suits
-   weak-referenced blinker subscribers better than returning `fn`. (ADR 0051 records the
+   weak-referenced blinker subscribers better than returning `subscriber`. (ADR 0051 records the
    surrounding reload reconciliations.)
 
 ### 14.2 Open scope questions
 
-These resolve through discussion as implementation reaches them (a culling pass was
-declined — ADR 0034). Items #1 and #2 are now **resolved** and kept here as a record;
-#3 and #4 remain open, each listed with the criterion that decides it.
+These resolved through discussion as implementation reached them (a culling pass was
+declined — ADR 0034). All four items are now **resolved** and kept here as a record.
 
 1. **`MergeMode.FILL`: keep or remove. — RESOLVED: removed (ADR 0036).** FILL was
    position-redundant (a FILL source anywhere equals the same source at the bottom of the
@@ -1076,24 +1117,21 @@ declined — ADR 0034). Items #1 and #2 are now **resolved** and kept here as a 
      `asyncio.gather`** (order-preserving; concurrency bounding is the source's/client's
      responsibility, not a spec knob) with sync sources run inline and **no `to_thread`
      bridge** in either direction (it would drop ContextVars, the ADR 0013 hazard). Async
-     *built-in* sources are still not shipped — a built-in wrapping a sync-first SDK would be
+     _built-in_ sources are still not shipped — a built-in wrapping a sync-first SDK would be
      false structure; the extension point receives a genuinely-async source (e.g. a remote
      `FileSource` over fsspec `AsyncFileSystem`) honestly when one is built.
-   - **Async reload** (`reload_async`). **RESOLVED: ships (ADR 0050).** It is *essential*
+   - **Async reload** (`reload_async`). **RESOLVED: ships (ADR 0050).** It is _essential_
      complexity of the live-reload sub-problem in async services — a blocking re-fetch parks the
      event loop under traffic — and `load_async` (the fetch half) already exists, so it is a thin
      shell over the same swap/notify skeleton as sync `reload()`, differing only at the recompute
      (`await load_async`) and an async-subscriber gather. With this and the fetch half, §14.2 #3
      is fully resolved.
-4. **Resolution observability as first-class surface.** Provenance is already tracked
-   (§6.4) and surfaced in errors; an `explain()`-style dump (merged snapshot +
-   per-leaf source attribution, secrets masked) would attack the "breaks invisibly"
-   problem directly on the success path, not just on failure. **The structural half is
-   resolved (ADR 0043):** the resolver retains the raw `ResolvedSnapshot` at its
-   color-agnostic seam, so `resolve()`'s return is unchanged but a future `explain()` is a
-   projection of an already-available value, not a pipeline retrofit. The *surface* itself
-   remains a candidate feature needing its own ADR (where it lives — API, CLI, or both;
-   masking rules; output shape).
+4. **Resolution observability as first-class surface. — RESOLVED: ships (ADR 0043, 0056).**
+   ADR 0043 resolved the structural half (retaining `ResolvedSnapshot` at the color-agnostic
+   seam). ADR 0056 specifies the public surface: `explain()` and `explain_async()` mirroring
+   `load()` / `load_async()`, returning a frozen `Explanation[T]` with `value: T` and per-leaf
+   `FieldOrigin` entries carrying the winning source (or `<default>`), shadowed override trail,
+   and automatic masking for Pydantic `Secret*` fields (ADR 0055).
 
 ---
 
@@ -1105,8 +1143,8 @@ Deliberate refusals, recorded so they do not creep back in:
   value's.
 - **No magic environment discovery.** Precedence and profile selection are always explicit.
 - **No library-owned global singleton.** Ambient access is built by the application.
-- **`confiq` does not own the CLI command.** It consumes the user's command by default; the
-  generator is additive and never required.
+- **`confiq` does not own or generate CLI commands.** It is strictly a consumer of whichever CLI
+  framework the application uses (ADR 0058).
 - **No mandatory optional dependencies.** The core installs no CLI framework, dotenv parser,
   remote-filesystem layer, or cloud SDK.
 - **No sync→async bridging.** Sync entry points reject async sources rather than smuggling an

@@ -2,7 +2,7 @@
 
 The guard is the fast-fail detector wrapped around the reload body: a subscriber that
 re-enters reload() must raise rather than deadlock, and the lock must release on every
-exit path so a handle stays reloadable after an error (design_d §9.2).
+exit path so a handle stays reloadable after an error (design.md §9.2).
 """
 
 from __future__ import annotations

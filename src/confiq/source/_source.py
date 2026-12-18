@@ -1,17 +1,21 @@
-"""Module defining a base class for configuration sources."""
+"""Module defining protocols for configuration sources."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from typing import Any
 from typing import TypeAlias
 
 from typing_extensions import Protocol
 from typing_extensions import runtime_checkable
 
-from confiq._cli import ConfigBind
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from collections.abc import Sequence
+
+    from confiq._cli import ConfigBind
 
 
 @runtime_checkable
@@ -41,7 +45,7 @@ class AsyncSource(Source, Protocol):
 
 @dataclass(frozen=True)
 class RawBinding:
-    """A raw CLI parameter awaiting path resolution: external name, value, marker (design_d §6.5, ADR 0049).
+    """A raw CLI parameter awaiting path resolution: external name, value, marker (design.md §6.5, ADR 0049).
 
     bind is the explicit binding marker. ConfigBind(path) forces a config path,
     ConfigBind(None) opts the parameter out, and None means no marker at all — the resolver

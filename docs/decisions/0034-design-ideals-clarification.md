@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-06-12
 ---
+
 # Design Ideals: Reconciliation First, Legibility, Refusal Over Degradation
 
 ## Context and Problem Statement
@@ -12,7 +13,7 @@ and found that several were surface expressions of deeper commitments, one was
 misattributed (immutability framed as concurrency), one was doing double duty
 ("the schema is yours"), and the most consistently applied ideal in the design —
 refusing loudly rather than degrading silently — was not stated at all. Meanwhile the
-principles' *rank* was unstated, leaving no way to adjudicate when they conflict.
+principles' _rank_ was unstated, leaving no way to adjudicate when they conflict.
 
 This ADR records the clarified ideals and their hierarchy so that §2 can state them
 concisely. **These are judgment guides for arguing specific cases, not decision rules.**
@@ -35,7 +36,7 @@ situation, and no principle here auto-decides a feature.
    for poor development practice.
 
 3. **Legibility: magic is permitted when auditable.** The enemy is not implicitness; it
-   is *invisible coupling* — an effect with no traceable cause. Convention binding
+   is _invisible coupling_ — an effect with no traceable cause. Convention binding
    validated against the path table is acceptable magic: deterministic, documented,
    inspectable, and loud on ambiguity. A hidden priority integer or ambient mutation is
    not. Provenance (§6.4) is this ideal made executable. Explicitness remains the
@@ -59,12 +60,12 @@ Same decisions, truer rationale:
   (§8.3, §8.4), the application owns it knowingly; confiq supplies lifecycle tooling,
   never the global itself.
 - **"Immutability is the basis of safety"** → in the common `load()` path, immutability's
-  value is *reasoning*: test determinism, no aliasing surprises — **config is a fact,
+  value is _reasoning_: test determinism, no aliasing surprises — **config is a fact,
   not a variable.** Concurrency safety is the special case that matters on the
   `ConfigHandle` path, not the general justification.
 - **"The schema is yours"** → the sound core is **schema non-invasion**: confiq never
   appears in your domain types — no base class, no decorator; `Annotated` metadata is
-  additive freight. This ideal does *not* by itself entail supporting N schema kinds;
+  additive freight. This ideal does _not_ by itself entail supporting N schema kinds;
   that is a separate scope question judged on its own costs.
 - **Rust-port readiness (ADR 0021)** → retired as a framing. The named-boundaries and
   enum practices (ADR 0023, ADR 0024) stand on their own legibility merits. Port
@@ -83,6 +84,7 @@ declined; these resolve through discussion as implementation reaches them.
 ## Consequences
 
 **Positive:**
+
 - §2 can be short and ranked; conflicts between principles now have a stated (if
   judgment-mediated) way to be argued.
 - The refusal ideal converts from implicit house style to citable principle, with the
@@ -90,6 +92,7 @@ declined; these resolve through discussion as implementation reaches them.
 - Future ADRs stop citing a speculative port as rationale.
 
 **Negative:**
+
 - "Weighed by severity, case by case" is judgment, not mechanism — two reasonable people
   can still disagree. That is intended: the ideals frame the argument; they do not
   replace it.

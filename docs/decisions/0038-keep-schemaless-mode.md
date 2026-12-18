@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-07-07
 ---
+
 # Keep Schemaless Mode (`schema=None`)
 
 ## Context and Problem Statement
@@ -15,9 +16,9 @@ cover the use case. This ADR resolves that open question as Stage 2 (adapters) r
 ## Decision Drivers
 
 - **`extra="allow"` is not a substitute for the stated ask.** `extra="allow"` still
-  requires the user to *declare a BaseModel*; it delivers a typed core with a permissive
+  requires the user to _declare a BaseModel_; it delivers a typed core with a permissive
   tail and attribute access (the §4.6 "typed-open middle ground"). Schemaless is a
-  different product: *no schema at all*, subscript access, zero pydantic surface — the
+  different product: _no schema at all_, subscript access, zero pydantic surface — the
   §7.4 "I have no schema; hand me the merged mapping" case (quick scripts, exploration,
   dynamic/unknown-shape config). §14.2's own test ("is any real user hard-blocked?") cuts
   toward keeping, because "define an empty permissive model" is a different product, not
@@ -54,10 +55,12 @@ but bounded and invisible at the public surface.
 ### Consequences
 
 **Positive:**
+
 - The "no schema, just the merged mapping" case is a first-class, typed-at-the-edge path.
 - ADR 0037's debugging-view property has a home.
 
 **Negative:**
+
 - The `T | SchemalessConfig` union persists internally through the resolver and load
   surface; every internal consumer must account for the schemaless branch. Mitigated by
   public overloads so callers never see the union.

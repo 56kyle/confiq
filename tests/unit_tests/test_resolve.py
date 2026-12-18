@@ -2,47 +2,17 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import pytest
 
 from confiq import MemorySource
 from confiq._field import ConfigField
 from confiq._resolve import _apply_parsers
-from confiq._resolve import _assert_no_async_sources
 from confiq._resolve import _filter_by_profile
+from confiq._resolve import assert_no_async_sources
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
-
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
-    from typing import Any
-
-
-class _AsyncOnlySource:
-    """Fake source implementing only the async fetch (an AsyncSource that is not a SyncSource)."""
-
-    def __init__(self, name: str = "async-only", profile: str | None = None) -> None:
-        self.name = name
-        self.profile = profile
-
-    async def fetch_async(self) -> Mapping[str, Any]:
-        return {}
-
-
-class _DualSource:
-    """Fake source implementing both fetch and fetch_async (async guard must let it pass)."""
-
-    def __init__(self, name: str = "dual", profile: str | None = None) -> None:
-        self.name = name
-        self.profile = profile
-
-    def fetch(self) -> Mapping[str, Any]:
-        return {}
-
-    async def fetch_async(self) -> Mapping[str, Any]:
-        return {}
+from tests.helpers import AsyncMemorySource
+from tests.helpers import DualSource
 
 
 def test__filter_by_profile_with_none_keeps_all_including_profiled() -> None:
@@ -109,18 +79,18 @@ def test__apply_parsers_with_raising_parser_raises_validation_error_with_provena
     assert isinstance(error.original, ValueError)
 
 
-def test__assert_no_async_sources_with_sync_sources_passes_silently() -> None:
-    _assert_no_async_sources([MemorySource({}, name="a"), _DualSource()])
+def test_assert_no_async_sources_with_sync_sources_passes_silently() -> None:
+    assert_no_async_sources([MemorySource({}, name="a"), DualSource()])
 
 
-def test__assert_no_async_sources_with_async_only_source_raises_naming_source_and_load_async() -> None:
+def test_assert_no_async_sources_with_async_only_source_raises_naming_source_and_load_async() -> None:
     with pytest.raises(ConfiqError) as exc_info:
-        _assert_no_async_sources([_AsyncOnlySource(name="vault")])
+        assert_no_async_sources([AsyncMemorySource(name="vault")])
 
     message = str(exc_info.value)
     assert "vault" in message
     assert "load_async" in message
 
 
-def test__assert_no_async_sources_with_dual_source_does_not_raise() -> None:
-    _assert_no_async_sources([_DualSource(name="dual")])
+def test_assert_no_async_sources_with_dual_source_does_not_raise() -> None:
+    assert_no_async_sources([DualSource(name="dual")])

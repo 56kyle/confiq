@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
 from typing import Annotated
 
 import pytest
 import typing_extensions
 from pydantic import BaseModel
+from pydantic import Secret
+from pydantic import SecretStr
+from pydantic import model_validator
 
 from confiq import EnvSource
 from confiq import MemorySource
@@ -17,18 +19,9 @@ from confiq._schemaless import SchemalessConfig
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
 from confiq.exceptions import MissingConfigError
-from confiq.exceptions import SchemaError
-from confiq.exceptions import SecretMaskingError
-
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
-    from typing import Any
-
-
-class DbConfig(BaseModel):
-    host: str
-    port: int
+from tests.helpers import AsyncMemorySource
+from tests.helpers import DbConfig
+from tests.helpers import SinglePort
 
 
 class NestedAppConfig(BaseModel):
@@ -38,10 +31,6 @@ class NestedAppConfig(BaseModel):
 
 class DbWrapper(BaseModel):
     db: DbConfig
-
-
-class SinglePort(BaseModel):
-    port: int
 
 
 class TwoInts(BaseModel):
@@ -58,23 +47,40 @@ class TwoCoerced(BaseModel):
     b: Annotated[int, ConfigField(parser=int)]
 
 
-class SecretSchema(typing_extensions.TypedDict):
-    token: Annotated[str, ConfigField(secret=True)]
+class SecretTypedDictSchema(typing_extensions.TypedDict):
+    token: SecretStr
+
+
+class SecretPinSchema(BaseModel):
+    pin: Secret[int]
+
+
+def _raising_secret_parser(raw: str) -> str:
+    raise ValueError(f"bad secret value: {raw}")
+
+
+class SecretParsedSchema(BaseModel):
+    token: Annotated[SecretStr, ConfigField(parser=_raising_secret_parser)]
+
+
+class SecretSiblingSchema(BaseModel):
+    token: SecretStr
+    required_host: str
+
+
+class SecretModelValidatorSchema(BaseModel):
+    token: SecretStr
+    host: str
+
+    @model_validator(mode="after")
+    def _reject_host(self) -> SecretModelValidatorSchema:
+        if self.host == "forbidden":
+            raise ValueError("forbidden host")
+        return self
 
 
 class EnvAliasSchema(BaseModel):
     url: str
-
-
-class _AsyncOnlySource:
-    """Fake async-only source (implements fetch_async but not fetch)."""
-
-    def __init__(self, name: str = "async-only", profile: str | None = None) -> None:
-        self.name = name
-        self.profile = profile
-
-    async def fetch_async(self) -> Mapping[str, Any]:
-        return {}
 
 
 def test_resolve_with_single_source_returns_validated_instance() -> None:
@@ -178,12 +184,67 @@ def test_resolve_with_mixed_missing_and_invalid_raises_validation_error() -> Non
         resolve(TwoInts, [source])
 
 
-def test_resolve_with_unmaskable_secret_field_refuses_with_secret_masking_error() -> None:
-    with pytest.raises(SecretMaskingError) as exc_info:
-        resolve(SecretSchema, [MemorySource({"token": "s3cret"})])
+def test_resolve_with_typeddict_secret_str_loads_and_masks_repr() -> None:
+    result = resolve(SecretTypedDictSchema, [MemorySource({"token": "s3cret"})])
 
-    assert isinstance(exc_info.value, SchemaError)
-    assert exc_info.value.field_paths == ("token",)
+    assert isinstance(result, dict)
+    assert isinstance(result["token"], SecretStr)
+    assert result["token"].get_secret_value() == "s3cret"
+    assert "s3cret" not in repr(result)
+
+
+def test_resolve_with_invalid_secret_field_withholds_raw_original_error() -> None:
+    bad_input = "not-a-pin-value"
+
+    with pytest.raises(ConfigValidationError) as exc_info:
+        resolve(SecretPinSchema, [MemorySource({"pin": bad_input}, name="env:APP")])
+
+    error = exc_info.value
+    assert error.field_path == "pin"
+    assert error.sources == ("env:APP",)
+    assert error.original is None
+    assert error.__cause__ is None
+    assert bad_input not in str(error)
+
+
+def test_resolve_with_raising_parser_on_secret_field_withholds_raw_original_error() -> None:
+    bad_input = "leaky-input-value"
+
+    with pytest.raises(ConfigValidationError) as exc_info:
+        resolve(SecretParsedSchema, [MemorySource({"token": bad_input}, name="env:APP")])
+
+    error = exc_info.value
+    assert error.field_path == "token"
+    assert error.original is None
+    assert bad_input not in str(error)
+
+
+def test_resolve_with_model_validator_failure_on_secret_model_withholds_original() -> None:
+    with pytest.raises(ConfigValidationError) as exc_info:
+        resolve(
+            SecretModelValidatorSchema,
+            [MemorySource({"token": "top-secret-pw", "host": "forbidden"}, name="env:APP")],
+        )
+
+    assert exc_info.value.original is None
+    assert exc_info.value.__cause__ is None
+
+
+def test_resolve_with_missing_sibling_on_secret_model_suppresses_validation_cause() -> None:
+    with pytest.raises(MissingConfigError) as exc_info:
+        resolve(SecretSiblingSchema, [MemorySource({"token": "top-secret-pw"}, name="env:APP")])
+
+    assert exc_info.value.field_path == "required_host"
+    assert exc_info.value.__cause__ is None
+
+
+def test_resolve_schemaless_with_env_aliases_skips_target_validation(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgres://x")
+
+    result = resolve(None, [EnvSource("APP", aliases={"database.url": "DATABASE_URL"})])
+
+    assert isinstance(result, SchemalessConfig)
+    assert result["database"]["url"] == "postgres://x"
 
 
 def test_resolve_with_env_alias_populates_field_from_named_var(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -197,7 +258,7 @@ def test_resolve_with_env_alias_populates_field_from_named_var(monkeypatch: pyte
 
 def test_resolve_with_async_only_source_refuses_pointing_to_load_async() -> None:
     with pytest.raises(ConfiqError) as exc_info:
-        resolve(SinglePort, [_AsyncOnlySource(name="vault")])  # pyright: ignore[reportArgumentType]  # async-only source deliberately violates the SyncSource contract to exercise the guard
+        resolve(SinglePort, [AsyncMemorySource(name="vault")])  # pyright: ignore[reportArgumentType]  # async-only source deliberately violates the SyncSource contract to exercise the guard
 
     message = str(exc_info.value)
     assert "vault" in message

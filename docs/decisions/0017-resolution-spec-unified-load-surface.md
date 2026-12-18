@@ -3,6 +3,7 @@ status: accepted
 date: 2026-06-06
 supersedes: "0010"
 ---
+
 # ResolutionSpec as the Unified Load Surface
 
 ## Context and Problem Statement
@@ -27,7 +28,7 @@ shapes produced the same resolution behaviour.
 - A `ConfigHandle` is "hold a load spec and re-run it on demand." That
   equivalence should be structural — one object that both functions accept —
   rather than described only in prose.
-- Plugins describe *how to resolve* (which adapters, which transforms). They
+- Plugins describe _how to resolve_ (which adapters, which transforms). They
   belong to the resolution description, not the reload lifecycle.
 - If plugins are part of the spec, they persist across handle reloads because
   the spec persists. The handle-owned `PluginManager` and the `_load_with_pm()`
@@ -81,6 +82,7 @@ stores a spec and a snapshot; it carries no plugin machinery of its own.
 ### Consequences
 
 **Positive:**
+
 - `load(spec)` and `ConfigHandle(spec)` share one resolution surface and cannot
   drift. The "handle = re-run the load" equivalence is now in the type, not the
   docs.
@@ -91,6 +93,7 @@ stores a spec and a snapshot; it carries no plugin machinery of its own.
   no longer needed.
 
 **Negative:**
+
 - `ResolutionSpec` is a new public type callers must learn. Mitigated by the
   convenience overloads: existing `load(schema, sources)` call shapes continue
   to work unchanged.

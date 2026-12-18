@@ -1,95 +1,155 @@
 # confiq
 
-confiq
+Typed Python configuration computed from an explicit, ordered list of sources.
+
+`confiq` reconciles application configuration, CLI arguments, and tests around one model:
+
+- **One declaration point:** field defaults live in the schema (Pydantic `BaseModel`, dataclass, or `TypedDict`).
+- **Explicit precedence:** sources merge in list order; later entries win.
+- **Consumer-only CLI integration:** `ArgparseSource`, `ClickSource`, and `TyperSource` read only arguments the user explicitly set.
+- **Visible origin:** validation errors report the winning source per field, and `explain()` shows the full per-leaf origin and override trail.
+- **Value-first lifecycle:** `load()` returns a plain typed value; live reload (`ConfigHandle`) and ambient access (`LazyConfig`) are opt-in.
 
 ---
 
-**[📚 View Documentation](https://confiq.readthedocs.io/)** | **[🐛 Report a Bug](https://github.com/56kyle/confiq/issues)** | **[✨ Request a Feature](https://github.com/56kyle/confiq/issues)**
+**[Documentation](https://confiq.readthedocs.io/)** | **[Design Specification][design specification]** | **[ADRs][adrs]** | **[Issue Tracker](https://github.com/56kyle/confiq/issues)**
 
 ---
 
 ## Installation
 
-You can install `confiq` via [pip](pip-documentation) from PyPI:
+Install the core package (depends only on `pydantic`, `pluggy`, and `typing-extensions`):
 
 ```bash
 pip install confiq
 ```
 
-### Installation for Development
+Install optional extras only for the integrations you use:
 
-To set up `confiq` for local development:
+| Extra                        | Adds                                                           |
+| ---------------------------- | -------------------------------------------------------------- |
+| `yaml`, `toml`, `common`     | YAML / TOML loaders (`common` installs both)                   |
+| `dotenv`                     | `DotenvSource` (`python-dotenv`)                               |
+| `click`, `typer`, `cli`      | `ClickSource` / `TyperSource` (`cli` installs both)            |
+| `reload`                     | `ConfigHandle` live reload (`blinker`)                         |
+| `remote`, `s3`, `gcs`, `adl` | Remote `FileSource` via `fsspec` and cloud filesystem backends |
+| `aws`                        | `AwsSecretsManagerSource` (`boto3`)                            |
+| `all`                        | All optional extras                                            |
 
-1.  Clone the repository:
-    ```bash
-    git clone https://github.com/56kyle/confiq.git
-    cd confiq
-    ```
-2.  Install dependencies using [:term:`uv`](uv-documentation):
-    ```bash
-    uv sync
-    ```
-3.  Install pre-commit hooks:
-    ```bash
-    uvx nox -s pre-commit -- install
-    ```
-
-This sets up a virtual environment and installs core, development, and quality check dependencies.
-
-## Usage
-
-(This section should explain how to use the generated application. Replace the content below with instructions specific to your project's functionality. If your project is a library, show import examples. If it's a CLI application, show command examples. Link to the full documentation for details.)
-
-### As a Library
-
-```python
-# Example usage of your package as a library
-# from confiq import some_function
-# result = some_function()
-# print(result)
-```
-
-### As a Command-Line Application
-
-If your project defines command-line entry points in `pyproject.toml`:
+Example:
 
 ```bash
-# Example usage of your CLI application
-# confiq --help
-# confiq do-something --input file.txt
+pip install "confiq[common,cli,reload]"
 ```
 
-For detailed API documentation and CLI command references, see the **[Documentation][documentation]**.
+## Quickstart
 
-## Development Workflow
+### Load a typed configuration
 
-This project uses a robust set of tools for development, testing, and quality assurance. All significant automated tasks are run via [:term:`Nox`](nox-documentation), orchestrated by the central `noxfile.py`.
+```python
+from pydantic import BaseModel, ConfigDict, SecretStr
 
-- **Run all checks (lint, typecheck, security):** `uvx nox -s check`
-- **Run test suite with coverage:** `uvx nox -s test`
-- **Build documentation:** `uvx nox -s docs`
-- **Build package:** `uvx nox -s build`
-- **See all available tasks:** `uvx nox -l`
+from confiq import EnvSource, FileSource, load
 
-Explore the `noxfile.py` and the project documentation for detailed information on the automated workflow.
+
+class Database(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    host: str = "localhost"
+    port: int = 5432
+    password: SecretStr
+
+
+class Settings(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    database: Database
+    debug: bool = False
+
+
+settings = load(
+    Settings,
+    sources=[
+        FileSource("config.toml", required=False),
+        EnvSource(prefix="APP"),  # highest precedence
+    ],
+)
+```
+
+### Explain where each value came from
+
+Use `explain()` (or `explain_async()`) to inspect the validated config alongside the winning source and shadowed override trail for every leaf. Pydantic `SecretStr`, `SecretBytes`, and `Secret[T]` fields are masked automatically.
+
+```python
+from confiq import explain
+
+result = explain(Settings, sources=[FileSource("config.toml"), EnvSource(prefix="APP")])
+print(result)
+settings = result.value
+```
+
+### Live reload and async loading
+
+Use `load_async()` when your source list contains an `AsyncSource`. For runtime reload, wrap a `ResolutionSpec` in `ConfigHandle` (`confiq[reload]`):
+
+```python
+from confiq import ConfigHandle, EnvSource, FileSource, ResolutionSpec
+
+spec = ResolutionSpec(Settings, sources=[FileSource("config.toml"), EnvSource(prefix="APP")])
+handle = ConfigHandle(spec)
+disconnect = handle.on_reload(lambda old, new: print(f"debug: {old.debug} -> {new.debug}"))
+
+updated = handle.reload()
+disconnect()
+```
+
+For specs that contain async sources or run inside an event loop, construct the handle with `await ConfigHandle.create_async(spec)` and reload with `await handle.reload_async()`.
+
+See the [usage guide] for schemas, CLI sources, custom parsers, `LazyConfig`, and schemaless access, or the [design specification] for the complete specification.
+
+## Development Setup
+
+1. Clone the repository:
+   ```bash
+   git clone https://github.com/56kyle/confiq.git
+   cd confiq
+   ```
+2. Install dependencies with `uv`:
+   ```bash
+   uv sync
+   ```
+3. Run the verification checks:
+   ```bash
+   uv run pytest tests/unit_tests tests/integration_tests --no-cov
+   uv run ruff check src tests
+   uv run basedpyright
+   ```
+4. List available Nox tasks:
+   ```bash
+   uvx nox -l
+   ```
+
+## Documentation and Project Status
+
+- [Design Specification][design specification] — full architecture, contracts, and non-goals
+- [Implementation Plan][implementation plan] — completed stages and remaining roadmap
+- [Architecture Decision Records][adrs] — rationale for design decisions (`0001`–`0059`)
+- [Usage Guide][usage guide] — practical overview of the public API
 
 ## Contributing
 
-(This section should guide contributions _to this specific generated project_, not the template. It should refer to the project's `CODE_OF_CONDUCT.md` and link to a `CONTRIBUTING.md` specific to the project, if you choose to generate one.)
-
-Report bugs or suggest features via the [issue tracker](https://github.com/56kyle/confiq/issues).
-
-See [CONTRIBUTING.md](#) for contribution guidelines.
+Report bugs or propose changes on the [issue tracker](https://github.com/56kyle/confiq/issues). Read the [contributor guide] and [code of conduct] before opening a pull request.
 
 ## License
 
-Distributed under the terms of the **MIT** license. See [LICENSE](LICENSE) for details.
+Distributed under the MIT license. See the [license] for details.
 
----
+<!-- github-links -->
 
-**This project was generated from the [cookiecutter-robust-python template][cookiecutter-robust-python].**
-
-<!-- Reference Links -->
-
-[cookiecutter-robust-python]: https://github.com/robust-python/cookiecutter-robust-python
-[documentation]: https://confiq.readthedocs.io/
+[design specification]: docs/design.md
+[implementation plan]: docs/implementation_plan.md
+[adrs]: docs/decisions/
+[usage guide]: docs/usage.md
+[contributor guide]: CONTRIBUTING.md
+[code of conduct]: CODE_OF_CONDUCT.md
+[license]: LICENSE
