@@ -1,6 +1,6 @@
 [project]
 name = "confiq"
-version = "0.2.0"
+version = "0.1.0"
 description = "Typed Python configuration computed from an explicit, ordered list of sources."
 authors = [
     { name = "Kyle Oliver", email = "56kyleoliver@gmail.com" },
