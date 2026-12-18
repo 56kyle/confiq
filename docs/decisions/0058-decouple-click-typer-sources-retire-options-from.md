@@ -3,6 +3,7 @@ status: accepted
 date: 2026-12-17
 amends: "0027, 0032, 0054"
 ---
+
 # Decouple `ClickSource` and `TyperSource` as Sibling Classes; Retire `options_from()`
 
 ## Context and Problem Statement
@@ -40,13 +41,14 @@ exposed two structural mismatches in confiq's CLI layer:
   on ≥ 0.26 and falling back to `click.globals` only when `typer._click` is absent on < 0.26) plus
   explicit `TyperSource(context=ctx)` preserves zero-arg ergonomics while documenting `context=ctx`
   as a first-class, public-API path insulated from private-module churn.
-- **Consumer-only CLI identity (ADR 0034, 0035).** confiq exists to *consume* the CLI framework an
+- **Consumer-only CLI identity (ADR 0034, 0035).** confiq exists to _consume_ the CLI framework an
   application already uses, not to generate commands. A half-finished Click-only generator is
   accidental complexity outside the core reconciliation problem.
 
 ## Considered Options
 
 ### `ClickSource` / `TyperSource` relationship
+
 - **Option A (chosen): Separate sibling classes (`BaseSource` subclasses) sharing a private
   `_command_context.py` module.** `_command_context.py` owns the public `CommandContext` protocol
   and `capture_bindings(ctx: CommandContext) -> tuple[RawBinding, ...]`. `ClickSource` imports
@@ -60,6 +62,7 @@ exposed two structural mismatches in confiq's CLI layer:
   (ADR 0035).
 
 ### Typer context acquisition
+
 - **Option A (chosen): Keep ambient `TyperSource()` across `typer>=0.15.4` (presence-based
   `typer._click.globals` → `click.globals` fallback per ADR 0054) AND document explicit
   `TyperSource(context=ctx)` alongside it.**
@@ -70,6 +73,7 @@ exposed two structural mismatches in confiq's CLI layer:
   available for callers who prefer zero private-module dependency.
 
 ### `options_from(schema)`
+
 - **Option A (chosen): Retire `options_from()` and `ConfiqOption` / `confiq_path`.** Commit cleanly
   to consumer-only CLI integration across Click, Typer, and argparse.
 - **Option B: Keep `options_from()` Click-only and build out types, booleans, help text, and
@@ -99,6 +103,7 @@ exposed two structural mismatches in confiq's CLI layer:
 ### Consequences
 
 **Positive:**
+
 - `ClickSource` becomes tiny, readable, and completely insulated from Typer's upstream changes.
 - `TyperSource` can evolve independently if Typer's vendored Click diverges structurally in future
   releases, while avoiding duplicate capture logic today.
@@ -108,6 +113,7 @@ exposed two structural mismatches in confiq's CLI layer:
 - All three CLI frameworks (Click, Typer, argparse) now follow the exact same consumer-only model.
 
 **Negative:**
+
 - Removing `options_from()` is a breaking API change against the pre-release alpha surface for any
   caller wanting schema-generated Click flags.
 - `TyperSource()` in ambient mode continues to depend on private `typer._click.globals` (contained

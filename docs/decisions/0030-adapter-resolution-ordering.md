@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-06-12
 ---
+
 # Adapter Resolution: Precise Detection in Built-ins, User Plugins Win
 
 ## Context and Problem Statement
@@ -40,7 +41,7 @@ forward-reference semantics.
 ## Decision Outcome
 
 Chosen option: **Option A**, because precise detection makes correctness
-order-independent (ordering then only expresses *preference*, never *correctness*), and
+order-independent (ordering then only expresses _preference_, never _correctness_), and
 registering spec plugins last turns pluggy's LIFO behavior into the documented guarantee
 that user plugins can override built-ins.
 
@@ -59,12 +60,13 @@ that user plugins can override built-ins.
 - **Registration order in `make_plugin_manager`:** built-ins first, then
   `ResolutionSpec.plugins` in list order. Under pluggy's LIFO call order, user plugins
   are consulted before built-ins, and later entries in `plugins` beat earlier ones.
-  This is a documented public guarantee: *a spec plugin can override any built-in
-  adapter, including for pydantic models.*
+  This is a documented public guarantee: _a spec plugin can override any built-in
+  adapter, including for pydantic models._
 
 ### Consequences
 
 **Positive:**
+
 - A pydantic dataclass always gets pydantic-native metadata handling regardless of
   registration churn.
 - The override story is one sentence and is testable (register a plugin claiming
@@ -72,9 +74,10 @@ that user plugins can override built-ins.
 - Detection predicates are named library calls, not heuristics.
 
 **Negative:**
+
 - Built-in adapters must keep their predicates mutually exclusive as new schema kinds
   are added — a stated invariant the test suite must pin.
-- A user plugin that *broadly* claims schemas shadows built-ins for everything; that is
+- A user plugin that _broadly_ claims schemas shadows built-ins for everything; that is
   the granted power, documented rather than prevented.
 
 ## Pros and Cons of the Options

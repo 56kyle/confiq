@@ -1,4 +1,5 @@
 """Module defining the primary config resolution logic for the confiq package."""
+
 from __future__ import annotations
 
 import asyncio
@@ -208,8 +209,7 @@ async def _fetch_one_async(source: Source) -> ContributedEntry:
         data = source.fetch()
     else:
         raise ConfiqError(
-            f"{source.name}: source implements neither fetch() nor fetch_async(); "
-            f"implement fetch() or fetch_async().",
+            f"{source.name}: source implements neither fetch() nor fetch_async(); implement fetch() or fetch_async().",
         )
     return ContributedEntry(source, data)
 
@@ -394,9 +394,7 @@ def _raise_parser_errors(
     secrets: frozenset[str],
 ) -> NoReturn:
     """Bundle collected parser exceptions into one ConfigValidationError, redacting secret originals."""
-    contexts = tuple(
-        ErrorContext(field_path=path, sources=_sources_for(provenance, path)) for path, _ in failures
-    )
+    contexts = tuple(ErrorContext(field_path=path, sources=_sources_for(provenance, path)) for path, _ in failures)
     touches_secret = any(_touches_secret(path, secrets) for path, _ in failures)
     original = None if touches_secret else failures[0][1]
     raise ConfigValidationError(contexts, original=original)

@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-07-13
 ---
+
 # Coerce-Step Parser Failures Fold into `ConfigValidationError`
 
 ## Context and Problem Statement
@@ -11,11 +12,11 @@ Stage 4's coerce step (`_apply_parsers`, design_d §6.2 step 5) applies each fie
 parser exception propagate raw: `ConfigField(parser=int)` fed `"notanint"` raised a bare
 `ValueError` straight out of `resolve()`.
 
-Every *other* failure mode in the resolver folds into the aggregated error contract
+Every _other_ failure mode in the resolver folds into the aggregated error contract
 (ADR 0029): a `ConfigValidationError` (or `MissingConfigError`) carrying one
 `ErrorContext(field_path, sources)` per failure, so the message names both the offending
 field and the winning source (provenance, §6.4). Parser failure was the sole exception — and
-it is arguably the mode where source attribution matters *most*, since the user wrote that
+it is arguably the mode where source attribution matters _most_, since the user wrote that
 parser for that specific field and needs to know which source fed it the value the parser
 choked on.
 
@@ -31,7 +32,7 @@ the raw-exception behavior as an inconsistency rather than deliberate scoping.
 - **Provenance on every failure (design_d §6.4).** "Which source supplied the bad value" is
   the resolver's signature diagnostic; dropping it for the one user-authored coercion path
   is the least defensible place to drop it.
-- **Refusal over degradation (design_d §2).** The refusal must be *legible* — a bare
+- **Refusal over degradation (design_d §2).** The refusal must be _legible_ — a bare
   `ValueError` with no field path is a degraded refusal.
 - **Report everything (ADR 0029).** pydantic reports all validation failures in one raise;
   parser failures should likewise be collected across all fields, not fail-fast on the first.
@@ -59,7 +60,7 @@ original minimal signature — that removal was exactly what blocked the structu
   provenance helper `_validate` uses.
 
 **Ordering consequence (documented, not a defect):** coerce precedes validate, so a
-parser-failed load reports parser errors and does *not* also report the downstream validation
+parser-failed load reports parser errors and does _not_ also report the downstream validation
 errors those fields would have caused. This is consistent with pydantic's own behavior (a
 field that fails to coerce is not separately re-reported for every constraint it also violates)
 and keeps the failure set honest about what actually went wrong first.
@@ -67,13 +68,15 @@ and keeps the failure set honest about what actually went wrong first.
 ### Consequences
 
 **Positive:**
+
 - A raising parser now surfaces as `ConfigValidationError` naming the field and winning source
-   — uniform with pydantic coercion failures; callers catch one taxonomy.
+  — uniform with pydantic coercion failures; callers catch one taxonomy.
 - All parser failures across a load are reported in one raise (ADR 0029 fidelity).
 - `_apply_parsers` is now the coerce step's own refusal locus, parallel to `_validate` being
   the validation step's — symmetric and legible.
 
 **Negative:**
+
 - `_apply_parsers` regains the `provenance` parameter the Stage 4 plan had trimmed for a
   minimal signature. Justified: the parameter is load-bearing for the error contract, so its
   absence was the smell, not its presence.

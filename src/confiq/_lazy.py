@@ -1,4 +1,5 @@
 """Module defining LazyConfig, the opt-in lazy proxy for ambient config access."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass

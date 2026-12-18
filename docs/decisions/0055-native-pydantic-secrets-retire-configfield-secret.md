@@ -3,6 +3,7 @@ status: accepted
 date: 2026-12-15
 supersedes: "0033, 0039"
 ---
+
 # Native Pydantic `Secret` Types Replace `ConfigField(secret=True)`
 
 ## Context and Problem Statement
@@ -24,7 +25,7 @@ principles:
 
 Meanwhile, Pydantic — already a mandatory core dependency because `TypeAdapter` is confiq's sole
 validation engine (§4.5) — ships native value-level secret types: `pydantic.SecretStr`,
-`pydantic.SecretBytes`, and generic `pydantic.Secret[T]`. Because masking lives on the *value*
+`pydantic.SecretBytes`, and generic `pydantic.Secret[T]`. Because masking lives on the _value_
 rather than the container's `__repr__`:
 
 - `repr(cfg)`, `str(cfg.password)`, `cfg.model_dump()`, `cfg.model_dump_json()`, and
@@ -96,6 +97,7 @@ Chosen option: **Option A**.
 ### Consequences
 
 **Positive:**
+
 - Secrets are genuinely masked everywhere — `repr()`, `str()`, `model_dump()`, `model_dump_json()`,
   `dataclasses.asdict()`, `explain()`, and error paths — with zero monkeypatching.
 - `TypedDict` schemas gain full secret masking instead of being refused at load.
@@ -105,6 +107,7 @@ Chosen option: **Option A**.
   metadata onto a `str`.
 
 **Negative:**
+
 - Call sites that consume a secret must call `.get_secret_value()` explicitly rather than treating
   the attribute as a bare `str`. Accepted: explicit unwrapping at the consumption boundary is the
   mechanism that prevents accidental logging or serialization leaks.

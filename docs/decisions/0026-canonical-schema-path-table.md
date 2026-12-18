@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-06-12
 ---
+
 # Canonical Schema Path Table Keyed by Dotted Path
 
 ## Context and Problem Statement
@@ -21,8 +22,7 @@ key space, and four subsystems currently use incompatible keys:
 Three advertised features consume per-field metadata by path and silently fail for nested
 fields as currently specified: `ConfigField.parser` coercion (resolver step 5),
 secret masking in `repr` and error output (§3, §13), and `ConfigField.env` name overrides
-(§6.2 step 2). The key-space mismatch also leaves `_apply_parsers(merged, metadata,
-provenance)` with no way to join its two mappings.
+(§6.2 step 2). The key-space mismatch also leaves `_apply_parsers(merged, metadata, provenance)` with no way to join its two mappings.
 
 ## Decision Drivers
 
@@ -77,6 +77,7 @@ schema and may cache).
 ### Consequences
 
 **Positive:**
+
 - Nested `ConfigField` metadata — `secret`, `parser`, `env` — works, fixing the design's
   own §4.2 example.
 - `Provenance`, `FieldAnnotations`, `ErrorContext.field_path`, the env mapping, and the
@@ -85,6 +86,7 @@ schema and may cache).
   longest-match disambiguation and future tooling (e.g. a provenance-dump command).
 
 **Negative:**
+
 - Adapter implementations must recurse and must detect nested schema kinds (a pydantic
   model containing a stdlib dataclass crosses adapter families); the recursion contract
   lives in each adapter.

@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-05-29
 ---
+
 # Cloud Sources Ship as Built-in Implementations with Optional Extras
 
 ## Context and Problem Statement
@@ -24,8 +25,7 @@ their SDK dependencies.
   sources; it should remain available for enterprise or custom backends.
 - Maintenance burden grows with the number of separate distribution packages.
 - Import ergonomics: users should not need to know which PyPI package contains
-  `AwsSecretsManagerSource` — a single `from confiq.sources import
-  AwsSecretsManagerSource` should always work once the extra is installed.
+  `AwsSecretsManagerSource` — a single `from confiq.sources import AwsSecretsManagerSource` should always work once the extra is installed.
 
 ## Considered Options
 

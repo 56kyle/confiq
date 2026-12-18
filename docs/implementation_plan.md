@@ -18,45 +18,56 @@
 ## Completed Stages
 
 ### Stage 1 — Merge core and error taxonomy — DONE
+
 - `_merge.py`: deep merge with list replacement, per-leaf provenance, and shadowed override trails (`_MergeState`, `ResolvedSnapshot`). `MergeMode.FILL` and source `mode` were removed at the gate (ADR `0036`, `0037`).
 - `exceptions.py`: `ConfiqError`, `SourceError`, `SourceNotFoundError`, `SchemaError` hierarchy, and multi-context `MissingConfigError` / `ConfigValidationError` with `ErrorContext` forwarding (ADR `0025`, `0029`, `0040`, `0041`).
 
 ### Stage 2 — Schema adapters and path table — DONE
+
 - `adapter/`: `_pydantic.py`, `_dataclass.py`, `_typeddict.py`, `_schemaless.py` (ADR `0038`), cycle-safe `_path_table.py`, and covariant `SchemaAdapter` protocol (`_schema_adapter.py`).
 - `_hookspecs.py`: `pluggy` adapter dispatch with built-ins first and user plugins winning via LIFO (ADR `0030`).
 
 ### Stage 3 — Core sync sources and loaders — DONE
+
 - `loader/`: `_json.py` (core), `_toml.py` (`[toml]`), `_yaml.py` (`[yaml]`), and suffix dispatch in `_registry.py` (ADR `0042`).
 - `source/`: `_memory.py`, `_env.py`, `_file.py`, `_dotenv.py` (`[dotenv]`), and `_env_mapping.py` (aliases validated resolver-side per ADR `0048`). Structural `Source` / `SyncSource` / `AsyncSource` / `BindingSource` / `AliasedSource` protocols in `_source.py` (vestigial `BaseSource` removed).
 
 ### Stage 4 — Color-agnostic resolver pipeline — DONE
+
 - `_resolve.py`: profile filtering, alias validation, binding, merge, custom parser application (ADR `0045`), Pydantic validation, and retained `ResolvedSnapshot` seam (ADR `0043`).
 
 ### Stage 5 — Public sync API and test primitives — DONE
+
 - `_load.py`: `ResolutionSpec`, `ResolutionSpec.schemaless()`, `spec_with()`, and `load()` positional-or-keyword overloads (ADR `0046`).
 - `_schemaless.py`: read-only `SchemalessConfig`.
 - `context.py`: `override()`, `async_override()`, and `current_override()` read only by `LazyConfig` (ADR `0028`).
 
 ### Stage 6 — Async fetch shell — DONE
+
 - `_resolve.py` / `_load.py`: `resolve_async()` and `load_async()` running `AsyncSource`s via unbounded order-preserving `asyncio.gather` and sync sources inline, with no `to_thread` bridge (ADR `0013`, `0047`).
 
 ### Stage 7 — CLI integration — DONE
+
 - `_cli.py`: `ConfigBind` marker (ADR `0027`).
 - `source/_argparse.py` (core), `_click.py` (`[click]`), `_typer.py` (`[typer]`), sharing private `_command_context.py` snapshot extraction.
 - Eager `Context` snapshotting (ADR `0032`), vendored `typer._click` acquisition with pre-0.26 `click.globals` fallback (ADR `0054`), and full Click/Typer decoupling with `options_from()` retired (ADR `0058`).
 
 ### Stage 8 — Live reload and lazy proxy (`[reload]`) — DONE
+
 - `_locks.py`: `ReentrancyGuard`.
 - `_handle.py`: `ConfigHandle` with sync `reload()`, async `reload_async()` (ADR `0050`, `0051`), `ConfigHandle.create_async()`, and recursive frozen-schema validation (ADR `0057`).
 - `_lazy.py`: `LazyConfig` with atomic frozen `_BoundState` and override-aware validated snapshots (ADR `0031`).
 
 ### Stage 9 — Remote `FileSource` via `fsspec` (`[remote]`, `[s3]`, `[gcs]`, `[adl]`) — DONE
+
 - `source/_file.py`: remote URI detection and suffix parsing at construction, `storage_options`, proactive scheme-to-extra `import_optional` hints, and fsspec error mapping tested against `memory://` (ADR `0052`).
 
 ### Stage 10a — AWS Secrets Manager (`[aws]`) — DONE
+
 - `source/_aws.py`: `AwsSecretsManagerSource` reading structured secrets via `Loader`, tested in-process with `moto` (ADR `0053`).
 
 ### Post-Stage-10a Architectural Hardening and Cleanup — DONE
+
 - **Native Pydantic secrets (ADR `0055`):** retired `ConfigField.secret` and `SecretMaskingError`; auto-detects `SecretStr`, `SecretBytes`, and `Secret[T]` to redact validation/parser failures and mask `explain()` output.
 - **Resolution observability (ADR `0056`):** added `explain()`, `explain_async()`, `Explanation[T]`, and `FieldOrigin` with shadowed override trails.
 - **Handle async construction and recursive frozen check (ADR `0057`):** added `ConfigHandle.create_async()` and recursive nested-schema frozenness enforcement.
@@ -66,16 +77,20 @@
 ## Remaining Work
 
 ### Stage 11 — `pytest-confiq` companion plugin (NEXT)
+
 - **Scope:** design and implement the `pytest-confiq` testing plugin over `MemorySource`, `spec_with`, `context.override`, and `LazyConfig.reset()` (`design.md` §11, ADR `0016`, `0028`).
 - **Design gate:** confirm package layout (in-tree module vs. separate package), `pytest11` entry point in `pyproject.toml`, `[test]` extra, autouse isolation boundaries, and fixture ergonomics now that `confiq`'s core API has solidified.
 
 ### Stage 10b+ — Additional Cloud Secret/Parameter Sources (DEFERRED)
+
 Deferred until core and `pytest-confiq` settle; each backend requires real or local-dev-server integration testing rather than hand-written boundary fakes:
+
 - **AWS Parameter Store** (`_aws.py`, flat source via `get_parameters_by_path` + `flat_to_nested` / `aliases`, testable with `moto`).
 - **Consul KV** (`[consul]`) and **HashiCorp Vault KV** (`[vault]`) — flat sources tested against local `consul agent -dev` / `vault server -dev` subprocesses.
 - **GCP Secret Manager** (`[gcp]`) and **Azure Key Vault** (`[azure]`) — gated live-integration tests (no local emulator exists).
 
 ### Pre-Release Polish (DEFERRED)
+
 - Backfill unit tests for thin utility modules (`_imports.py`, `adapter/_kinds.py`, protocol modules) and tune/restore the coverage gate in `pyproject.toml`.
 - Author user-owned acceptance tests under `tests/acceptance_tests/`.
 - Verify the Sphinx documentation build (`nox -s docs`) and remove any unused template extensions in `docs/conf.py` (such as `sphinxcontrib.typer`).

@@ -4,6 +4,7 @@ date: 2026-06-05
 supersedes: "0005"
 superseded-by: "0018"
 ---
+
 # `ConfigHandle.on_reload` Uses Blinker-Style Signals with Sync and Async Subscriber Support
 
 ## Context and Problem Statement
@@ -84,10 +85,10 @@ class ConfigHandle(Generic[T]):
 
 ### Dispatch rules
 
-| Reload entry point | Sync subscriber | Async subscriber |
-|---|---|---|
-| `reload_async()` | run inline after swap | gathered and awaited on running loop |
-| `reload()` | run on daemon thread after swap | `loop.call_soon_threadsafe(...)` if `loop` provided; raises if not |
+| Reload entry point | Sync subscriber                 | Async subscriber                                                   |
+| ------------------ | ------------------------------- | ------------------------------------------------------------------ |
+| `reload_async()`   | run inline after swap           | gathered and awaited on running loop                               |
+| `reload()`         | run on daemon thread after swap | `loop.call_soon_threadsafe(...)` if `loop` provided; raises if not |
 
 ### Consequences
 

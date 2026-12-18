@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-06-05
 ---
+
 # Accept Multiple Schema Types with an Explicit Guarantee Gradient
 
 ## Context and Problem Statement
@@ -47,14 +48,14 @@ silently offering weaker guarantees under a strong-sounding contract.
 
 ### The gradient
 
-| Schema type | Access | Mutability | Secret-masked `repr` | Rich serialization |
-|---|---|---|---|---|
-| `BaseModel(frozen=True)` | attribute | immutable | full | full (`model_dump`) |
-| `BaseModel` (default) | attribute | mutable | full | full |
-| `@dataclass(frozen=True)` | attribute | immutable | invasive | via `TypeAdapter` |
-| `@dataclass` | attribute | mutable | invasive | via `TypeAdapter` |
-| `TypedDict` | subscript | mutable dict | none | already a dict |
-| schemaless (`None`) | subscript | read-only `Mapping` | none | none |
+| Schema type               | Access    | Mutability          | Secret-masked `repr` | Rich serialization  |
+| ------------------------- | --------- | ------------------- | -------------------- | ------------------- |
+| `BaseModel(frozen=True)`  | attribute | immutable           | full                 | full (`model_dump`) |
+| `BaseModel` (default)     | attribute | mutable             | full                 | full                |
+| `@dataclass(frozen=True)` | attribute | immutable           | invasive             | via `TypeAdapter`   |
+| `@dataclass`              | attribute | mutable             | invasive             | via `TypeAdapter`   |
+| `TypedDict`               | subscript | mutable dict        | none                 | already a dict      |
+| schemaless (`None`)       | subscript | read-only `Mapping` | none                 | none                |
 
 Frozen pydantic is the "all guarantees on" choice. Each step away from it trades
 one named guarantee for one named convenience. The gradient is stated in the

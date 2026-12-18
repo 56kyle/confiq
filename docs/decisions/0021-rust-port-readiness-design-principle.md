@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-06-07
 ---
+
 # Rust-Port Readiness as a Design Principle
 
 > Amended by [ADR 0034](0034-design-ideals-clarification.md) (2026-06-12): the
@@ -70,6 +71,7 @@ speculative alignment where cheap, no contortion where costly.
 ### Consequences
 
 **Positive:**
+
 - Design decisions with no clear Python winner have an explicit, reproducible
   tiebreaker instead of being re-litigated each time.
 - The rationale for structured internal types (ADR 0023, ADR 0024) is recorded
@@ -78,6 +80,7 @@ speculative alignment where cheap, no contortion where costly.
   wrap rather than anonymous tuples and ad-hoc strings.
 
 **Negative:**
+
 - The tiebreaker requires judgment about what constitutes a "genuine toss-up"
   vs a clear Python ergonomic win. Future contributors must read this ADR to
   apply it consistently.

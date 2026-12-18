@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-07-13
 ---
+
 # `load()` Takes `schema`/`sources` Positional-or-Keyword, Not Keyword-Only
 
 ## Context and Problem Statement
@@ -13,7 +14,7 @@ becomes concrete.
 
 Two facts forced the decision:
 
-1. The signature design_d §7.2 *writes* is
+1. The signature design_d §7.2 _writes_ is
    `def load(schema, sources, *, profile=None, plugins=())` — no `/`, so `schema` and `sources`
    are positional-or-keyword. Every example (§8.3, §10.6) calls it as
    `load(Settings, sources=[...])` — i.e. `sources` passed by keyword.
@@ -51,17 +52,18 @@ So the `/` had to go regardless. The remaining live choice was the one §14.1 #2
 Chosen option: **Option A**. The convenience overloads and the implementation drop the
 skeleton's positional-only `/` after `sources`; `profile`/`plugins` stay keyword-only (`*`); the
 spec-only overload `load(spec, /)` keeps its positional-only `/`. `load_async` is aligned to the
-same shape so the two entry points do not diverge (a user moving from `load(Settings,
-sources=[...])` to `load_async(Settings, sources=[...])` must not hit a signature error).
+same shape so the two entry points do not diverge (a user moving from `load(Settings, sources=[...])` to `load_async(Settings, sources=[...])` must not hit a signature error).
 
 ### Consequences
 
 **Positive:**
+
 - The public signature matches design_d §7.2 and every documented example verbatim.
 - Both the shorthand and the self-documenting keyword form are available; callers choose.
 - `load` and `load_async` share one calling convention.
 
 **Negative:**
+
 - No compile-time guard against `load(Settings, [env])` being written positionally where a
   reader might have preferred the explicit `sources=`. Accepted: the two positionals are
   distinctly typed and the keyword form remains available for those who want it. Re-adding

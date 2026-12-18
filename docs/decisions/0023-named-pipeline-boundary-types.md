@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-06-07
 ---
+
 # Named Types at Multi-Value Resolver Boundaries
 
 ## Context and Problem Statement
@@ -28,8 +29,7 @@ imposing any ergonomic cost on Python callers today.
   It is the right shape; document it explicitly here so it is not removed by
   a future simplification pass.
 - **`Provenance`** — a `TypeAlias` for `Mapping[str, str]` (dotted field path
-  → source name). Currently the provenance dict appears as a bare `dict[str,
-  str]` at several sites. Naming it gives the concept a single definition and
+  → source name). Currently the provenance dict appears as a bare `dict[str, str]` at several sites. Naming it gives the concept a single definition and
   makes it the natural attachment point for future enhancements: secret-
   masking, structured error output, provenance-in-errors.
 - **`FieldAnnotations`** — a `TypeAlias` for `Mapping[str, list[Any]]`.
@@ -40,7 +40,7 @@ imposing any ergonomic cost on Python callers today.
   bare in `ResolutionSpec.plugins` and the `load` overloads. A name documents
   that this is an ordered, immutable sequence of pluggy plugins, not an
   arbitrary tuple.
-- **Threshold:** name boundaries that carry *multiple correlated values*.
+- **Threshold:** name boundaries that carry _multiple correlated values_.
   Single-value intermediates (e.g., the merged `dict[str, Any]` between the
   coerce and validate steps) remain as plain types — no ceremony.
 
@@ -60,13 +60,13 @@ are introduced; single-value intermediates are left as plain types.
 
 ### Named types
 
-| Name | Kind | Fields / alias target | Location |
-|------|------|-----------------------|----------|
-| `FetchedEntry` | frozen dataclass | `name: str`, `data: Mapping[str, Any]`, `mode: MergeMode` | `_types.py` or `_merge.py` |
-| `ResolvedSnapshot` | frozen dataclass | `merged: dict[str, Any]`, `provenance: Provenance` | `_merge.py` (existing) |
-| `Provenance` | TypeAlias | `Mapping[str, str]` | `_types.py` |
-| `FieldAnnotations` | TypeAlias | `Mapping[str, list[Any]]` | `_types.py` |
-| `PluginList` | TypeAlias | `tuple[object, ...]` | `_types.py` |
+| Name               | Kind             | Fields / alias target                                     | Location                   |
+| ------------------ | ---------------- | --------------------------------------------------------- | -------------------------- |
+| `FetchedEntry`     | frozen dataclass | `name: str`, `data: Mapping[str, Any]`, `mode: MergeMode` | `_types.py` or `_merge.py` |
+| `ResolvedSnapshot` | frozen dataclass | `merged: dict[str, Any]`, `provenance: Provenance`        | `_merge.py` (existing)     |
+| `Provenance`       | TypeAlias        | `Mapping[str, str]`                                       | `_types.py`                |
+| `FieldAnnotations` | TypeAlias        | `Mapping[str, list[Any]]`                                 | `_types.py`                |
+| `PluginList`       | TypeAlias        | `tuple[object, ...]`                                      | `_types.py`                |
 
 `FetchedEntry.mode` uses `MergeMode` (ADR 0024); the two ADRs are
 complementary.
@@ -81,6 +81,7 @@ boundary that passes a single value is left as a plain type annotation.
 ### Consequences
 
 **Positive:**
+
 - The merge step can accept `Sequence[FetchedEntry]` rather than re-examining
   `Source` objects. Fetch and merge are decoupled.
 - `Provenance` is defined once; all sites that build, accept, or display
@@ -92,6 +93,7 @@ boundary that passes a single value is left as a plain type annotation.
   public-facing signatures.
 
 **Negative:**
+
 - `FetchedEntry` is a new dataclass import at every site that constructs one.
   The cost is one import line per source-fetch site.
 - The threshold rule requires judgment. The rule ("multiple correlated values")

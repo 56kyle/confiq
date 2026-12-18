@@ -1,4 +1,5 @@
 """Module defining how configuration loading occurs throughout the confiq package."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass

@@ -171,12 +171,8 @@ def test_resolve_async_gathers_sources_concurrently() -> None:
         first_started = asyncio.Event()
         second_started = asyncio.Event()
         sources = [
-            _RendezvousAsyncSource(
-                {"host": "a"}, started=first_started, peer_started=second_started, name="first"
-            ),
-            _RendezvousAsyncSource(
-                {"port": 1}, started=second_started, peer_started=first_started, name="second"
-            ),
+            _RendezvousAsyncSource({"host": "a"}, started=first_started, peer_started=second_started, name="first"),
+            _RendezvousAsyncSource({"port": 1}, started=second_started, peer_started=first_started, name="second"),
         ]
         return await asyncio.wait_for(resolve_async(DbConfig, sources), timeout=5.0)
 

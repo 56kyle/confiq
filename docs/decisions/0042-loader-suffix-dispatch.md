@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-07-12
 ---
+
 # Loader Suffix Dispatch: Bytes-Based `parse` + `default_loaders()` Supersedes ADR 0009
 
 ## Context and Problem Statement
@@ -9,11 +10,11 @@ date: 2026-07-12
 ADR 0009 introduced the `confiq.loaders` subpackage with a `Loader` protocol whose method
 was `load(path) -> dict | None`, and a `FileSource` that accepted `loaders: list[Loader]`
 and dispatched by forward-iterating the list, returning on the first non-`None` result
-(chain-of-responsibility). Each loader owned both the *format decode* and the *path read*.
+(chain-of-responsibility). Each loader owned both the _format decode_ and the _path read_.
 
 Stage 3's implementation surfaced a cleaner split. design_d §5.3 already reframes the
-protocol as `parse(raw: bytes) -> Mapping[str, Any]` — a loader is *what format* bytes are
-in, and the source is *where the bytes come from*. That separation makes the ADR-0009
+protocol as `parse(raw: bytes) -> Mapping[str, Any]` — a loader is _what format_ bytes are
+in, and the source is _where the bytes come from_. That separation makes the ADR-0009
 design stale in two ways:
 
 1. **The loader should not read the path.** Reading (local stdlib vs. remote fsspec) is the
@@ -40,8 +41,7 @@ The open question is how `FileSource` selects a loader when the caller does not 
 
 ## Considered Options
 
-- **Option A (chosen): suffix→loader map + single-loader override.** A `default_loaders() ->
-  dict[str, Loader]` builds the map from each built-in loader's `suffixes` frozenset; a
+- **Option A (chosen): suffix→loader map + single-loader override.** A `default_loaders() -> dict[str, Loader]` builds the map from each built-in loader's `suffixes` frozenset; a
   `loader_for_suffix(suffix) -> Loader | None` does the lookup (case-insensitive). `FileSource`
   takes `loader: Loader | None`; when `None`, it calls `loader_for_suffix(path.suffix)` and
   raises `SourceError` on `None`.
@@ -54,22 +54,21 @@ The open question is how `FileSource` selects a loader when the caller does not 
 ## Decision Outcome
 
 Chosen option: **Option A**. The bytes-based `Loader.parse(raw)` (design_d §5.3), the
-`default_loaders()`/`loader_for_suffix()` suffix registry, and the single `loader: Loader |
-None` parameter on `FileSource` together **supersede ADR 0009's** path-based
+`default_loaders()`/`loader_for_suffix()` suffix registry, and the single `loader: Loader | None` parameter on `FileSource` together **supersede ADR 0009's** path-based
 `Loader.load(path)` and `loaders: list[Loader]` design.
 
 - Each built-in loader carries a `suffixes: frozenset[str]` class attribute; the registry
   folds those into a `dict[str, Loader]`.
 - `loader_for_suffix` lowercases the suffix before lookup, so `.YAML` resolves.
 - `FileSource(path, loader=None, ...)`: an explicit `loader` wins; otherwise
-  `loader_for_suffix(path.suffix)`; a `None` result raises `SourceError(name, "no loader for
-  suffix ...")`.
+  `loader_for_suffix(path.suffix)`; a `None` result raises `SourceError(name, "no loader for suffix ...")`.
 - `default_loaders`/`loader_for_suffix` are exported from `confiq.loader` (the custom-loader
   composition surface), not from top-level `confiq`.
 
 ### Consequences
 
 **Positive:**
+
 - Loader is format-only and transport-agnostic; the source owns reads, unblocking the
   local/remote split (ADR 0040).
 - Loader selection is a deterministic map lookup; an unknown suffix refuses explicitly with
@@ -77,6 +76,7 @@ None` parameter on `FileSource` together **supersede ADR 0009's** path-based
 - Custom formats are a one-argument override (`loader=...`).
 
 **Negative:**
+
 - A file whose format does not match its extension cannot be auto-detected by content; the
   caller must pass an explicit `loader`. Acceptable — content-sniffing is out of scope and
   extension-based dispatch is the predictable convention.

@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-05-29
 ---
+
 # Use `Annotated[T, ConfigField(...)]` for Per-Field Metadata
 
 ## Context and Problem Statement

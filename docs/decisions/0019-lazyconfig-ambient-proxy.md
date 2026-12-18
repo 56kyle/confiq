@@ -2,10 +2,11 @@
 status: accepted
 date: 2026-06-06
 ---
+
 # LazyConfig: Opt-In Lazy Ambient Proxy
 
 > Amended by [ADR 0031](0031-lazyconfig-snapshot-overlay.md): the proxy's
-> override-awareness is specified as a *snapshot overlay* — an active
+> override-awareness is specified as a _snapshot overlay_ — an active
 > `context.override()` mapping is deep-merged over the bound base and validated into a
 > fresh cached `T`, so nested access (`config.database.host`) sees overrides and every
 > read stays typed. First-hop attribute substitution is rejected.
@@ -115,8 +116,7 @@ These are documented as first-class trade-offs, not fine print:
 1. **Raises before `bind()`** — any code that reads `config` before the app
    callback runs gets a clear `RuntimeError`. Mitigated by binding in the app
    callback, which runs before any command.
-2. **No import-time dereference** — `from myapp.config import config; x =
-   config.db_host` at module level (outside a function body) will raise. The
+2. **No import-time dereference** — `from myapp.config import config; x = config.db_host` at module level (outside a function body) will raise. The
    proxy's "not bound" error is clear, but callers must be aware of the
    discipline.
 3. **Identity edges** — `type(config) is Settings` is `False`; pickling and
@@ -135,6 +135,7 @@ above in exchange for a bare-name ambient import.
 ### Consequences
 
 **Positive:**
+
 - `from myapp.config import config` works as a static, typed ambient import
   after `bind()` runs.
 - Override-aware design means `pytest-confiq` needs no proxy-specific fixture
@@ -144,6 +145,7 @@ above in exchange for a bare-name ambient import.
   imported and stored freely.
 
 **Negative:**
+
 - A proxy is an additional abstraction with the identity and pickling edge
   cases listed above. It is opt-in; non-proxy users are entirely unaffected.
 - Two names (`config_handle` for lifecycle, `config` for use) appear in the

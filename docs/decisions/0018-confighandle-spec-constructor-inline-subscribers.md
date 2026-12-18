@@ -4,6 +4,7 @@ date: 2026-06-06
 supersedes: "0012"
 amended-by: "0051, 0057"
 ---
+
 # ConfigHandle Constructor Revision: Spec-Only, No Loop, Inline Subscribers
 
 > **Amended by ADR 0051 and ADR 0057.** ADR 0051 reconciled `reload()`/`reload_async()` return
@@ -95,10 +96,10 @@ class ConfigHandle(Generic[T]):
 
 ### Dispatch rules
 
-| Entry point | Sync subscriber | Async subscriber |
-|---|---|---|
-| `reload()` | inline, caller's thread | usage error at `on_reload()` call |
-| `reload_async()` | inline after swap | gathered and awaited, running loop |
+| Entry point      | Sync subscriber         | Async subscriber                   |
+| ---------------- | ----------------------- | ---------------------------------- |
+| `reload()`       | inline, caller's thread | usage error at `on_reload()` call  |
+| `reload_async()` | inline after swap       | gathered and awaited, running loop |
 
 `ReentrancyGuard` fast-fails any subscriber that calls `reload()` synchronously.
 
@@ -123,6 +124,7 @@ mandatory core dependency.
 ### Consequences
 
 **Positive:**
+
 - No `loop` parameter to manage. No loop-existence race at construction time.
 - Sync subscribers run inline: straightforward call stack, easy to observe in
   tests.
@@ -133,6 +135,7 @@ mandatory core dependency.
   classmethod is removed.
 
 **Negative:**
+
 - Callers who relied on async subscriber support from sync `reload()` must
   restructure — switch to `reload_async()` or convert their subscriber to sync.
   This breaks the provisional ADR 0012 API; no shipped code is affected.

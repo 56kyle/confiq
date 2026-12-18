@@ -3,6 +3,7 @@ status: accepted
 date: 2026-07-12
 amended-by: "0052"
 ---
+
 # Source Presence: Per-Source `required` Flag and Typed `SourceNotFoundError`
 
 > **Amended by ADR 0052.** The `FileSource._read_remote` `NotImplementedError` deferral described
@@ -14,8 +15,8 @@ amended-by: "0052"
 
 As Stage 3 implements the concrete synchronous sources (`FileSource`, `DotenvSource`,
 `EnvSource`, `MemorySource`), each source must decide what happens when its backing input
-is *absent* — a config file that does not exist, a `.env` that was never written. This is
-distinct from the input being *present but malformed* (a truncated JSON document, a TOML
+is _absent_ — a config file that does not exist, a `.env` that was never written. This is
+distinct from the input being _present but malformed_ (a truncated JSON document, a TOML
 syntax error), which ADR 0041 handles.
 
 Two questions must be pinned:
@@ -32,7 +33,7 @@ handling) is silent on missing-input. This ADR fills that gap.
 
 ## Decision Drivers
 
-- **Refusal over degradation (ADR 0034)** argues a source that was *asked for* and cannot
+- **Refusal over degradation (ADR 0034)** argues a source that was _asked for_ and cannot
   be found should refuse loudly by default, not silently contribute nothing.
 - **Absent is not malformed.** Collapsing both into a bare `SourceError` forces callers to
   scrape the message to tell "write the file" from "fix the file." A distinct type is the
@@ -81,7 +82,7 @@ Chosen option: **Option A**.
 
 `FileSource._read_remote` raises `NotImplementedError` unconditionally with a message
 pointing at `confiq[remote]` and noting remote support lands in a later stage. This is
-chosen over `import_optional("fsspec", ...)`-then-raise because the honest contract *this*
+chosen over `import_optional("fsspec", ...)`-then-raise because the honest contract _this_
 stage is "not wired yet" regardless of whether fsspec happens to be installed — masking that
 behind an `ImportError` when fsspec is absent would misreport the reason. `fetch()` routes
 to `_read_remote` before entering the `SourceError`-wrapping block, so the
@@ -90,6 +91,7 @@ to `_read_remote` before entering the `SourceError`-wrapping block, so the
 ### Consequences
 
 **Positive:**
+
 - Callers branch on absence vs. malformation by exception type, not message text — which is
   also what lets tests assert against a contract rather than a string.
 - The strict-by-default `FileSource` refuses a missing primary config loudly; the
@@ -97,6 +99,7 @@ to `_read_remote` before entering the `SourceError`-wrapping block, so the
 - Always-present sources carry no vestigial `required` surface.
 
 **Negative:**
+
 - Presence policy lives on two constructors rather than one shared attribute; a future
   source with an absence concept must opt into the same convention deliberately. This is the
   intended trade — uniformity would put a dead knob on `MemorySource`/`EnvSource`.

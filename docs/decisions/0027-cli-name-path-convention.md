@@ -3,6 +3,7 @@ status: accepted
 date: 2026-06-12
 amended-by: "0058"
 ---
+
 # CLI Name↔Path Convention: Underscore-Joined Paths Validated Against the Path Table
 
 > **Amended by ADR 0058.** The `options_from()` generator path referenced below has been retired;
@@ -13,7 +14,7 @@ amended-by: "0058"
 
 design_d §10.2 makes convention binding the default — "a parameter maps to its config
 path by name" — with `ConfigBind` needed only on divergence, and §10.4 promises the
-consumer path and the generator run the *same* convention in opposite directions. But the
+consumer path and the generator run the _same_ convention in opposite directions. But the
 convention itself was never specified as a deterministic function, and the spec's own
 example claimed `db_host` ↔ `database.host`, which no delimiter rule can derive
 (`db` ≠ `database`). Python identifiers cannot contain dots, and a single underscore is
@@ -76,6 +77,7 @@ sentinel mechanics carry forward unchanged).
 ### Consequences
 
 **Positive:**
+
 - The convention is a total function checkable at startup; consumer and generator cannot
   disagree.
 - §10.2's example is corrected: `database_host` is the convention case; `db_host` (an
@@ -85,11 +87,12 @@ sentinel mechanics carry forward unchanged).
   are simply ignored, so most non-config flags need nothing.
 
 **Negative:**
+
 - Convention-bound CLI sources need the path table, so name resolution happens in the
   resolver (which holds the adapter), not inside `fetch()` — CLI sources surface raw
   parameter names plus binding markers; the resolver maps them. This is a fetch/resolve
   split the implementation must respect.
-- A parameter that *coincidentally* matches a schema leaf participates by default. The
+- A parameter that _coincidentally_ matches a schema leaf participates by default. The
   rule is documented, deterministic, and opt-out-able; the alternative (opt-in
   everywhere) was ADR 0011's model and contradicts §10.2's ergonomics.
 

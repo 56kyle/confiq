@@ -3,6 +3,7 @@ status: accepted
 date: 2026-07-06
 amends: "0015, 0024"
 ---
+
 # Remove `MergeMode.FILL` and the Source `mode` Concept for v1
 
 ## Context and Problem Statement
@@ -30,7 +31,7 @@ Two facts sharpen the decision:
 ## Decision Drivers
 
 - **Reconciliation comes first (ADR 0034).** `FILL` serves none of the config/CLI/tests
-  triangle. It is a guard rail against a *source-list authoring mistake* (a maintainer
+  triangle. It is a guard rail against a _source-list authoring mistake_ (a maintainer
   reordering sources and silently turning a defaults layer into an override layer), not a
   capability the triangle needs.
 - **The guard rail is already diagnosable.** Provenance (ADR 0003, design_d §6.4) surfaces
@@ -69,11 +70,13 @@ principle records that outcome as "later," not a permanent "no."
 ### Consequences
 
 **Positive:**
+
 - The merge core has a single behaviour (later-wins overwrite); no `mode` branch, no
   declined-key provenance bookkeeping, no undefined inter-`FILL` ordering to pin.
 - The `Source` protocol shrinks to `name` + `profile`; `FetchedEntry` to `name` + `data`.
 
 **Negative:**
+
 - Removes the enforced-intent guard rail that let a source declare itself a
   position-independent fallback. Mitigated by provenance-based diagnosability.
 - Re-adding `FILL` later re-threads a `mode` kwarg through every source — more work than

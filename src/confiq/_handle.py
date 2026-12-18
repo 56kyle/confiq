@@ -1,4 +1,5 @@
 """Module defining ConfigHandle for live-reload config management."""
+
 from __future__ import annotations
 
 import asyncio

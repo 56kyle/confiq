@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-07-13
 ---
+
 # Resolver Retains the `ResolvedSnapshot` at the Color-Agnostic Seam; `explain()` Deferred
 
 > **Completed by ADR 0056.** The deferred observability surface (`explain()` / `explain_async()`,
@@ -12,7 +13,7 @@ date: 2026-07-13
 
 design_d §14.2 #4 leaves resolution observability open: an `explain()`-style dump (the merged
 config + per-leaf source attribution, secrets masked) would attack the "config breaks
-invisibly" problem on the *success* path, not only in error messages (§6.4). It is a
+invisibly" problem on the _success_ path, not only in error messages (§6.4). It is a
 candidate feature, not committed for v1.
 
 Stage 4 fills the sync resolver (`_resolve.py`, design_d §6.2). The resolver already builds a
@@ -22,7 +23,7 @@ keep the snapshot reachable after validation succeeds, or discard it? If `resolv
 written as a straight `sources → value` funnel that drops the snapshot once validation passes,
 a future `explain()` forces re-plumbing the pipeline to thread the snapshot back out — exactly
 the kind of retrofit the §14.2 #4 note flags as costly. The plan therefore gates this at
-Stage 4: decide the *retention shape* now, without committing the `explain()` *surface*.
+Stage 4: decide the _retention shape_ now, without committing the `explain()` _surface_.
 
 ## Decision Drivers
 
@@ -31,8 +32,8 @@ Stage 4: decide the *retention shape* now, without committing the `explain()` *s
 - **Retrofit asymmetry.** Retaining the snapshot at an internal seam is nearly free today;
   re-threading it through an already-shipped pipeline later is not.
 - **No premature surface.** `explain()` needs its own ADR (where it lives — API, CLI, or both;
-  masking rules; output shape). Shipping the *plumbing* must not smuggle in an unversioned
-  *API*.
+  masking rules; output shape). Shipping the _plumbing_ must not smuggle in an unversioned
+  _API_.
 - **The color-agnostic seam already exists (ADR 0035).** Stage 4 factors a shared inner core
   so Stage 6's `resolve_async` is a shell. That same seam is the natural, single place to
   surface a snapshot for both colors at once.
@@ -65,12 +66,14 @@ produces and returns the snapshot; `resolve()` binds `value, _snapshot = ...` an
 ### Consequences
 
 **Positive:**
+
 - Success-path observability is a cheap projection away; no re-plumbing cost was locked in.
 - `resolve()`'s contract and the `load()` surface above it are untouched — Stage 5 builds on a
   stable return type.
 - Sync and async share one snapshot-producing seam; observability cannot drift by color.
 
 **Negative:**
+
 - The core returns a two-tuple whose second element has exactly one current consumer (nobody)
   — a whisker of unused structure carried for a not-yet-scheduled feature. Justified by the
   retrofit asymmetry; the alternative (Option C) trades this for a costlier future change.
@@ -79,7 +82,7 @@ produces and returns the snapshot; `resolve()` binds `value, _snapshot = ...` an
 
 ## Relationship to design_d §14.2 #4
 
-This ADR resolves only the *structural* half of §14.2 #4. `explain()` as a first-class surface
+This ADR resolves only the _structural_ half of §14.2 #4. `explain()` as a first-class surface
 remains a candidate feature with its own future ADR; §14.2 #4 is updated to record that the
 resolver now retains the snapshot at the seam, so the remaining decision is purely the surface,
 not the plumbing.

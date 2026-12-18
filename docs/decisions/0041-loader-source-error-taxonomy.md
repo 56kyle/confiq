@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-07-12
 ---
+
 # Loader/Source Error Taxonomy: Loader Raises, Source Wraps, Empty Is `{}`
 
 ## Context and Problem Statement
@@ -69,14 +70,14 @@ Chosen option: **Option A**, pinned as:
   `reportAny`.)
 - **Empty / whitespace-only:** each loader returns `{}` before invoking its decoder; YAML
   additionally maps a parsed `None` to `{}`.
-- **Missing extra:** `import_optional` re-raises `ImportError(f"confiq requires the '{extra}'
-  extra for this feature: pip install confiq[{extra}]") from e`. `FileSource._decode` catches
+- **Missing extra:** `import_optional` re-raises `ImportError(f"confiq requires the '{extra}' extra for this feature: pip install confiq[{extra}]") from e`. `FileSource._decode` catches
   `ImportError` and re-raises it unchanged (not wrapped in `SourceError`); `DotenvSource`
   never wraps it because the import sits outside its IO-wrapping `try`.
 
 ### Consequences
 
 **Positive:**
+
 - Every user-facing content error names the file and chains the original cause.
 - Loaders remain reusable and directly testable, failing informatively on their own.
 - A `pip install confiq[...]` fix is never buried under a `SourceError` or swallowed by
@@ -84,6 +85,7 @@ Chosen option: **Option A**, pinned as:
 - One `import_optional` boundary means one place owns the install-hint message.
 
 **Negative:**
+
 - The source-layer wrap uses `str(e)` for the detail, so the wrapped message is only as
   precise as the underlying exception's `str`. Enrichable later (e.g. line/column from decode
   errors) without changing the taxonomy.

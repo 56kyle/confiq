@@ -1,4 +1,5 @@
 """Subpackage defining configuration sources used throughout the confiq package."""
+
 from __future__ import annotations
 
 from confiq.source._argparse import ArgparseSource

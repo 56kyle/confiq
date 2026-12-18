@@ -3,6 +3,7 @@ status: accepted
 date: 2026-06-05
 amended-by: "0036"
 ---
+
 # Source `mode` and `profile` Attributes for Declarative Layering and Filtering
 
 > **Amended by ADR 0036.** The source **`mode`** attribute proposed here was removed for v1 (it
@@ -64,7 +65,7 @@ mode: Literal["override", "fill"]  # default "override"
 
 - `"override"` (default): the source contributes all its keys, overwriting
   prior values on collision. Normal precedence.
-- `"fill"`: the source contributes only keys *not already present* in the
+- `"fill"`: the source contributes only keys _not already present_ in the
   merged result so far. A fill source is a defaults layer that cannot
   accidentally overwrite a value from any higher-precedence source.
 

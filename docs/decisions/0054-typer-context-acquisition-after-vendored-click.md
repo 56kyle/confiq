@@ -3,6 +3,7 @@ status: accepted
 date: 2026-07-20
 amended-by: "0058"
 ---
+
 # `TyperSource` Acquires Its Context From Typer's Vendored Click, With a Fallback
 
 > **Amended by ADR 0058.** `TyperSource` and `ClickSource` are decoupled into sibling classes
@@ -15,7 +16,7 @@ amended-by: "0058"
 optional `context=` and public `CommandContext` added.**
 
 - **Fallthrough narrowed from three conditions to one (absence only).** The empty-stack and
-  missing-`get_current_context`-attribute fallthrough conditions in *Decision Outcome* below (two of
+  missing-`get_current_context`-attribute fallthrough conditions in _Decision Outcome_ below (two of
   the three "try the next provider" cases) are **retracted** as an over-generalization. The fallback
   exists solely to serve typer 0.15–0.25, but pre-0.26 typer has no `typer._click` module at all, so
   that support path is reached by module **absence**, never by a present-but-empty stack. The
@@ -60,7 +61,7 @@ a documented, tested path. Upstream is explicit that Click-specific interop is n
 
 Two properties of the break shape the response. First, it is invisible to any environment pinned
 below typer 0.26: the repo's own `.venv` (typer 0.25.1) passed the integration test throughout,
-while a fresh resolve (typer 0.27.0) failed it. Second, it is *narrow*: `typer._click.core.Context`
+while a fresh resolve (typer 0.27.0) failed it. Second, it is _narrow_: `typer._click.core.Context`
 is not a `click.Context` subclass, but is structurally identical for everything the snapshot step
 reads — `.params`, `.get_parameter_source(name).name`, `.command.params`, `.command.callback`. Only
 context **acquisition** diverged; the capture mechanism did not.
@@ -68,14 +69,14 @@ context **acquisition** diverged; the capture mechanism did not.
 ## Decision Drivers
 
 - ADR 0032's contract (eager snapshot, ambient grab confined to the constructor) is unaffected and
-  must survive intact — this is a change of *where the context is found*, not of what is done with
+  must survive intact — this is a change of _where the context is found_, not of what is done with
   it.
 - ADR 0035's no-drift sharing remains correct for capture; the divergence should be as small as the
   actual difference between the frameworks, and no smaller.
 - confiq declares `typer>=0.15.4`. Both sides of the 0.26 boundary are in the supported range, and
   users do not choose their typer to suit us.
 - The only route to the vendored stack is a private module. That coupling cannot be avoided, so it
-  must be *contained and visible* rather than diffused.
+  must be _contained and visible_ rather than diffused.
 - The failure mode must stay loud. A silently-empty binding set would be worse than the
   `RuntimeError` this replaces.
 
@@ -101,7 +102,7 @@ present-but-empty (no `get_current_context`, or an empty-stack `RuntimeError`) i
 raises immediately. Any other exception propagates. When every provider is exhausted, the branded
 `RuntimeError` is raised, message unchanged.
 
-The fallback is not defensive padding: for typer 0.15–0.25 the real click stack is *exactly* where a
+The fallback is not defensive padding: for typer 0.15–0.25 the real click stack is _exactly_ where a
 Typer context lives, so the second entry is the pre-0.26 support path, and it is what makes the
 declared version range honest. The ordering matters in only one direction — vendored first — because
 under typer >= 0.26 both stacks can be live (a Typer command nested under click tooling), and the
@@ -121,7 +122,7 @@ nominal one would be false.
 The cost is explicit: there is no `isinstance` guard (a `runtime_checkable` check here would be a
 false assurance — it verifies attribute presence, not behaviour), so a single unchecked `cast` sits
 at the dynamic-import boundary where the value is `Any` regardless, and the protocols could drift
-against *two* upstreams without the type checker noticing. The runtime tests in both environments
+against _two_ upstreams without the type checker noticing. The runtime tests in both environments
 are what actually cover that seam. Scope: this is the decision for this boundary, not yet a
 project-wide policy — the other optional-dep boundaries (fsspec, boto3) keep nominal types because
 they have exactly one upstream each. It generalizes if a second vendoring ever happens.
@@ -139,6 +140,7 @@ reads as a decision rather than an oversight.
 ### Consequences
 
 **Positive:**
+
 - The supported typer range works end to end, on both sides of the vendoring boundary, with one
   declarative line of divergence per class.
 - ADR 0032's snapshot contract and ADR 0035's shared mechanism are preserved; the fix is contained
@@ -147,6 +149,7 @@ reads as a decision rather than an oversight.
 - A future framework with its own context stack is a one-tuple addition.
 
 **Negative:**
+
 - confiq depends on `typer._click.globals`, a private module upstream may move or rename without
   notice. Contained to one `ClassVar` and marked with an external-constraint comment. A clean
   rename degrades to the branded `RuntimeError` — never to silently-empty bindings — while a
@@ -154,7 +157,7 @@ reads as a decision rather than an oversight.
   fallthrough is restricted to a `ModuleNotFoundError` naming the requested module itself. The nox
   session resolves dependencies unpinned, so CI meets such a change as a failing test rather than
   as a user's bug report.
-- ~~The vendored-over-real-click *preference order* is not pinned **behaviourally**. Exercising it
+- ~~The vendored-over-real-click _preference order_ is not pinned **behaviourally**. Exercising it
   requires two live context stacks at once, which is only fabricable by faking
   `typer._click.globals` in `sys.modules` — a mock of the exact boundary under test, and thus
   worthless as evidence.~~ **Superseded 2026-07-23** (see the Update above): presence-based semantics
@@ -163,7 +166,7 @@ reads as a decision rather than an oversight.
   mockless test. What remains pinned: every `_context_from` outcome against real modules, fallthrough
   past an absent module, the end-to-end Typer invocation under whichever typer is installed, and a
   direct literal assertion on `TyperSource._CONTEXT_STACK_MODULES` — literal by intent, because the
-  ordering and the exact private path *are* the fix, so a reorder or a well-meaning cleanup of the
+  ordering and the exact private path _are_ the fix, so a reorder or a well-meaning cleanup of the
   private coupling fails loudly.
 - Two extras where there was one, plus an alias, is more surface to document.
 

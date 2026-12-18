@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-05-29
 ---
+
 # Use `load()` Function Returning the Caller's Declared Schema Type
 
 ## Context and Problem Statement
@@ -55,14 +56,14 @@ Because `load()` returns the caller's own type, the strength of the guarantees
 `confiq` provides varies with the schema choice. This is intentional and stated
 loudly, not buried:
 
-| Schema type | Access | Mutability | Secret-masked `repr` | Rich serialization |
-|---|---|---|---|---|
-| `BaseModel(frozen=True)` | attribute | immutable | full | full (`model_dump`) |
-| `BaseModel` (default) | attribute | mutable | full | full |
-| `@dataclass(frozen=True)` | attribute | immutable | invasive | via `TypeAdapter` |
-| `@dataclass` | attribute | mutable | invasive | via `TypeAdapter` |
-| `TypedDict` | subscript | mutable dict | none | already a dict |
-| schemaless (`None`) | subscript | read-only `Mapping` | none | none |
+| Schema type               | Access    | Mutability          | Secret-masked `repr` | Rich serialization  |
+| ------------------------- | --------- | ------------------- | -------------------- | ------------------- |
+| `BaseModel(frozen=True)`  | attribute | immutable           | full                 | full (`model_dump`) |
+| `BaseModel` (default)     | attribute | mutable             | full                 | full                |
+| `@dataclass(frozen=True)` | attribute | immutable           | invasive             | via `TypeAdapter`   |
+| `@dataclass`              | attribute | mutable             | invasive             | via `TypeAdapter`   |
+| `TypedDict`               | subscript | mutable dict        | none                 | already a dict      |
+| schemaless (`None`)       | subscript | read-only `Mapping` | none                 | none                |
 
 Frozen pydantic is the "all guarantees on" choice; each step away trades one
 named guarantee for one named convenience. The lock-free-read guarantee for
@@ -86,8 +87,7 @@ validation semantics — no per-type bespoke validator.
 - Testing requires no monkeypatching. A fresh `load(Settings, sources=[MemorySource({...})])`
   call per test produces an isolated value from known inputs. Tests can run in
   any order and in parallel.
-- Users who want module-level singleton ergonomics (`from myapp.config import
-  config`) create that variable in their own module. confiq documents this
+- Users who want module-level singleton ergonomics (`from myapp.config import config`) create that variable in their own module. confiq documents this
   pattern but does not own the variable.
 - The builder's incremental nature, which some readers find familiar from
   `argparse.ArgumentParser` or `logging.basicConfig`, is not available. All

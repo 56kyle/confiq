@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-05-29
 ---
+
 # Name the Source Protocol Method `fetch()`, Not `load()`
 
 ## Context and Problem Statement

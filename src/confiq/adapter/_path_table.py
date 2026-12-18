@@ -52,11 +52,7 @@ def secret_paths(schema: type[Any] | None) -> frozenset[str]:
     """
     if schema is None or not is_supported_nested_kind(schema):
         return frozenset()
-    return frozenset(
-        path
-        for path, field_type, _extras in _iter_schema_fields(schema)
-        if _is_secret_type(field_type)
-    )
+    return frozenset(path for path, field_type, _extras in _iter_schema_fields(schema) if _is_secret_type(field_type))
 
 
 def iter_nested_schemas(schema: type[Any]) -> Iterator[tuple[str, type[Any]]]:
@@ -81,9 +77,7 @@ def leaf_paths(table: FieldAnnotations) -> frozenset[str]:
     explicit ConfigBind target.
     """
     keys: set[str] = set(table)
-    return frozenset(
-        key for key in keys if not any(other != key and other.startswith(f"{key}.") for other in keys)
-    )
+    return frozenset(key for key in keys if not any(other != key and other.startswith(f"{key}.") for other in keys))
 
 
 def build_path_table(schema: type[Any]) -> FieldAnnotations:

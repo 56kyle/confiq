@@ -3,6 +3,7 @@ status: accepted
 date: 2026-12-15
 amends: "0018, 0050, 0051"
 ---
+
 # `ConfigHandle`: Async Construction (`create_async`) and Recursive Nested Frozen-Schema Enforcement
 
 ## Context and Problem Statement
@@ -40,7 +41,7 @@ Auditing `ConfigHandle` after Stages 6 and 8 surfaced two gaps in its constructi
 - **Pragmatic Python boundary on containers.** Python has no transitive `const`; forbidding
   ordinary collection fields (`list[str]`, `dict[str, str]`) on frozen models would force users to
   rewrite idiomatic schemas into `tuple` / `frozenset` / `MappingProxyType` everywhere. Checking
-  nested *schema structs* catches accidental mutable sub-configs without fighting Python's type
+  nested _schema structs_ catches accidental mutable sub-configs without fighting Python's type
   system.
 - **No premature escape hatch.** Adding a strict check without an opt-out knob keeps the guarantee
   honest; if a compelling third-party non-frozen nested-model case emerges later, adding an opt-out
@@ -49,6 +50,7 @@ Auditing `ConfigHandle` after Stages 6 and 8 surfaced two gaps in its constructi
 ## Considered Options
 
 ### Async construction
+
 - **Option A (chosen): Add `@classmethod async def create_async(cls, spec: ResolutionSpec[T]) -> ConfigHandle[T]`.**
   Keep `ConfigHandle(spec)` for sync callers; add `create_async(spec)` for async specs and
   non-blocking startup.
@@ -57,6 +59,7 @@ Auditing `ConfigHandle` after Stages 6 and 8 surfaced two gaps in its constructi
   `.current` immediately) and turns `.current` into a potentially failing / I/O-performing property.
 
 ### Frozen-schema depth
+
 - **Option A (chosen): Strict recursive check across nested schema structs, permissive on containers.**
   Verify frozenness on the root schema and every nested `BaseModel`, Pydantic dataclass, and stdlib
   `@dataclass` reachable in the schema tree (and reject nested `TypedDict`s), raising `SchemaError`
@@ -112,6 +115,7 @@ unions):
 ### Consequences
 
 **Positive:**
+
 - `ConfigHandle` can now wrap `ResolutionSpec`s containing `AsyncSource`s and initialize without
   blocking an active event loop.
 - Accidentally forgetting `frozen=True` on a nested sub-config (or nesting a `TypedDict`) fails
@@ -119,6 +123,7 @@ unions):
 - Keeps ordinary `list` / `dict` fields usable on `ConfigHandle` schemas.
 
 **Negative:**
+
 - A user whose schema embeds an unmodifiable third-party non-frozen `BaseModel` or dataclass cannot
   pass it directly to `ConfigHandle` without wrapping or copying it into a frozen schema. Accepted:
   if this proves a real pain point, an explicit opt-out can be added non-breakingly later.

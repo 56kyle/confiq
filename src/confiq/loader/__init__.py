@@ -1,4 +1,5 @@
 """Subpackage for parsing raw bytes into configuration mappings."""
+
 from __future__ import annotations
 
 from confiq.loader._json import JsonLoader

@@ -26,15 +26,15 @@ pip install confiq
 
 Install optional extras only for the integrations you use:
 
-| Extra | Adds |
-| --- | --- |
-| `yaml`, `toml`, `common` | YAML / TOML loaders (`common` installs both) |
-| `dotenv` | `DotenvSource` (`python-dotenv`) |
-| `click`, `typer`, `cli` | `ClickSource` / `TyperSource` (`cli` installs both) |
-| `reload` | `ConfigHandle` live reload (`blinker`) |
+| Extra                        | Adds                                                           |
+| ---------------------------- | -------------------------------------------------------------- |
+| `yaml`, `toml`, `common`     | YAML / TOML loaders (`common` installs both)                   |
+| `dotenv`                     | `DotenvSource` (`python-dotenv`)                               |
+| `click`, `typer`, `cli`      | `ClickSource` / `TyperSource` (`cli` installs both)            |
+| `reload`                     | `ConfigHandle` live reload (`blinker`)                         |
 | `remote`, `s3`, `gcs`, `adl` | Remote `FileSource` via `fsspec` and cloud filesystem backends |
-| `aws` | `AwsSecretsManagerSource` (`boto3`) |
-| `all` | All optional extras |
+| `aws`                        | `AwsSecretsManagerSource` (`boto3`)                            |
+| `all`                        | All optional extras                                            |
 
 Example:
 

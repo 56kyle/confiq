@@ -3,6 +3,7 @@ status: accepted
 date: 2026-07-15
 amends: "0040"
 ---
+
 # Remote `FileSource` Wired via fsspec
 
 ## Context and Problem Statement
@@ -37,7 +38,7 @@ decides is the concrete wiring, plus one correctness fact that forced a small st
 for the parse. Five concrete decisions:
 
 1. **Preserve the raw URI string.** On Windows, `str(Path("s3://bucket/key.json"))` mangles to
-   `s3:\bucket\key.json`, which breaks *both* fsspec and `Path.suffix` (and a query string leaks
+   `s3:\bucket\key.json`, which breaks _both_ fsspec and `Path.suffix` (and a query string leaks
    into `Path.suffix`). So `FileSource` keeps the unmangled original string (`self._raw`) for the
    fsspec call and derives the loader suffix from `PurePosixPath(urlsplit(uri).path).suffix`, not
    `self._path.suffix`. `_decode` gains an optional `suffix=` param so the local decode is
@@ -46,8 +47,7 @@ for the parse. Five concrete decisions:
    `f"file:{self._path}"`, and for a local `str` input it preserves the caller's spelling rather
    than normalizing separators — an error-message improvement, not a regression).
 
-2. **`storage_options` plumbing.** A keyword-only `storage_options: Mapping[str, Any] | None =
-   None` (the fsspec/pandas convention) is splatted into `fsspec.open` on the remote branch — the
+2. **`storage_options` plumbing.** A keyword-only `storage_options: Mapping[str, Any] | None = None` (the fsspec/pandas convention) is splatted into `fsspec.open` on the remote branch — the
    channel for credentials/region/endpoint kwargs. It applies only to remote URIs; passing it with
    a **local** path raises `ValueError` at construction rather than silently dropping it
    (refusal over degradation — a declared-but-unhonored option is the silent degradation this
@@ -56,7 +56,7 @@ for the parse. Five concrete decisions:
 3. **Proactive backend `import_optional` with a confiq-branded hint.** A small module-level
    `_REMOTE_BACKENDS` maps known schemes → (backend module, confiq extra) — `s3`/`s3a`→(s3fs,`s3`),
    `gs`/`gcs`→(gcsfs,`gcs`), `abfs`/`abfss`/`adl`/`az`→(adlfs,`adl`). `_read_remote` calls
-   `import_optional(module, extra=...)` *before* touching fsspec, so a missing backend raises the
+   `import_optional(module, extra=...)` _before_ touching fsspec, so a missing backend raises the
    `pip install confiq[X]` hint (raw `ImportError`, never wrapped). Other schemes fsspec supports
    natively (http/ftp/memory/file) are left to fsspec.
 
@@ -72,12 +72,14 @@ for the parse. Five concrete decisions:
 ### Consequences
 
 **Positive:**
+
 - Remote reads reuse the loader dispatch — a new format or backend stays "one small object."
 - Missing backends fail with the confiq-branded install hint; missing objects honor `required`;
   operational SDK errors are wrapped — the ADR 0040/0041 taxonomy holds for remote.
 - Testable today against fsspec's `memory://`/`file://` filesystems with no cloud SDK installed.
 
 **Negative:**
+
 - The `_REMOTE_BACKENDS` scheme→extra map is a small maintained table; a scheme confiq doesn't
   list falls back to fsspec's own (non-branded) error. Accepted — the table covers the declared
   extras and the fallback is still correct, just less on-brand.
@@ -88,7 +90,8 @@ for the parse. Five concrete decisions:
 ## Relationship to prior ADRs
 
 **Amends ADR 0040**: the `_read_remote` `NotImplementedError` deferral is now wired; the `required`
-+ `SourceNotFoundError` contract it defined extends to remote objects unchanged. Reaffirms
-ADR 0047 (still a `SyncSource`). Reuses ADR 0041's loader-raises/source-wraps split and ADR 0006's
-`import_optional` boundary. design_d §5.4 is updated to drop the `NotImplementedError` caveat.
-Cloud *secret* stores remain unbuilt (a separate stage); this ADR covers remote *files* only.
+
+- `SourceNotFoundError` contract it defined extends to remote objects unchanged. Reaffirms
+  ADR 0047 (still a `SyncSource`). Reuses ADR 0041's loader-raises/source-wraps split and ADR 0006's
+  `import_optional` boundary. design_d §5.4 is updated to drop the `NotImplementedError` caveat.
+  Cloud _secret_ stores remain unbuilt (a separate stage); this ADR covers remote _files_ only.

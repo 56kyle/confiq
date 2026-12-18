@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-06-07
 ---
+
 # `ErrorContext` Extracts the Shared Diagnostic Payload from Config Errors
 
 > Amended by [ADR 0029](0029-error-aggregation-multi-context.md): both error classes
@@ -94,6 +95,7 @@ The public API (`err.field_path`, `err.sources`) is unchanged.
 ### Consequences
 
 **Positive:**
+
 - The diagnostic payload evolves in one place. Adding provenance detail,
   secret-masking flags, or a structured representation requires one change
   to `ErrorContext`, not two changes to two error classes.
@@ -103,6 +105,7 @@ The public API (`err.field_path`, `err.sources`) is unchanged.
 - Forwarding properties ensure no existing call site breaks.
 
 **Negative:**
+
 - Error construction gains one indirection: `ErrorContext(field_path, sources)`
   is created inside `__init__`. For callers constructing errors directly, the
   signature is unchanged.

@@ -72,9 +72,7 @@ def build_explanation(
     merged snapshot.
     """
     if schema is None:
-        entries = tuple(
-            _schemaless_entry(path, snapshot) for path in sorted(snapshot.provenance)
-        )
+        entries = tuple(_schemaless_entry(path, snapshot) for path in sorted(snapshot.provenance))
         return Explanation(value=value, entries=entries)
 
     provenance_keys = set(snapshot.provenance)

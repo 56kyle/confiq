@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-06-05
 ---
+
 # First-Class Testing via a `pytest-confiq` Companion Plugin
 
 > Amended by [ADR 0028](0028-context-override-data-overlay-proxy-only.md):

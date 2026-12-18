@@ -2,12 +2,13 @@
 status: accepted
 date: 2026-12-15
 ---
+
 # Resolution Observability: `explain()` / `explain_async()` With Override Trails and Automatic Secret Masking
 
 ## Context and Problem Statement
 
 design_d §14.2 #4 left resolution observability open as a candidate feature, and ADR 0043 resolved
-only its *structural* half — retaining `ResolvedSnapshot` at the color-agnostic resolver seam so
+only its _structural_ half — retaining `ResolvedSnapshot` at the color-agnostic resolver seam so
 a future `explain()` would be a projection rather than a pipeline retrofit.
 
 Since ADR 0043, several foundational decisions leaned directly on success-path observability to
@@ -16,8 +17,8 @@ justify refusing heavier features:
 - **ADR 0036** removed `MergeMode.FILL`, citing provenance visibility as the diagnostic answer to
   source-order mistakes.
 - **ADR 0048** refused per-field source opt-out (Model 2) for foreign-key collisions, explicitly
-  stating that *"the foreign-key-collision hazard has a Model-1 answer: visibility (`explain()`), not
-  per-field walls."*
+  stating that _"the foreign-key-collision hazard has a Model-1 answer: visibility (`explain()`), not
+  per-field walls."_
 
 Until `explain()` ships, provenance surfaces only on failure (`ConfigValidationError` /
 `MissingConfigError`), leaving the library's central legibility promise incomplete on the success
@@ -133,6 +134,7 @@ class Explanation(Generic[T]):
 ### Consequences
 
 **Positive:**
+
 - Closes design_d §14.2 #4 and delivers the success-path observability that ADR 0036 and ADR 0048
   rely on.
 - Full override trails answer "why was my config file / lower layer ignored?" in one call.
@@ -142,6 +144,7 @@ class Explanation(Generic[T]):
 - Zero color drift: sync and async share both `_resolve_from_fetched` and `_build_explanation`.
 
 **Negative:**
+
 - `_merge.py` maintains a small shadowed-source list per leaf in addition to the winning source.
   Negligible cost for config-sized mappings.
 - Adds `explain`, `explain_async`, `Explanation`, and `FieldOrigin` to the public API surface.

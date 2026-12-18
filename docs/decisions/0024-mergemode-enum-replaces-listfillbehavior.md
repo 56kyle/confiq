@@ -3,6 +3,7 @@ status: superseded
 date: 2026-06-07
 superseded-by: "0036"
 ---
+
 # `MergeMode` StrEnum Replaces `ListFillBehavior` Literal
 
 > **Superseded by ADR 0036.** `MergeMode` (and the whole `mode`/`FILL` concept introduced here)
@@ -76,7 +77,7 @@ class MergeMode(enum.StrEnum):
 
 **Python 3.10 floor amendment (2026-06-12).** `enum.StrEnum` requires Python 3.11; on
 the project's 3.10 floor the implementation is a `(str, enum.Enum)` mixin. The mixin is
-*not* semantically identical: `str(member)` and f-string formatting yield
+_not_ semantically identical: `str(member)` and f-string formatting yield
 `"MergeMode.OVERRIDE"` for the mixin but `"override"` for `StrEnum`. The implementation
 therefore sets `__str__ = str.__str__` on the mixin to restore StrEnum-equivalent
 formatting:
@@ -98,6 +99,7 @@ All previous `mode: ListFillBehavior` annotations become `mode: MergeMode`.
 ### Consequences
 
 **Positive:**
+
 - `mode=MergeMode.OVERRIDE` is self-documenting and IDE-completable.
 - Exhaustive `match` on `MergeMode` is possible; a bare `Literal` offers no
   equivalent.
@@ -107,6 +109,7 @@ All previous `mode: ListFillBehavior` annotations become `mode: MergeMode`.
   types that do not warrant it.
 
 **Negative:**
+
 - Call sites that construct sources must import `MergeMode`. This is a one-
   time cost per file.
 - `ListFillBehavior` is a breaking rename. Since the project is pre-release

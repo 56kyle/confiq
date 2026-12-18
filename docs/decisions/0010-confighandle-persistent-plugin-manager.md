@@ -27,10 +27,12 @@ A new `_notify_reload()` function fires `confiq_on_reload` before dispatching su
 ## Consequences
 
 **Positive:**
+
 - `confiq_on_reload` now fires correctly on every reload, on the same daemon thread as subscriber notifications. The hookspec is no longer dead code.
 - User-registered plugins survive across reloads. `ConfigHandle.create(schema, sources=[...], plugins=[MyPlugin()])` behaves consistently between the initial load and all subsequent reloads.
 - Plugin manager construction cost is paid once at `create()` time, not on every reload.
 
 **Negative:**
+
 - `reload()` no longer calls the public `load()` function. This is an internal change with no public API impact, but it means the two code paths (public `load()` vs `ConfigHandle.reload()`) now diverge in their PM lifecycle. This is intentional and the reason for the extraction.
 - `ConfigHandle.__init__` now takes `pm` instead of `plugins`. Any code constructing `ConfigHandle` directly (bypassing `create()`) must be updated. `ConfigHandle.__init__` is not part of the public API.
