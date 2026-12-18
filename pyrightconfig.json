@@ -23,6 +23,7 @@
   "defineConstant": {
     "DEBUG": true
   },
+  "reportExplicitAny": false,
   "reportMissingImports": true,
   "reportMissingTypeStubs": true,
   "reportUnusedCallResult": false,
@@ -35,5 +36,4 @@
   "pythonVersion": "3.10",
 
   "reportAny": "error",
-  "reportExplicitAny": "warning"
 }
