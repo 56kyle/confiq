@@ -9,22 +9,17 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel
-
 from confiq import MemorySource
 from confiq import load
 from confiq.context import async_override
 from confiq.context import current_override
 from confiq.context import override
+from tests.helpers import SinglePort
 
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from typing import Any
-
-
-class SinglePort(BaseModel):
-    port: int
 
 
 def test_current_override_is_none_outside_any_scope() -> None:

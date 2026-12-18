@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
 from typing import Annotated
 
 import pytest
@@ -20,16 +19,9 @@ from confiq._schemaless import SchemalessConfig
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
 from confiq.exceptions import MissingConfigError
-
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
-    from typing import Any
-
-
-class DbConfig(BaseModel):
-    host: str
-    port: int
+from tests.helpers import AsyncMemorySource
+from tests.helpers import DbConfig
+from tests.helpers import SinglePort
 
 
 class NestedAppConfig(BaseModel):
@@ -39,10 +31,6 @@ class NestedAppConfig(BaseModel):
 
 class DbWrapper(BaseModel):
     db: DbConfig
-
-
-class SinglePort(BaseModel):
-    port: int
 
 
 class TwoInts(BaseModel):
@@ -93,17 +81,6 @@ class SecretModelValidatorSchema(BaseModel):
 
 class EnvAliasSchema(BaseModel):
     url: str
-
-
-class _AsyncOnlySource:
-    """Fake async-only source (implements fetch_async but not fetch)."""
-
-    def __init__(self, name: str = "async-only", profile: str | None = None) -> None:
-        self.name: str = name
-        self.profile: str | None = profile
-
-    async def fetch_async(self) -> Mapping[str, Any]:
-        return {}
 
 
 def test_resolve_with_single_source_returns_validated_instance() -> None:
@@ -281,7 +258,7 @@ def test_resolve_with_env_alias_populates_field_from_named_var(monkeypatch: pyte
 
 def test_resolve_with_async_only_source_refuses_pointing_to_load_async() -> None:
     with pytest.raises(ConfiqError) as exc_info:
-        resolve(SinglePort, [_AsyncOnlySource(name="vault")])  # pyright: ignore[reportArgumentType]  # async-only source deliberately violates the SyncSource contract to exercise the guard
+        resolve(SinglePort, [AsyncMemorySource(name="vault")])  # pyright: ignore[reportArgumentType]  # async-only source deliberately violates the SyncSource contract to exercise the guard
 
     message = str(exc_info.value)
     assert "vault" in message

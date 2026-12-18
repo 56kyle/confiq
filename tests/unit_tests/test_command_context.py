@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
 from typing import Annotated
 
 import pytest
@@ -12,45 +11,8 @@ from confiq.source._command_context import _callback_binds
 from confiq.source._command_context import _config_bind_in
 from confiq.source._command_context import capture_bindings
 from confiq.source._source import RawBinding
-
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-    from collections.abc import Mapping
-    from collections.abc import Sequence
-
-
-class _Param:
-    def __init__(self, name: str | None) -> None:
-        self.name: str | None = name
-
-
-class _ParamSource:
-    def __init__(self, name: str) -> None:
-        self.name: str = name
-
-
-class _Command:
-    def __init__(self, params: Sequence[_Param], callback: Callable[..., object] | None = None) -> None:
-        self.params: Sequence[_Param] = params
-        self.callback: Callable[..., object] | None = callback
-
-
-class _Context:
-    def __init__(
-        self,
-        params: Mapping[str, object],
-        sources: Mapping[str, str | None],
-        callback: Callable[..., object] | None = None,
-        extra_params: Sequence[_Param] = (),
-    ) -> None:
-        self.params: Mapping[str, object] = params
-        self._sources: Mapping[str, str | None] = sources
-        self.command: _Command = _Command([_Param(name) for name in params] + list(extra_params), callback=callback)
-
-    def get_parameter_source(self, name: str) -> _ParamSource | None:
-        source_name = self._sources.get(name)
-        return None if source_name is None else _ParamSource(source_name)
+from tests.helpers import FakeCommandContext
+from tests.helpers import FakeParam
 
 
 @pytest.mark.parametrize(
@@ -92,11 +54,11 @@ def test_capture_bindings_skips_defaults_and_unnamed_params_and_attaches_markers
     def _cb(db_port: Annotated[str, ConfigBind("database.port")], host: str) -> None:
         del db_port, host
 
-    ctx = _Context(
+    ctx = FakeCommandContext(
         params={"db_port": "8080", "host": "cli-host", "defaulted": "d", "unset": None},
         sources={"db_port": "COMMANDLINE", "host": "ENVIRONMENT", "defaulted": "DEFAULT", "unset": None},
         callback=_cb,
-        extra_params=[_Param(None)],
+        extra_params=[FakeParam(None)],
     )
 
     assert capture_bindings(ctx) == (

@@ -25,11 +25,10 @@ from confiq import explain_async
 from confiq._explain import SECRET_MASK
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
+from tests.helpers import AsyncMemorySource
 
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-    from typing import Any
     from typing import ClassVar
 
 
@@ -66,23 +65,6 @@ class _TdSettings(typing_extensions.TypedDict):
     host: str
     password: SecretStr
     optional_note: typing_extensions.NotRequired[str]
-
-
-class _AsyncSource:
-    def __init__(self, data: Mapping[str, Any], name: str = "async-src") -> None:
-        self._data: Mapping[str, object] = data
-        self._name: str = name
-
-    @property
-    def name(self) -> str:
-        return self._name
-
-    @property
-    def profile(self) -> str | None:
-        return None
-
-    async def fetch_async(self) -> Mapping[str, Any]:
-        return dict(self._data)
 
 
 def test_explain_records_winner_shadowed_trail_defaults_and_masks_secrets() -> None:
@@ -242,7 +224,7 @@ def test_explain_schemaless_with_env_aliases_returns_merged_entries(monkeypatch:
 
 def test_explain_rejects_async_only_source_pointing_to_explain_async() -> None:
     with pytest.raises(ConfiqError) as exc_info:
-        explain(_Db, [_AsyncSource({"host": "async-host"}, name="vault")])  # pyright: ignore[reportCallIssue, reportArgumentType]  # exercising sync rejection guard
+        explain(_Db, [AsyncMemorySource({"host": "async-host"}, name="vault")])  # pyright: ignore[reportCallIssue, reportArgumentType]  # exercising sync rejection guard
 
     message = str(exc_info.value)
     assert "vault" in message
@@ -251,7 +233,7 @@ def test_explain_rejects_async_only_source_pointing_to_explain_async() -> None:
 
 def test_explain_async_resolves_mixed_sync_and_async_sources() -> None:
     low = MemorySource({"db": {"host": "sync-host"}}, name="file:base.toml")
-    high = _AsyncSource({"db": {"host": "async-host", "password": "async-secret"}}, name="vault")
+    high = AsyncMemorySource({"db": {"host": "async-host", "password": "async-secret"}}, name="vault")
 
     result = asyncio.run(explain_async(_Settings, [low, high]))
 

@@ -7,7 +7,6 @@ schemaless, profile threading, the spec_with splice, and error taxonomy preserva
 from __future__ import annotations
 
 import pytest
-from pydantic import BaseModel
 
 from confiq import MemorySource
 from confiq import ResolutionSpec
@@ -15,15 +14,8 @@ from confiq import SchemalessConfig
 from confiq import load
 from confiq import spec_with
 from confiq.exceptions import ConfigValidationError
-
-
-class DbConfig(BaseModel):
-    host: str
-    port: int
-
-
-class SinglePort(BaseModel):
-    port: int
+from tests.helpers import DbConfig
+from tests.helpers import SinglePort
 
 
 def test_load_convenience_and_spec_forms_produce_identical_instances() -> None:

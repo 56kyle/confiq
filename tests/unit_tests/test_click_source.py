@@ -17,11 +17,10 @@ from confiq.source._typer import TyperSource
 from confiq.source._typer import _context_from
 from confiq.source._typer import _ContextOutcome
 from confiq.source._typer import _current_typer_context
+from tests.helpers import FakeCommandContext
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-    from collections.abc import Mapping
     from collections.abc import Sequence
 
     from confiq.source._command_context import CommandContext
@@ -37,40 +36,6 @@ _COMMAND_NAME = "cmd"
 _OPTION_FLAG = "--db-port"
 _OPTION_NAME = "db_port"
 _OPTION_VALUE = "8080"
-_EXPLICIT_PARAMETER_SOURCE = "COMMANDLINE"
-
-
-class _DuckParam:
-    """A minimal real parameter satisfying the private capture surface."""
-
-    def __init__(self, name: str) -> None:
-        self.name: str = name
-
-
-class _DuckParameterSource:
-    """A minimal real parameter-source carrying only the enum member's name."""
-
-    def __init__(self, name: str) -> None:
-        self.name: str = name
-
-
-class _DuckCommand:
-    """A minimal real command exposing its parameters and a null callback."""
-
-    def __init__(self, params: Sequence[_DuckParam]) -> None:
-        self.params: Sequence[_DuckParam] = params
-        self.callback: Callable[..., object] | None = None
-
-
-class _DuckContext:
-    """A minimal real object satisfying CommandContext, for pinning context= without a live command."""
-
-    def __init__(self, params: Mapping[str, object]) -> None:
-        self.params: Mapping[str, object] = params
-        self.command: _DuckCommand = _DuckCommand([_DuckParam(name) for name in params])
-
-    def get_parameter_source(self, name: str) -> _DuckParameterSource | None:  # noqa: ARG002
-        return _DuckParameterSource(_EXPLICIT_PARAMETER_SOURCE)
 
 
 class _FallbackTyperSource(TyperSource):
@@ -205,7 +170,7 @@ def test_click_source_with_explicit_context_matches_ambient_acquisition() -> Non
 
 
 def test_click_source_with_explicit_context_works_outside_any_active_command() -> None:
-    context = _DuckContext(params={_OPTION_NAME: _OPTION_VALUE})
+    context = FakeCommandContext(params={_OPTION_NAME: _OPTION_VALUE})
 
     source = ClickSource(context=context)
 
@@ -213,7 +178,7 @@ def test_click_source_with_explicit_context_works_outside_any_active_command() -
 
 
 def test_typer_source_with_explicit_context_works_outside_any_active_command() -> None:
-    context = _DuckContext(params={_OPTION_NAME: _OPTION_VALUE})
+    context = FakeCommandContext(params={_OPTION_NAME: _OPTION_VALUE})
 
     source = TyperSource(context=context)
 
