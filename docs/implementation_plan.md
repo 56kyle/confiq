@@ -2,12 +2,13 @@
 
 ## Current State
 
-`confiq` is implemented through **Stage 10a**, plus the post-Stage-10a architectural hardening pass (ADRs `0055`–`0058`) and a repository-wide code-quality and public API naming pass.
+`confiq` is implemented through **Stage 10a**, plus the architectural hardening and core testing
+ergonomics pass (ADRs `0055`–`0059`) and a repository-wide code-quality and public API naming pass.
 
 - **Specification:** [`design.md`](design.md)
-- **ADRs:** [`decisions/`](decisions/) (`0001`–`0058`)
+- **ADRs:** [`decisions/`](decisions/) (`0001`–`0059`)
 - **Branch:** `feature/implementation-attempt`
-- **Verification baseline:** `394 passed, 2 skipped` (`pytest tests/unit_tests tests/integration_tests --no-cov`), `ruff check src tests` (0 errors), `basedpyright` (0 errors).
+- **Verification baseline:** `420 passed, 2 skipped` (`pytest tests/unit_tests tests/integration_tests --no-cov`), `ruff check src tests` (0 errors), `basedpyright` (0 errors).
 
 ### Core Architectural Invariants
 
@@ -72,14 +73,14 @@
 - **Resolution observability (ADR `0056`):** added `explain()`, `explain_async()`, `Explanation[T]`, and `FieldOrigin` with shadowed override trails.
 - **Handle async construction and recursive frozen check (ADR `0057`):** added `ConfigHandle.create_async()` and recursive nested-schema frozenness enforcement.
 - **CLI decoupling (ADR `0058`):** decoupled `ClickSource` and `TyperSource` over `_command_context.py` and retired `options_from()`.
-- **Code-quality and public API naming pass:** unified schema traversal with cycle protection, refactored `_MergeState` / `_BoundState` / `_resolve.py` / `FileSource`, renamed `PluginList` → `Plugins`, removed `BaseSource`, renamed `ConfigHandle.on_reload(subscriber)`, and cleared all Ruff warnings.
+- **Core testing ergonomics (ADR `0059`):** added `ResolutionSpec.with_sources()`, simplified `LazyConfig` to accept a spec or `(schema, sources)` directly with `bind(*extra_sources)` / `bind_spec()` / `bind_value()` / `bound_to()`, added thread-safe `MutableMemorySource`, and deferred `pytest-confiq`.
+- **Code-quality, public API naming, and test-suite cleanup:** unified schema traversal with cycle protection, refactored `_MergeState` / `_BoundState` / `_resolve.py` / `FileSource`, renamed `PluginList` → `Plugins`, removed `BaseSource`, renamed `ConfigHandle.on_reload(subscriber)`, cleared all Ruff warnings, consolidated duplicated test schemas/doubles into `tests/helpers.py`, and dogfooded `MutableMemorySource` across `test_handle.py`.
 
 ## Remaining Work
 
-### Stage 11 — `pytest-confiq` companion plugin (NEXT)
+### Stage 11 — `pytest-confiq` companion plugin (DEFERRED, ADR `0059`)
 
-- **Scope:** design and implement the `pytest-confiq` testing plugin over `MemorySource`, `spec_with`, `context.override`, and `LazyConfig.reset()` (`design.md` §11, ADR `0016`, `0028`).
-- **Design gate:** confirm package layout (in-tree module vs. separate package), `pytest11` entry point in `pyproject.toml`, `[test]` extra, autouse isolation boundaries, and fixture ergonomics now that `confiq`'s core API has solidified.
+- Deferred indefinitely until real-world application usage demonstrates repeated pytest-specific boilerplate that core primitives (`LazyConfig.bound_to()`, `MutableMemorySource`, `spec_with()`, `ResolutionSpec.with_sources()`) do not cleanly cover.
 
 ### Stage 10b+ — Additional Cloud Secret/Parameter Sources (DEFERRED)
 

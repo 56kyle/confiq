@@ -19,7 +19,8 @@ Sources are evaluated in list order. Later sources override earlier sources at e
 
 Built-in sources:
 
-- `MemorySource(data)` — in-memory mapping for defaults, overrides, and tests.
+- `MemorySource(data)` — immutable in-memory mapping for defaults, overrides, and tests.
+- `MutableMemorySource(data=None)` — thread-safe mutable in-memory mapping (`replace`, deep-merging `update`, `clear`) for dynamic overrides and `ConfigHandle` reload tests.
 - `FileSource(path, *, loader=None, required=True, profile=None, storage_options=None)` — local files via `pathlib` (JSON built in; TOML/YAML via `[toml]`/`[yaml]`) or remote URIs via `fsspec` (`[remote]`, `[s3]`, `[gcs]`, `[adl]`).
 - `EnvSource(prefix, delimiter="__", *, aliases=None, profile=None)` — maps `PREFIX__SECTION__FIELD` environment variables to nested paths.
 - `DotenvSource(path=".env", *, aliases=None, required=False, profile=None)` — reads `.env` files (`[dotenv]`) with the same nesting and alias rules.
@@ -107,15 +108,19 @@ test_spec = spec_with(spec, {"port": 9000})
 Applications that prefer a module-level `config` name while still binding CLI arguments in an entry point can use `LazyConfig`:
 
 ```python
-from confiq import LazyConfig, ResolutionSpec, context
+from confiq import ClickSource, EnvSource, FileSource, LazyConfig, context
 
-config_handle = LazyConfig(lambda *, cli=None: ResolutionSpec(Settings, sources=[...]))
+config_handle = LazyConfig(
+    Settings,
+    sources=[FileSource("config.toml", required=False), EnvSource("APP")],
+)
 config = config_handle.value  # proxy typed as Settings
 
 # In the application entry point:
-config_handle.bind(cli=ClickSource())
+config_handle.bind(ClickSource())
 
-# In tests or scoped blocks:
-with context.override({"port": 9999}):
-    assert config.port == 9999
+# In tests (zero mocking, restores prior state on exit):
+with config_handle.bound_to(Settings(host="test-host", port=8080)):
+    with context.override({"port": 9999}):
+        assert config.port == 9999
 ```

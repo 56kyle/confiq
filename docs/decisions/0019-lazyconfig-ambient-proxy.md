@@ -5,11 +5,12 @@ date: 2026-06-06
 
 # LazyConfig: Opt-In Lazy Ambient Proxy
 
-> Amended by [ADR 0031](0031-lazyconfig-snapshot-overlay.md): the proxy's
-> override-awareness is specified as a _snapshot overlay_ — an active
-> `context.override()` mapping is deep-merged over the bound base and validated into a
-> fresh cached `T`, so nested access (`config.database.host`) sees overrides and every
-> read stays typed. First-hop attribute substitution is rejected.
+> Amended by [ADR 0031](0031-lazyconfig-snapshot-overlay.md) and
+> [ADR 0059](0059-core-testing-ergonomics-and-defer-pytest-confiq.md): ADR 0031 specifies the
+> proxy's override-awareness as a validated _snapshot overlay_. ADR 0059 replaces the
+> `spec_builder` callback constructor with direct `ResolutionSpec` / `(schema, sources)`
+> construction and adds `bind(*extra_sources)`, `bind_spec()`, `bind_value()`, and the scoped
+> `bound_to()` context manager for mock-free testing.
 
 ## Context and Problem Statement
 

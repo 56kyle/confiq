@@ -317,7 +317,8 @@ class Loader(Protocol):
 | `EnvSource(prefix=..., delimiter="__", *, aliases=...)`               | environment variables                        | core (stdlib)                                                                                                                             |
 | `DotenvSource(path=".env", *, aliases=..., required=False)`           | `.env` files                                 | `[dotenv]` (python-dotenv)                                                                                                                |
 | `FileSource(path, loader=..., *, required=True, storage_options=...)` | local + remote files                         | core for local I/O; `[remote]` (fsspec) for remote URIs — per-backend extras `[s3]`, `[gcs]`, `[adl]` pull the matching fsspec filesystem |
-| `MemorySource(mapping)`                                               | in-process data; the testing workhorse       | core                                                                                                                                      |
+| `MemorySource(mapping)`                                               | immutable in-process data; testing & overrides | core                                                                                                                                      |
+| `MutableMemorySource(mapping=None)`                                   | thread-safe mutable in-process source (ADR 0059) | core                                                                                                                                    |
 | `ClickSource` / `TyperSource`                                         | consume an existing Click/Typer command      | `[click]` / `[typer]` — `[cli]` installs both (ADR 0054)                                                                                  |
 | `ArgparseSource`                                                      | consume an argparse namespace                | core (argparse is stdlib)                                                                                                                 |
 | `AwsSecretsManagerSource(secret_id, ...)`                             | AWS Secrets Manager                          | `[aws]` (boto3)                                                                                                                           |
@@ -496,6 +497,7 @@ class ResolutionSpec(Generic[T]):
     sources: Sequence[Source]
     profile: str | None = None
     plugins: Plugins = ()                        # custom sources / adapters / transforms
+    def with_sources(self, *extra_sources: Source) -> ResolutionSpec[T]: ...  # append sources at highest precedence (ADR 0059)
 ```
 
 `load()` (§7.2) and `ConfigHandle` (§8) both take a spec, so they cannot drift: a handle is
@@ -673,25 +675,36 @@ so nothing is returned as a tuple:
 
 ```python
 class LazyConfig(Generic[T]):
-    def __init__(self, spec_builder: Callable[..., ResolutionSpec[T]]) -> None: ...
+    @overload
+    def __init__(self, spec: ResolutionSpec[T], /) -> None: ...
+    @overload
+    def __init__(self, schema: type[T], sources: Sequence[SyncCapable], *,
+                 profile: str | None = None, plugins: Plugins = ()) -> None: ...
+
     @property
-    def value(self) -> T: ...                                  # the proxy, typed as the schema
-    def bind(self, *, cli: SyncCapable | None = None) -> None: ...  # resolve the base value once
-    def reset(self) -> None: ...                               # clear it (used by pytest-confiq, §11.3)
+    def value(self) -> T: ...                                          # the proxy, typed as the schema
+    def bind(self, *extra_sources: SyncCapable) -> None: ...           # resolve base spec + runtime sources
+    def bind_spec(self, spec: ResolutionSpec[T]) -> None: ...          # resolve an explicit one-off spec
+    def bind_value(self, value: T) -> None: ...                        # bind directly to a value (no I/O)
+    def bound_to(self, target: T | ResolutionSpec[T]) -> ContextManager[None]: ...  # scoped bind + restore
+    def reset(self) -> None: ...                                       # clear bound state
     @property
     def bound(self) -> bool: ...
 ```
 
-`bind`/`reset`/`bound` live on the handle, not on the proxy, on purpose: `value` forwards every
+`bind`/`bind_spec`/`bind_value`/`bound_to`/`reset`/`bound` live on the handle, not on the proxy, on purpose: `value` forwards every
 attribute to the wrapped config, so a `bind` method on _it_ would shadow a schema field named
-`bind` (a plausible field). Putting control on the handle keeps a clean, well-named `bind` with
+`bind` (a plausible field). Putting control on the handle keeps a clean, well-named surface with
 no shadowing and no invented dunder.
 
 ```python
 # myapp/config.py
-from confiq import LazyConfig
+from confiq import EnvSource, FileSource, LazyConfig
 
-config_handle = LazyConfig(settings_spec)   # the lazy handle; bind it in the entry point
+config_handle = LazyConfig(
+    Settings,
+    sources=[FileSource("config.toml", required=False), EnvSource("MYAPP")],
+)
 config = config_handle.value                # the proxy, typed Settings, for everyday imports
 ```
 
@@ -701,7 +714,7 @@ from myapp.config import config_handle
 
 @app.callback()
 def _bootstrap(database_host: Annotated[str | None, typer.Option()] = None):
-    config_handle.bind(cli=TyperSource())   # resolve the base once, post-parse (§10.5)
+    config_handle.bind(TyperSource())       # append CLI source and resolve once, post-parse (§10.5)
 ```
 
 ```python
@@ -710,11 +723,11 @@ from myapp.config import config
 host = config.database.host                 # type-checked at use sites; CLI-aware after binding
 ```
 
-`LazyConfig` takes the same spec-builder the rest of the app uses
-(`settings_spec(*, cli=...) -> ResolutionSpec[T]`) and is generic in `T`, so `value` — and the
-re-exported `config` — is typed as the schema with no manual `cast`. `config_handle.value`
-returns the same stable proxy on every call; you grab it once, import it everywhere, and
-binding/override changes happen inside it.
+`LazyConfig` accepts a `ResolutionSpec[T]` or `(schema, sources, *, profile, plugins)` directly
+(mirroring `load()` — no `build_spec` wrapper function required) and refuses `schema=None` and
+`TypedDict` upfront with `SchemaError` (ADR 0059). Because it is generic in `T`, `value` — and the re-exported `config`
+— is typed as the schema with no manual `cast`. `config_handle.value` returns the same stable proxy
+on every call; you grab it once, import it everywhere, and binding/override changes happen inside it.
 
 **Resolution is override-aware, not cache-only.** On each access the proxy first checks the
 active `context.override()` ContextVar (§11); if an override is in scope it overlays it,
@@ -910,7 +923,7 @@ from .config import config_handle, config   # handle for bootstrap; config (prox
 
 @app.callback()
 def _bootstrap(database_host: Annotated[str | None, typer.Option()] = None):   # global config flags
-    config_handle.bind(cli=TyperSource())   # resolve the proxy's base once, post-parse
+    config_handle.bind(TyperSource())        # resolve the proxy's base once, post-parse
 
 @app.command()
 def serve():
@@ -932,61 +945,43 @@ the bind at command-invocation time instead.)
 A first-class goal, not a consequence. Because configuration is a plain value with no global
 identity, a test constructs the value it wants instead of mutating and restoring shared state.
 
-### 11.2 Primitives and fixtures
+### 11.2 Core testing primitives (and deferring `pytest-confiq`)
 
-The core provides the primitives the testing story rests on: `MemorySource` (in-process
-data), `context.override(data)` (a `ContextVar`-based scoped **data overlay**, async-safe,
-read only by the `LazyConfig` proxy — `load()` never consults it, staying a pure function
-of its arguments), and `spec_with(spec, overrides)` (a pure helper returning a new
-`ResolutionSpec` with a `MemorySource(overrides)` appended at highest precedence — the
-"splice one key" operation as explicit data flow). A `pytest-confiq` plugin — modeled on
-Rust Figment's `Jail` — delivers the fixtures:
+The core provides the testing primitives directly, with no pytest dependency (ADR 0028, 0059):
 
-- a `config` fixture that builds from a `MemorySource` base, overridable per test and per
-  parametrization;
-- an autouse isolation fixture that scrubs `os.environ` and chdirs to a tmp path,
-  Jail-style, so no environment or file source finds anything unless a test adds data
-  explicitly — what `monkeypatch` otherwise forces you to do by hand. Isolation works on
-  the _inputs_ (the environment itself), never by intercepting `load()`;
-- layering helpers (sugar over `spec_with`) so a test can say "the production sources, but
-  with this one value overridden" without rebuilding the stack;
-- async support via `context.override()`, giving per-task config isolation in async tests
-  of proxy-reading code.
+- **`MemorySource(mapping)`** — immutable in-process source for static test data and overrides.
+- **`MutableMemorySource(mapping=None)`** — thread-safe mutable in-process source with `replace()`,
+  deep-merging `update()`, and `clear()`, enabling zero-mocking tests of `ConfigHandle.reload()` and
+  reload subscribers.
+- **`spec.with_sources(*extra_sources)`** and **`spec_with(spec, overrides)`** — pure helpers for
+  appending runtime sources or highest-precedence overrides to a `ResolutionSpec`.
+- **`context.override(data)`** / **`context.async_override(data)`** — `ContextVar`-based scoped data
+  overlay, async-safe, read only by the `LazyConfig` proxy (`load()` never consults it).
 
-Two requirements fall back onto the core so the plugin stays thin: `MemorySource` and
-`override()` must be ergonomic, and `spec_with` must make splicing or overriding a single
-key in an existing source list one call. (ADR 0028, amending ADR 0016.)
+An earlier plan for a separate `pytest-confiq` companion plugin (ADR 0016) was **deferred** in
+ADR 0059: autouse `os.environ`/`cwd` mutation fights confiq's explicitness ethos, an untyped
+`config: Any` fixture loses static type safety, and putting `bound_to()` / `MutableMemorySource`
+directly in core removes the primary reasons a plugin existed. Users writing end-to-end CLI or
+file/env tests isolate inputs explicitly with pytest's built-in `tmp_path` and `monkeypatch`.
 
 ### 11.3 Testing code that uses `LazyConfig`
 
-`LazyConfig` (§8.4) reintroduces a process-global value — the situation that makes
-`pytest-django` necessary — so code that reads the ambient `config` needs lifecycle handling in
-tests. Two design choices make this nearly free rather than a second isolation system:
+`LazyConfig` (§8.4) reintroduces a module-level ambient object, so code that reads `config` needs
+explicit lifecycle binding in tests. Two core mechanisms keep those tests free of mocking
+(ADR 0031, 0059):
 
-- **The proxy is override-aware.** Because each access consults the active `context.override()`
-  ContextVar before its bound base, the _existing_ `config` fixture and autouse reset (§11.2)
-  flow straight through the proxy. A test sets `context.override({...})`; code-under-test doing
-  `from myapp.config import config; config.x` sees the overridden value; the autouse reset
-  clears it afterward. No proxy-specific set/reset machinery is required beyond the binder
-  (below).
-- **Unbound by default between tests.** The app callback that calls `config_handle.bind(...)`
-  does not run under pytest, so the proxy is left _unbound_; an accidental read of ambient
-  `config` in a test that did not establish one raises a clear "not bound" error rather than
-  leaking a stale value or a production default. `pytest-confiq`'s autouse fixture calls the
-  `LazyConfig` handle's `reset()` between tests to guarantee this; tests that want ambient config
-  establish it via the `config` fixture / `context.override()` (or, when they need a concrete
-  bound base, `config_handle.bind(...)` with a `MemorySource` standing in for the CLI layer).
-
-The honest asterisk: testing `LazyConfig`-based code is still _less_ trivial than the
-value/accessor path — you establish ambient config through a fixture and rely on autouse
-isolation, rather than simply passing a value in. That is the inherent cost of ambient access,
-with a real upside: you can test code that reads the global _without_ refactoring it to accept a
-config parameter (the reason `pytest-django` exists). Non-proxy users are unaffected — their
-testing is §11.1–§11.2 with no proxy surface.
-
-(Had the proxy been cache-only instead of override-aware, `pytest-confiq` would have needed its
-own `set`/`reset` fixtures and a second autouse reset distinct from the override path; the
-override-aware design in §8.4 is what avoids that fork.)
+- **Scoped test binding via `bound_to()`.** `with config_handle.bound_to(test_settings):` binds
+  the handle directly to an already-constructed `Settings(...)` value (or a test `ResolutionSpec`)
+  without touching production sources, and restores the prior bound state on exit. A user can bind
+  per test or write a 5-line fixture in `conftest.py` that binds a default test `Settings` for the
+  suite.
+- **Override-aware reads via `context.override()`.** Once a test base is bound, individual tests
+  (including async tests via `context.async_override()`) can override specific fields cleanly:
+  `with context.override({"dry_run": True}):` deep-merges over the bound base and validates through
+  the schema adapter, reverting automatically when the block exits.
+- **Unbound by default.** Because `bind()` does not run automatically in tests, an accidental read
+  of ambient `config` without binding raises a clear `AttributeError` rather than leaking a
+  production default. Non-proxy users are unaffected — their testing is §11.1 with plain values.
 
 ---
 

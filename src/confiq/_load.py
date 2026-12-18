@@ -49,6 +49,12 @@ class ResolutionSpec(Generic[T]):
         """Store sources as a tuple so a frozen spec cannot be mutated through a shared list."""
         object.__setattr__(self, "sources", tuple(self.sources))
 
+    def with_sources(self, *extra_sources: Source) -> ResolutionSpec[T]:
+        """Return a new spec with *extra_sources* appended at highest precedence (ADR 0059)."""
+        if not extra_sources:
+            return self
+        return replace(self, sources=(*self.sources, *extra_sources))
+
     @classmethod
     def schemaless(
         cls,
@@ -72,10 +78,9 @@ def spec_with(spec: ResolutionSpec[T], overrides: Mapping[str, Any]) -> Resoluti
     """Return a new spec with a MemorySource(overrides) appended at highest precedence.
 
     The "splice one key into an existing source list" operation (design.md §11.2,
-    ADR 0028) as explicit data flow; pytest-confiq's layering helpers are sugar over
-    this.
+    ADR 0028) as explicit data flow.
     """
-    return replace(spec, sources=(*spec.sources, MemorySource(overrides, name=_SPEC_WITH_SOURCE_NAME)))
+    return spec.with_sources(MemorySource(overrides, name=_SPEC_WITH_SOURCE_NAME))
 
 
 @overload
@@ -110,7 +115,7 @@ def load(
     is an AsyncSource — use load_async() for mixed lists.  Propagates
     ConfigValidationError / MissingConfigError from resolve() on invalid or missing config.
     """
-    spec = _spec_from_args(schema, sources, profile, plugins)
+    spec = spec_from_args(schema, sources, profile, plugins)
     return resolve(
         spec.schema,
         cast("Sequence[SyncCapable]", spec.sources),
@@ -119,7 +124,7 @@ def load(
     )
 
 
-def _spec_from_args(
+def spec_from_args(
     schema: type[T] | ResolutionSpec[T] | None,
     sources: Sequence[Source] | None,
     profile: str | None,
@@ -176,7 +181,7 @@ async def load_async(
     async-only sources are accepted rather than rejected.  Propagates
     ConfigValidationError / MissingConfigError from resolve_async() on invalid or missing config.
     """
-    spec = _spec_from_args(schema, sources, profile, plugins)
+    spec = spec_from_args(schema, sources, profile, plugins)
     return await resolve_async(
         spec.schema,
         spec.sources,
@@ -215,7 +220,7 @@ def explain(
     Mirrors load() and returns a frozen Explanation[T] pairing the validated value with
     per-leaf origin, shadowed override trail, and automatic Secret* masking.
     """
-    spec = _spec_from_args(schema, sources, profile, plugins)
+    spec = spec_from_args(schema, sources, profile, plugins)
     return resolve_with_explanation(
         spec.schema,
         cast("Sequence[SyncCapable]", spec.sources),
@@ -254,7 +259,7 @@ async def explain_async(
     Mirrors load_async() and returns a frozen Explanation[T] pairing the validated value with
     per-leaf origin, shadowed override trail, and automatic Secret* masking.
     """
-    spec = _spec_from_args(schema, sources, profile, plugins)
+    spec = spec_from_args(schema, sources, profile, plugins)
     return await resolve_with_explanation_async(
         spec.schema,
         spec.sources,

@@ -39,6 +39,7 @@ from confiq.source._dotenv import DotenvSource
 from confiq.source._env import EnvSource
 from confiq.source._file import FileSource
 from confiq.source._memory import MemorySource
+from confiq.source._memory import MutableMemorySource
 from confiq.source._typer import TyperSource
 
 
@@ -65,6 +66,7 @@ __all__: list[str] = [
     "LazyConfig",
     "MemorySource",
     "MissingConfigError",
+    "MutableMemorySource",
     "Plugins",
     "Provenance",
     "ResolutionSpec",

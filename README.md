@@ -133,7 +133,7 @@ See [docs/usage.md](docs/usage.md) for schemas, CLI sources, custom parsers, `La
 
 - [Design Specification](docs/design.md) — full architecture, contracts, and non-goals
 - [Implementation Plan](docs/implementation_plan.md) — completed stages and remaining roadmap
-- [Architecture Decision Records](docs/decisions/) — rationale for design decisions (`0001`–`0058`)
+- [Architecture Decision Records](docs/decisions/) — rationale for design decisions (`0001`–`0059`)
 - [Usage Guide](docs/usage.md) — practical overview of the public API
 
 ## Contributing

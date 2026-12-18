@@ -1,9 +1,9 @@
-"""Integration tests pinning the Stage 8 ambient proxy (`confiq.LazyConfig` + `_LazyProxy`).
+"""Integration tests pinning the ambient proxy (`confiq.LazyConfig` + `_LazyProxy`).
 
-These drive real bind()/load() plus the context.override snapshot overlay (ADR 0031): a
-nested read under an override proves the merge is applied through the whole snapshot, not
-just the first hop. Async override paths run via asyncio.run inside sync tests, matching the
-repo convention (no pytest-asyncio).
+These drive real bind()/bind_spec()/bind_value()/bound_to() plus the context.override
+snapshot overlay (ADR 0031, 0059): a nested read under an override proves the merge is
+applied through the whole snapshot, not just the first hop. Async override paths run via
+asyncio.run inside sync tests, matching the repo convention (no pytest-asyncio).
 """
 
 from __future__ import annotations
@@ -12,33 +12,33 @@ import argparse
 import asyncio
 import copy
 import re
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import pytest
 from pydantic import BaseModel
 from pydantic import Secret
+from pydantic import SecretStr
+from typing_extensions import TypedDict
 
 from confiq import ArgparseSource
+from confiq import FileSource
 from confiq import LazyConfig
 from confiq import MemorySource
 from confiq import ResolutionSpec
 from confiq._lazy import _NOT_BOUND_MESSAGE
+from confiq._lazy import _UNSUPPORTED_SCHEMA_MESSAGE
 from confiq._lazy import _UnboundConfigError
 from confiq.context import async_override
 from confiq.context import override
 from confiq.exceptions import ConfigValidationError
+from confiq.exceptions import SchemaError
+from tests.helpers import DbConfig
 
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from typing import Any
-
-    from confiq.source._source import SyncCapable
-
-
-class DbConfig(BaseModel):
-    host: str
-    port: int
 
 
 class AppConfig(BaseModel):
@@ -52,21 +52,18 @@ _BASE_DATA: dict[str, Any] = {
 }
 
 
-def _base_spec(*, cli: SyncCapable | None = None) -> ResolutionSpec[AppConfig]:
-    sources: list[SyncCapable] = [MemorySource(_BASE_DATA)]
-    if cli is not None:
-        sources.append(cli)
-    return ResolutionSpec(AppConfig, sources)
+def _make_lazy() -> LazyConfig[AppConfig]:
+    return LazyConfig(AppConfig, [MemorySource(_BASE_DATA)])
 
 
 def _bound_lazy() -> LazyConfig[AppConfig]:
-    lazy: LazyConfig[AppConfig] = LazyConfig(_base_spec)
+    lazy = _make_lazy()
     lazy.bind()
     return lazy
 
 
 def test_value_returns_a_stable_proxy_that_does_not_raise_before_bind() -> None:
-    lazy: LazyConfig[AppConfig] = LazyConfig(_base_spec)
+    lazy = _make_lazy()
 
     first = lazy.value
     second = lazy.value
@@ -74,8 +71,54 @@ def test_value_returns_a_stable_proxy_that_does_not_raise_before_bind() -> None:
     assert first is second
 
 
+def test_constructor_accepts_resolution_spec_directly() -> None:
+    spec = ResolutionSpec(AppConfig, [MemorySource(_BASE_DATA)])
+    lazy = LazyConfig(spec)
+
+    lazy.bind()
+
+    assert lazy.value.database.host == "base-host"
+    assert lazy.value.name == "base-name"
+
+
+def test_constructor_refuses_schemaless_spec_upfront() -> None:
+    spec = ResolutionSpec.schemaless([MemorySource(_BASE_DATA)])
+
+    with pytest.raises(SchemaError, match=re.escape(_UNSUPPORTED_SCHEMA_MESSAGE)):
+        LazyConfig(spec)
+
+
+class _TypedDictConfig(TypedDict):
+    name: str
+
+
+def test_constructor_refuses_typed_dict_schema_upfront() -> None:
+    with pytest.raises(SchemaError, match=re.escape(_UNSUPPORTED_SCHEMA_MESSAGE)):
+        LazyConfig(_TypedDictConfig, [MemorySource({"name": "x"})])
+
+
+def test_constructor_forwards_profile_and_rejects_misuse() -> None:
+    lazy = LazyConfig(
+        AppConfig,
+        [
+            MemorySource(_BASE_DATA),
+            MemorySource({"name": "prod-name"}, profile="prod"),
+            MemorySource({"name": "dev-name"}, profile="dev"),
+        ],
+        profile="prod",
+    )
+    lazy.bind()
+    assert lazy.value.name == "prod-name"
+
+    spec = ResolutionSpec(AppConfig, [MemorySource(_BASE_DATA)])
+    with pytest.raises(TypeError):
+        LazyConfig(spec, [MemorySource(_BASE_DATA)])  # pyright: ignore[reportArgumentType]  # spec form takes spec alone
+    with pytest.raises(TypeError, match="sources"):
+        LazyConfig(AppConfig)  # pyright: ignore[reportArgumentType]  # convenience form requires sources
+
+
 def test_deref_before_bind_raises_the_not_bound_error() -> None:
-    lazy: LazyConfig[AppConfig] = LazyConfig(_base_spec)
+    lazy = _make_lazy()
     config = lazy.value
 
     with pytest.raises(_UnboundConfigError, match=re.escape(_NOT_BOUND_MESSAGE)) as exc_info:
@@ -155,18 +198,11 @@ def test_reset_clears_the_cache_and_reverts_to_not_bound() -> None:
 
 
 def test_failed_rebind_leaves_prior_bound_state_intact() -> None:
-    good_spec = ResolutionSpec(AppConfig, [MemorySource(_BASE_DATA)])
     bad_spec = ResolutionSpec(AppConfig, [MemorySource({"database": {"host": "x", "port": "nope"}, "name": "n"})])
-    specs = [good_spec, bad_spec]
-
-    def _switching_builder(*, cli: SyncCapable | None = None) -> ResolutionSpec[AppConfig]:
-        return specs.pop(0)
-
-    lazy: LazyConfig[AppConfig] = LazyConfig(_switching_builder)
-    lazy.bind()
+    lazy = _bound_lazy()
 
     with pytest.raises(ConfigValidationError):
-        lazy.bind()
+        lazy.bind_spec(bad_spec)
 
     assert lazy.bound is True
     assert lazy.value.database.host == "base-host"
@@ -184,7 +220,7 @@ def test_async_override_flows_through_the_proxy_identically() -> None:
 
 def test_probe_on_unbound_proxy_degrades_but_direct_read_still_raises() -> None:
     sentinel = object()
-    config = LazyConfig(_base_spec).value
+    config = _make_lazy().value
 
     assert hasattr(config, "anything") is False
     assert getattr(config, "anything", sentinel) is sentinel
@@ -210,7 +246,7 @@ def test_setattr_on_proxy_is_refused_and_leaves_the_bound_read_intact() -> None:
 
 def test_deepcopy_of_proxy_is_refused() -> None:
     bound = _bound_lazy().value
-    unbound = LazyConfig(_base_spec).value
+    unbound = _make_lazy().value
 
     with pytest.raises(TypeError, match="not copyable"):
         copy.deepcopy(bound)
@@ -220,7 +256,7 @@ def test_deepcopy_of_proxy_is_refused() -> None:
 
 def test_copy_of_proxy_is_refused() -> None:
     bound = _bound_lazy().value
-    unbound = LazyConfig(_base_spec).value
+    unbound = _make_lazy().value
 
     with pytest.raises(TypeError, match="not copyable"):
         copy.copy(bound)
@@ -228,20 +264,21 @@ def test_copy_of_proxy_is_refused() -> None:
         copy.copy(unbound)
 
 
-def test_bind_accepts_a_binding_source_cli() -> None:
+def test_bind_appends_extra_sources_at_highest_precedence() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--database-host", dest="database_host", default=argparse.SUPPRESS)
     namespace = parser.parse_args(["--database-host", "cli-host"])
 
-    lazy: LazyConfig[AppConfig] = LazyConfig(_base_spec)
-    lazy.bind(cli=ArgparseSource(namespace))
+    lazy = _make_lazy()
+    lazy.bind(MemorySource({"name": "override-name"}), ArgparseSource(namespace))
 
     assert lazy.value.database.host == "cli-host"
     assert lazy.value.database.port == 5432
+    assert lazy.value.name == "override-name"
 
 
 def test_deref_while_unbound_even_under_override_raises_not_bound_error() -> None:
-    config = LazyConfig(_base_spec).value
+    config = _make_lazy().value
 
     with override({"name": "overridden"}), pytest.raises(_UnboundConfigError, match=re.escape(_NOT_BOUND_MESSAGE)):
         _ = config.name
@@ -249,13 +286,62 @@ def test_deref_while_unbound_even_under_override_raises_not_bound_error() -> Non
 
 class _SecretAppConfig(BaseModel):
     pin: Secret[int]
+    api_key: SecretStr = SecretStr("initial-secret")
+    debug: bool = False
+
+
+def test_bind_value_bypasses_production_sources_and_supports_overrides() -> None:
+    lazy = LazyConfig(_SecretAppConfig, [FileSource("/nonexistent/required/prod.toml", required=True)])
+    test_value = _SecretAppConfig(pin=Secret(4242), api_key=SecretStr("test-secret"))
+
+    lazy.bind_value(test_value)
+
+    assert lazy.bound is True
+    assert lazy.value.pin.get_secret_value() == 4242
+    with override({"debug": True}):
+        assert lazy.value.debug is True
+        assert lazy.value.api_key.get_secret_value() == "test-secret"
+
+
+def test_bound_to_value_restores_prior_state_and_supports_nesting() -> None:
+    lazy = LazyConfig(AppConfig, [FileSource("/nonexistent/required/prod.toml", required=True)])
+    outer = AppConfig(database=DbConfig(host="outer-host", port=5432), name="outer")
+    inner = AppConfig(database=DbConfig(host="inner-host", port=5433), name="inner")
+
+    assert lazy.bound is False
+    with lazy.bound_to(outer):
+        assert lazy.value.name == "outer"
+        with lazy.bound_to(inner):
+            assert lazy.value.name == "inner"
+            assert lazy.value.database.port == 5433
+        assert lazy.value.name == "outer"
+    assert lazy.bound is False
+
+
+def test_bound_to_spec_restores_prior_state_after_exception() -> None:
+    lazy = _bound_lazy()
+    override_spec = ResolutionSpec(
+        AppConfig,
+        [MemorySource({"database": {"host": "spec-host", "port": 6432}, "name": "spec"})],
+    )
+    observed_host: str | None = None
+
+    def _fail_while_bound() -> None:
+        nonlocal observed_host
+        with lazy.bound_to(override_spec):
+            observed_host = lazy.value.database.host
+            raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        _fail_while_bound()
+
+    assert observed_host == "spec-host"
+    assert lazy.bound is True
+    assert lazy.value.database.host == "base-host"
 
 
 def test_invalid_override_on_secret_field_withholds_raw_original_error() -> None:
-    def _secret_spec(*, cli: SyncCapable | None = None) -> ResolutionSpec[_SecretAppConfig]:
-        return ResolutionSpec(_SecretAppConfig, [MemorySource({"pin": 1234})])
-
-    lazy: LazyConfig[_SecretAppConfig] = LazyConfig(_secret_spec)
+    lazy = LazyConfig(_SecretAppConfig, [MemorySource({"pin": 1234})])
     lazy.bind()
     bad_input = "not-an-int-value"
 
@@ -268,3 +354,87 @@ def test_invalid_override_on_secret_field_withholds_raw_original_error() -> None
     assert error.original is None
     assert error.__cause__ is None
     assert bad_input not in str(error)
+
+
+def test_bind_value_secret_schema_redacts_invalid_override_error() -> None:
+    lazy = LazyConfig(_SecretAppConfig, [FileSource("/nonexistent/required/prod.toml", required=True)])
+    lazy.bind_value(_SecretAppConfig(pin=Secret(1234)))
+    bad_input = "secret-bad-pin"
+
+    with override({"pin": bad_input}), pytest.raises(ConfigValidationError) as exc_info:
+        _ = lazy.value.pin
+
+    assert exc_info.value.original is None
+    assert exc_info.value.__cause__ is None
+    assert bad_input not in str(exc_info.value)
+
+
+class _OtherModel(BaseModel):
+    title: str
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    [
+        pytest.param(_OtherModel(title="wrong"), id="other-base-model"),
+        pytest.param({"database": {"host": "h", "port": 1}, "name": "n"}, id="plain-dict"),
+        pytest.param("not-a-model", id="primitive"),
+    ],
+)
+def test_bind_value_refuses_wrong_type_leaving_prior_state_intact(bad_value: object) -> None:
+    lazy = _bound_lazy()
+
+    with pytest.raises(TypeError, match="AppConfig"):
+        lazy.bind_value(bad_value)  # pyright: ignore[reportArgumentType]  # exercising runtime guard
+
+    assert lazy.bound is True
+    assert lazy.value.name == "base-name"
+
+
+def test_bind_spec_refuses_schemaless_and_mismatched_schema_leaving_prior_state_intact() -> None:
+    lazy = _bound_lazy()
+    schemaless_spec = ResolutionSpec.schemaless([MemorySource(_BASE_DATA)])
+    other_spec = ResolutionSpec(_OtherModel, [MemorySource({"title": "wrong"})])
+
+    with pytest.raises(SchemaError, match=re.escape(_UNSUPPORTED_SCHEMA_MESSAGE)):
+        lazy.bind_spec(schemaless_spec)  # pyright: ignore[reportArgumentType]  # exercising runtime guard
+    with pytest.raises(SchemaError, match="AppConfig"):
+        lazy.bind_spec(other_spec)  # pyright: ignore[reportArgumentType]  # exercising runtime guard
+
+    assert lazy.bound is True
+    assert lazy.value.name == "base-name"
+
+
+def test_bound_to_failed_spec_leaves_prior_bound_state_intact() -> None:
+    lazy = _bound_lazy()
+    bad_spec = ResolutionSpec(AppConfig, [MemorySource({"database": {"host": "x", "port": "nope"}, "name": "n"})])
+
+    with pytest.raises(ConfigValidationError), lazy.bound_to(bad_spec):
+        pass  # pragma: no cover
+
+    assert lazy.bound is True
+    assert lazy.value.database.host == "base-host"
+
+
+@dataclass(frozen=True)
+class _DataclassDb:
+    host: str
+    port: int
+
+
+@dataclass(frozen=True)
+class _DataclassApp:
+    database: _DataclassDb
+    name: str
+
+
+def test_lazy_config_supports_dataclass_schema_with_bind_value_and_override() -> None:
+    lazy = LazyConfig(_DataclassApp, [FileSource("/nonexistent/required/prod.toml", required=True)])
+    base = _DataclassApp(database=_DataclassDb(host="dc-host", port=5432), name="dc-app")
+
+    with lazy.bound_to(base):
+        assert lazy.value.database.host == "dc-host"
+        with override({"database": {"port": 6432}}):
+            assert lazy.value.database.host == "dc-host"
+            assert lazy.value.database.port == 6432
+    assert lazy.bound is False
