@@ -35,5 +35,5 @@
   "reportOptionalOperand": "warning",
   "pythonVersion": "3.10",
 
-  "reportAny": "error",
+  "reportAny": "error"
 }
