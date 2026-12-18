@@ -12,7 +12,7 @@ Typed Python configuration computed from an explicit, ordered list of sources.
 
 ---
 
-**[Documentation](https://confiq.readthedocs.io/)** | **[Design Specification](docs/design.md)** | **[ADRs](docs/decisions/)** | **[Issue Tracker](https://github.com/56kyle/confiq/issues)**
+**[Documentation](https://confiq.readthedocs.io/)** | **[Design Specification][design specification]** | **[ADRs][adrs]** | **[Issue Tracker](https://github.com/56kyle/confiq/issues)**
 
 ---
 
@@ -105,7 +105,7 @@ disconnect()
 
 For specs that contain async sources or run inside an event loop, construct the handle with `await ConfigHandle.create_async(spec)` and reload with `await handle.reload_async()`.
 
-See [docs/usage.md](docs/usage.md) for schemas, CLI sources, custom parsers, `LazyConfig`, and schemaless access, or [docs/design.md](docs/design.md) for the complete specification.
+See the [usage guide] for schemas, CLI sources, custom parsers, `LazyConfig`, and schemaless access, or the [design specification] for the complete specification.
 
 ## Development Setup
 
@@ -131,15 +131,25 @@ See [docs/usage.md](docs/usage.md) for schemas, CLI sources, custom parsers, `La
 
 ## Documentation and Project Status
 
-- [Design Specification](docs/design.md) — full architecture, contracts, and non-goals
-- [Implementation Plan](docs/implementation_plan.md) — completed stages and remaining roadmap
-- [Architecture Decision Records](docs/decisions/) — rationale for design decisions (`0001`–`0059`)
-- [Usage Guide](docs/usage.md) — practical overview of the public API
+- [Design Specification][design specification] — full architecture, contracts, and non-goals
+- [Implementation Plan][implementation plan] — completed stages and remaining roadmap
+- [Architecture Decision Records][adrs] — rationale for design decisions (`0001`–`0059`)
+- [Usage Guide][usage guide] — practical overview of the public API
 
 ## Contributing
 
-Report bugs or propose changes on the [issue tracker](https://github.com/56kyle/confiq/issues). Read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before opening a pull request.
+Report bugs or propose changes on the [issue tracker](https://github.com/56kyle/confiq/issues). Read the [contributor guide] and [code of conduct] before opening a pull request.
 
 ## License
 
-Distributed under the MIT license. See [LICENSE](LICENSE) for details.
+Distributed under the MIT license. See the [license] for details.
+
+<!-- github-links -->
+
+[design specification]: docs/design.md
+[implementation plan]: docs/implementation_plan.md
+[adrs]: docs/decisions/
+[usage guide]: docs/usage.md
+[contributor guide]: CONTRIBUTING.md
+[code of conduct]: CODE_OF_CONDUCT.md
+[license]: LICENSE

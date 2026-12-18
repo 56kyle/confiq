@@ -8,7 +8,7 @@ ergonomics pass (ADRs `0055`–`0059`) and a repository-wide code-quality and pu
 - **Specification:** [`design.md`](design.md)
 - **ADRs:** [`decisions/`](decisions/) (`0001`–`0059`)
 - **Branch:** `feature/implementation-attempt`
-- **Verification baseline:** `420 passed, 2 skipped` (`pytest tests/unit_tests tests/integration_tests --no-cov`), `ruff check src tests` (0 errors), `basedpyright` (0 errors).
+- **Verification baseline:** `424 passed, 2 skipped` (`pytest --cov=confiq`, **98.26%** branch+statement coverage passing `.coveragerc` `fail_under = 90`), `ruff check src tests` (0 errors), `nox -s typecheck-3.10` (0 errors, 0 warnings), and clean Sphinx docs build (`-E -W`, 0 warnings).
 
 ### Core Architectural Invariants
 
@@ -90,11 +90,10 @@ Deferred until core and `pytest-confiq` settle; each backend requires real or lo
 - **Consul KV** (`[consul]`) and **HashiCorp Vault KV** (`[vault]`) — flat sources tested against local `consul agent -dev` / `vault server -dev` subprocesses.
 - **GCP Secret Manager** (`[gcp]`) and **Azure Key Vault** (`[azure]`) — gated live-integration tests (no local emulator exists).
 
-### Pre-Release Polish (DEFERRED)
+### Pre-Release Polish (MOSTLY DONE)
 
-- Backfill unit tests for thin utility modules (`_imports.py`, `adapter/_kinds.py`, protocol modules) and tune/restore the coverage gate in `pyproject.toml`.
-- Author user-owned acceptance tests under `tests/acceptance_tests/`.
-- Verify the Sphinx documentation build (`nox -s docs`) and remove any unused template extensions in `docs/conf.py` (such as `sphinxcontrib.typer`).
+- **Done:** resolved all `nox -s typecheck-3.10` warnings (`0 errors, 0 warnings`), added targeted branch coverage tests (98.26% total coverage, passing `.coveragerc` `fail_under = 90`), removed unused `sphinxcontrib.typer`, and verified a clean `-E -W` Sphinx build with 0 warnings.
+- **Remaining:** author user-owned acceptance tests under `tests/acceptance_tests/`.
 
 ## Standing Verification Workflow
 

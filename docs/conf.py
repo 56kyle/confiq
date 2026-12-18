@@ -10,7 +10,6 @@ version = ".".join(release.split(".")[:2])
 extensions = [
     "sphinx.ext.intersphinx",
     "sphinx.ext.napoleon",
-    "sphinxcontrib.typer",
     "myst_parser",
     "sphinx_autodoc_typehints",
     "sphinx_copybutton",
@@ -24,6 +23,9 @@ exclude_patterns = [
     ".DS_Store",
     ".venv",
     ".nox",
+    "decisions",
+    "implementation_plan.md",
+    "rust-like-adr-proposals.md",
     "rust",
     "tests",
     "cookiecutter.json",

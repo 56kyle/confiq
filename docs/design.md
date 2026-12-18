@@ -5,7 +5,7 @@
 > and the test suite as first-class parts of that computation rather than afterthoughts.
 
 This document is the standalone design specification for `confiq`. Decision rationale lives
-in the ADRs under [`docs/decisions/`](decisions/). All signature and scope questions in §14
+in the ADRs under `docs/decisions/`. All signature and scope questions in §14
 are resolved.
 
 ---

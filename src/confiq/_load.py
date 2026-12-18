@@ -111,7 +111,7 @@ def load(
     """Synchronous load entry point (design.md §7.2).
 
     Accepts a ResolutionSpec as the sole argument, or the convenience form
-    (schema, sources, *, profile, plugins).  Raises ConfiqError if any source
+    ``(schema, sources, *, profile, plugins)``.  Raises ConfiqError if any source
     is an AsyncSource — use load_async() for mixed lists.  Propagates
     ConfigValidationError / MissingConfigError from resolve() on invalid or missing config.
     """
@@ -176,7 +176,7 @@ async def load_async(
     """Asynchronous load entry point (design.md §7.3).
 
     Accepts a ResolutionSpec as the sole argument, or the convenience form
-    (schema, sources, *, profile, plugins).  Drives AsyncSources natively
+    ``(schema, sources, *, profile, plugins)``.  Drives AsyncSources natively
     (gathered on the running loop) and runs sync Sources inline; unlike load(),
     async-only sources are accepted rather than rejected.  Propagates
     ConfigValidationError / MissingConfigError from resolve_async() on invalid or missing config.
