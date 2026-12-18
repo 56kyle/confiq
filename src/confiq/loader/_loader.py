@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+from typing import cast
 
 from typing_extensions import Protocol
 from typing_extensions import runtime_checkable
@@ -30,4 +31,4 @@ def ensure_mapping(value: object) -> dict[str, Any]:
     """
     if not isinstance(value, Mapping):
         raise ValueError(f"{_NON_MAPPING_MESSAGE}, got {type(value).__name__}")
-    return dict(value)
+    return dict(cast("Mapping[str, Any]", value))

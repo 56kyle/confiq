@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import sys
+import importlib
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -33,10 +33,13 @@ class TomlLoader:
         text: str = raw.decode("utf-8")
         if not text.strip():
             return {}
-        if sys.version_info >= (3, 11):
-            import tomllib
-
-            module: ModuleType = tomllib
-        else:
-            module: ModuleType = import_optional("tomli", extra="toml")
+        module = _load_toml_module()
         return ensure_mapping(module.loads(text))  # pyright: ignore[reportAny]  # optional-dep module attr is Any
+
+
+def _load_toml_module() -> ModuleType:
+    """Return stdlib tomllib (Python 3.11+) or tomli (confiq[toml] on Python 3.10)."""
+    try:
+        return importlib.import_module("tomllib")
+    except ModuleNotFoundError:
+        return import_optional("tomli", extra="toml")

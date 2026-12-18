@@ -36,6 +36,7 @@ from confiq.exceptions import join_loc
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from collections.abc import Generator
     from collections.abc import Mapping
     from collections.abc import Sequence
@@ -151,7 +152,7 @@ class LazyConfig(Generic[T]):
         self._schema: type[T] = _require_attribute_schema(spec.schema)
         self._spec: ResolutionSpec[T] = spec
         self._state: _BoundState[T] | None = None
-        self._proxy: _LazyProxy[T] = _LazyProxy(self)
+        self._proxy: _LazyProxy[T] = _LazyProxy(self._resolve_active_target, self._peek_base)
 
     @property
     def value(self) -> T:
@@ -272,12 +273,13 @@ class _LazyProxy(Generic[T]):
     ``from myapp.config import config`` stays a stable reference.
     """
 
-    def __init__(self, handle: LazyConfig[T]) -> None:
-        self._handle: LazyConfig[T] = handle
+    def __init__(self, resolve_target: Callable[[], T], peek_base: Callable[[], T | None]) -> None:
+        self._resolve_target: Callable[[], T] = resolve_target
+        self._peek_base: Callable[[], T | None] = peek_base
 
     @override
     def __setattr__(self, name: str, value: object) -> None:
-        if name == "_handle":
+        if name in {"_resolve_target", "_peek_base"}:
             super().__setattr__(name, value)
             return
         raise AttributeError("the config proxy is read-only; it forwards reads to the bound config value")
@@ -289,18 +291,19 @@ class _LazyProxy(Generic[T]):
         raise TypeError("LazyConfig proxy is not copyable; copy config_handle.value's target instead")
 
     def __getattr__(self, name: str) -> Any:  # pyright: ignore[reportAny]  # transparent proxy: forwards to the Any-typed wrapped value
-        target = self._handle._resolve_active_target()  # noqa: SLF001  # proxy is the handle's intimate same-module collaborator
+        target = self._resolve_target()
         return getattr(target, name)  # pyright: ignore[reportAny]  # transparent proxy: wrapped value is Any-typed
 
     @property
+    @override
     def __class__(self) -> type:  # pyright: ignore[reportIncompatibleMethodOverride]  # transparent proxy: isinstance forwards to the wrapped type
         """Forward isinstance() checks to the wrapped value's class."""
-        base = self._handle._peek_base()  # noqa: SLF001  # proxy is the handle's intimate same-module collaborator
+        base = self._peek_base()
         return type(base) if base is not None else _LazyProxy
 
     @override
     def __repr__(self) -> str:
-        base = self._handle._peek_base()  # noqa: SLF001  # proxy is the handle's intimate same-module collaborator
+        base = self._peek_base()
         if base is None:
             return "<LazyConfig value: unbound>"
         return f"<LazyConfig value: bound to {type(base).__name__}>"

@@ -30,7 +30,10 @@ class ConfiqSpec:
     """Hookspecs for confiq's plugin surface."""
 
     @hookspec(firstresult=True)
-    def confiq_get_schema_adapter(self, schema: type[Any] | None) -> SchemaAdapter[Any] | None:
+    def confiq_get_schema_adapter(
+        self,
+        schema: type[Any] | None,  # pyright: ignore[reportUnusedParameter]  # pluggy matches hookspec parameter names by exact signature
+    ) -> SchemaAdapter[Any] | None:
         """Returns a SchemaAdapter claiming the schema, or None to decline (ADR 0030)."""
         ...
 
