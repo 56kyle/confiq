@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import inspect
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Generic
@@ -139,7 +140,7 @@ class ConfigHandle(Generic[T]):
         Uses blinker weak-reference semantics. A coroutine subscriber is routed
         to the async signal and fires only under reload_async().
         """
-        signal = self._async_signal if asyncio.iscoroutinefunction(subscriber) else self._sync_signal
+        signal = self._async_signal if inspect.iscoroutinefunction(subscriber) else self._sync_signal
         _ = signal.connect(subscriber)
         return lambda: signal.disconnect(subscriber)
 
