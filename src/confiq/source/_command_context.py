@@ -99,9 +99,10 @@ def _callback_binds(callback: Callable[..., Any] | None) -> dict[str, ConfigBind
 
 def _config_bind_in(hint: object) -> ConfigBind | None:
     """Return the first ConfigBind extra in an Annotated *hint*, or None."""
-    if get_origin(hint) is Annotated:
-        extras: tuple[object, ...] = cast("tuple[object, ...]", get_args(hint)[1:])
-        for extra in extras:
-            if isinstance(extra, ConfigBind):
-                return extra
+    if get_origin(hint) is not Annotated:
+        return None
+    extras: tuple[object, ...] = cast("tuple[object, ...]", get_args(hint)[1:])
+    for extra in extras:
+        if isinstance(extra, ConfigBind):
+            return extra
     return None

@@ -47,10 +47,20 @@ def _argparse_bindings(
     values: dict[str, object] = vars(namespace)
     bindings: list[RawBinding] = []
     for name, value in values.items():
-        if parser is not None:
-            default: object = parser.get_default(name)  # pyright: ignore[reportAny]  # argparse get_default is Any
-            if value == default:
-                continue
+        if __is_default_argument(name, value, parser):
+            continue
         marker: ConfigBind | None = ConfigBind(bind_map[name]) if name in bind_map else None
         bindings.append(RawBinding(name, value, marker))
     return tuple(bindings)
+
+
+def __is_default_argument(
+    name: str,
+    value: object,
+    parser: argparse.ArgumentParser | None,
+) -> bool:
+    """Report whether *value* equals *parser*'s declared default for *name*."""
+    if parser is None:
+        return False
+    default: object = parser.get_default(name)  # pyright: ignore[reportAny]  # argparse get_default is Any
+    return value == default
