@@ -10,6 +10,7 @@ from typing import cast
 
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from collections.abc import Sequence
 
 
@@ -55,3 +56,14 @@ def insert_mapping_path(root: dict[str, Any], segments: Sequence[str], value: ob
             cursor[segment] = branch
         cursor = branch
     cursor[segments[-1]] = value
+
+
+def ancestor_paths(paths: Iterable[str]) -> frozenset[str]:
+    """Return every strict dotted ancestor prefix of *paths*."""
+    ancestors: set[str] = set()
+    for path in paths:
+        prefix: str = path
+        while "." in prefix:
+            prefix = prefix.rpartition(".")[0]
+            ancestors.add(prefix)
+    return frozenset(ancestors)

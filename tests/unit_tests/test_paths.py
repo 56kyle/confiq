@@ -8,6 +8,7 @@ import pytest
 
 from confiq._paths import _EMPTY_SEGMENTS_MESSAGE
 from confiq._paths import LookupHit
+from confiq._paths import ancestor_paths
 from confiq._paths import insert_mapping_path
 from confiq._paths import read_mapping_path
 
@@ -67,3 +68,15 @@ def test_insert_mapping_path_with_empty_segments_raises_value_error() -> None:
 
     with pytest.raises(ValueError, match=_EMPTY_SEGMENTS_MESSAGE):
         insert_mapping_path(root, (), "value")
+
+
+@pytest.mark.parametrize(
+    ("paths", "expected"),
+    [
+        pytest.param((), frozenset(), id="empty"),
+        pytest.param(("debug", "port"), frozenset(), id="top-level-only"),
+        pytest.param(("a.b.c", "a.d"), frozenset({"a", "a.b"}), id="multi-depth"),
+    ],
+)
+def test_ancestor_paths_with_axis(paths: tuple[str, ...], expected: frozenset[str]) -> None:
+    assert ancestor_paths(paths) == expected

@@ -358,3 +358,12 @@ def test__unwrap_field_type_with_bare_not_required_returns_without_index_error()
 
     assert unwrapped.field_type is typing_extensions.NotRequired
     assert unwrapped.extras == ()
+
+
+def test__unwrap_field_type_preserves_inner_to_outer_annotated_extras_order() -> None:
+    nested = Annotated[Annotated[int, "inner"], "outer"]
+
+    unwrapped = _unwrap_field_type(nested)
+
+    assert unwrapped.field_type is int
+    assert unwrapped.extras == ("inner", "outer")

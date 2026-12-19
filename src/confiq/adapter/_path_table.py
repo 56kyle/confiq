@@ -18,6 +18,7 @@ from pydantic import SecretStr
 from typing_extensions import NotRequired
 from typing_extensions import Required
 
+from confiq._paths import ancestor_paths
 from confiq.adapter._kinds import is_base_model
 from confiq.adapter._kinds import is_pydantic_dataclass_type
 from confiq.adapter._kinds import is_supported_nested_kind
@@ -96,8 +97,8 @@ def iter_nested_schemas(schema: type[object]) -> Iterator[NestedSchema]:
 
 def leaf_paths(table: FieldAnnotations) -> frozenset[str]:
     """Return path-table keys with no descendant key, identifying bindable leaves (ADR 0026, 0027)."""
-    keys: set[str] = set(table)
-    return frozenset(key for key in keys if not any(other != key and other.startswith(f"{key}.") for other in keys))
+    ancestors: frozenset[str] = ancestor_paths(table)
+    return frozenset(key for key in table if key not in ancestors)
 
 
 def build_path_table(schema: type[object]) -> FieldAnnotations:
@@ -181,20 +182,13 @@ def _read_type_hint_fields(schema: object) -> Iterator[_SchemaField]:
 
 def _unwrap_field_type(hint: object) -> _UnwrappedType:
     """Strip Annotated (collecting extras) and Required/NotRequired wrappers in any order."""
-    current: object = hint
-    extras: list[object] = []
-    while True:
-        origin: object = get_origin(current)
-        if origin is Annotated:
-            annotated_args: tuple[object, ...] = get_args(current)
-            if not annotated_args:
-                return _UnwrappedType(field_type=current, extras=tuple(extras))
-            extras = [*annotated_args[1:], *extras]
-            current = annotated_args[0]
-        elif origin is Required or origin is NotRequired:
-            required_args: tuple[object, ...] = get_args(current)
-            if not required_args:
-                return _UnwrappedType(field_type=current, extras=tuple(extras))
-            current = required_args[0]
-        else:
-            return _UnwrappedType(field_type=current, extras=tuple(extras))
+    origin: object = get_origin(hint)
+    args: tuple[object, ...] = get_args(hint)
+    if not args:
+        return _UnwrappedType(field_type=hint, extras=())
+    if origin is Annotated:
+        inner: _UnwrappedType = _unwrap_field_type(args[0])
+        return _UnwrappedType(field_type=inner.field_type, extras=(*inner.extras, *args[1:]))
+    if origin is Required or origin is NotRequired:
+        return _unwrap_field_type(args[0])
+    return _UnwrappedType(field_type=hint, extras=())
