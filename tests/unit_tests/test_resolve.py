@@ -66,6 +66,14 @@ def test__apply_parsers_does_not_mutate_input_mapping() -> None:
     assert merged == {"db": {"port": "5432"}}
 
 
+def test__apply_parsers_without_parsers_returns_input_mapping_without_copying() -> None:
+    merged = {"db": {"port": 5432}}
+
+    coerced = _apply_parsers(merged, {"db.port": ()}, {})
+
+    assert coerced is merged
+
+
 def test__apply_parsers_with_raising_parser_raises_validation_error_with_provenance() -> None:
     with pytest.raises(ConfigValidationError) as exc_info:
         _apply_parsers(

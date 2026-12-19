@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from typing_extensions import override
 
 from confiq._paths import LookupHit
+from confiq._paths import ancestor_paths
 from confiq._paths import read_mapping_path
 from confiq.adapter._path_table import is_secret_value
 from confiq.adapter._path_table import leaf_paths
@@ -58,8 +59,8 @@ class Explanation(Generic[_T_co]):
 
 
 @dataclass(frozen=True)
-class ExplanationInput(Generic[_T_co]):
-    """Resolved value and retained snapshot data needed to project an Explanation (ADR 0056)."""
+class ResolutionOutcome(Generic[_T_co]):
+    """Validated value paired with its schema, metadata, merged snapshot, and secret paths (ADR 0043, 0056)."""
 
     schema: type[object] | None
     value: _T_co
@@ -76,31 +77,36 @@ class _LeafOrigin:
     shadowed: tuple[str, ...] = ()
 
 
-def build_explanation(resolved: ExplanationInput[_T_co]) -> Explanation[_T_co]:
-    """Project a resolved value and retained snapshot into an Explanation (ADR 0043, 0055, 0056).
+def build_explanation(outcome: ResolutionOutcome[_T_co]) -> Explanation[_T_co]:
+    """Project a ResolutionOutcome into an Explanation (ADR 0043, 0055, 0056).
 
     For typed schemas, emits every leaf present on the validated value (marking schema defaults
     with source=None) and masks Pydantic Secret* fields. Parent paths of dict or Optional-model
     fields with deeper provenance entries are suppressed, while secret mappings stay collapsed
     and masked as one entry. For schemaless resolution, emits every leaf in the merged snapshot.
     """
-    if resolved.schema is None:
+    if outcome.schema is None:
         schemaless_entries: tuple[FieldOrigin, ...] = tuple(
-            _schemaless_entry(path, resolved.snapshot) for path in sorted(resolved.snapshot.provenance)
+            _schemaless_entry(path, source, outcome.snapshot)
+            for path, source in sorted(outcome.snapshot.provenance.items())
         )
-        return Explanation(value=resolved.value, entries=schemaless_entries)
+        return Explanation(value=outcome.value, entries=schemaless_entries)
+    return Explanation(value=outcome.value, entries=_build_typed_entries(outcome))
 
-    provenance_keys: set[str] = set(resolved.snapshot.provenance)
-    schema_leaves: frozenset[str] = leaf_paths(resolved.metadata)
-    leaf_selection: list[str] = _select_leaf_paths(schema_leaves, provenance_keys, resolved.secrets)
+
+def _build_typed_entries(outcome: ResolutionOutcome[object]) -> tuple[FieldOrigin, ...]:
+    """Project every visible leaf of a typed schema outcome into FieldOrigin entries."""
+    provenance_keys: set[str] = set(outcome.snapshot.provenance)
+    schema_leaves: frozenset[str] = leaf_paths(outcome.metadata)
+    leaf_selection: list[str] = _select_leaf_paths(schema_leaves, provenance_keys, outcome.secrets)
     resolved_entries: list[FieldOrigin] = []
     for path in leaf_selection:
-        hit: LookupHit | None = _read_resolved_path(resolved.value, path.split("."))
+        hit: LookupHit | None = _read_resolved_path(outcome.value, path.split("."))
         if hit is None:
             continue
-        is_secret: bool = path in resolved.secrets or is_secret_value(hit.value)
+        is_secret: bool = path in outcome.secrets or is_secret_value(hit.value)
         display_value: object = _mask_if_secret(hit.value, is_secret=is_secret)
-        origin: _LeafOrigin = _resolve_leaf_origin(path, resolved.snapshot, is_secret=is_secret)
+        origin: _LeafOrigin = _resolve_leaf_origin(path, outcome.snapshot, is_secret=is_secret)
         resolved_entries.append(
             FieldOrigin(
                 path=path,
@@ -110,7 +116,7 @@ def build_explanation(resolved: ExplanationInput[_T_co]) -> Explanation[_T_co]:
                 is_secret=is_secret,
             ),
         )
-    return Explanation(value=resolved.value, entries=tuple(resolved_entries))
+    return tuple(resolved_entries)
 
 
 def _select_leaf_paths(
@@ -119,11 +125,12 @@ def _select_leaf_paths(
     secrets: frozenset[str],
 ) -> list[str]:
     """Compute sorted leaf paths without parent/child duplication or secret-subtree expansion."""
+    provenance_ancestors: frozenset[str] = ancestor_paths(provenance_keys)
     selected: set[str] = set()
     for path in schema_leaves | provenance_keys:
-        if any(path.startswith(f"{secret}.") for secret in secrets):
+        if secrets and ancestor_paths((path,)) & secrets:
             continue
-        if path not in secrets and any(other.startswith(f"{path}.") for other in provenance_keys):
+        if path not in secrets and path in provenance_ancestors:
             continue
         selected.add(path)
     return sorted(selected)
@@ -139,21 +146,33 @@ def _resolve_leaf_origin(
     direct: str | None = snapshot.provenance.get(path)
     if direct is not None or not is_secret:
         return _LeafOrigin(source=direct, shadowed=snapshot.shadowed.get(path, ()))
+    return _collapse_subtree_origin(path, snapshot)
+
+
+def _collapse_subtree_origin(path: str, snapshot: ResolvedSnapshot) -> _LeafOrigin:
+    """Aggregate winning source and shadowed trail across a collapsed secret mapping subtree."""
     prefix: str = f"{path}."
-    child_sources: list[str] = [source for key, source in snapshot.provenance.items() if key.startswith(prefix)]
-    if not child_sources:
+    child_paths: list[str] = [key for key in snapshot.provenance if key.startswith(prefix)]
+    if not child_paths:
         return _LeafOrigin(source=None)
-    return _LeafOrigin(source=child_sources[-1])
+    winner: str = snapshot.provenance[child_paths[-1]]
+    prior_sources: list[str] = []
+    for child_path in child_paths:
+        prior_sources.extend(snapshot.shadowed.get(child_path, ()))
+    for child_path in child_paths[:-1]:
+        prior_sources.append(snapshot.provenance[child_path])
+    shadowed: tuple[str, ...] = tuple(dict.fromkeys(source for source in prior_sources if source != winner))
+    return _LeafOrigin(source=winner, shadowed=shadowed)
 
 
-def _schemaless_entry(path: str, snapshot: ResolvedSnapshot) -> FieldOrigin:
+def _schemaless_entry(path: str, source: str, snapshot: ResolvedSnapshot) -> FieldOrigin:
     """Build a FieldOrigin entry for one leaf in a schemaless ResolvedSnapshot."""
     hit: LookupHit | None = read_mapping_path(snapshot.merged, path.split("."))
     merged_value: object = None if hit is None else hit.value
     return FieldOrigin(
         path=path,
         value=merged_value,
-        source=snapshot.provenance[path],
+        source=source,
         shadowed=snapshot.shadowed.get(path, ()),
         is_secret=False,
     )

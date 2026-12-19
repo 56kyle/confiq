@@ -202,6 +202,31 @@ def test_explain_collapses_secret_mapping_without_leaking_keys() -> None:
     assert "top-secret-token" not in str(result)
 
 
+def test_explain_collapsed_secret_mapping_reports_highest_precedence_winner_and_shadowed_trail() -> None:
+    low = MemorySource(
+        {"labels": {"env": "prod"}, "secret_bag": {"user": "admin", "token": "old"}},
+        name="file:base.toml",
+    )
+    mid = MemorySource({"secret_bag": {"extra": "mid-val"}}, name="file:local.toml")
+    high = MemorySource({"secret_bag": {"user": "root"}}, name="env:APP")
+
+    result = explain(_DictAndOptionalSchema, [low, mid, high])
+
+    by_path = {entry.path: entry for entry in result.entries}
+    assert by_path["secret_bag"] == FieldOrigin(
+        path="secret_bag",
+        value=SECRET_MASK,
+        source="env:APP",
+        shadowed=("file:base.toml", "file:local.toml"),
+        is_secret=True,
+    )
+    rendered = str(result)
+    assert "admin" not in rendered
+    assert "old" not in rendered
+    assert "root" not in rendered
+    assert "mid-val" not in rendered
+
+
 def test_explain_schemaless_with_env_aliases_returns_merged_entries(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgres://prod")
     base = MemorySource({"database": {"url": "postgres://local"}}, name="file:base.toml")

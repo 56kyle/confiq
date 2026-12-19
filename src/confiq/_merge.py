@@ -113,6 +113,7 @@ class _MergeState:
         previous: str | None = self._provenance.get(path)
         if previous is not None:
             self._shadowed.setdefault(path, []).append(previous)
+            del self._provenance[path]
         target[key] = value
         self._provenance[path] = source_name
         self._purge_descendants(path)

@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from confiq._bind import ContributedEntry
 from confiq._bind import bind_sources
 from confiq._bind import validate_source_aliases
-from confiq._explain import ExplanationInput
+from confiq._explain import ResolutionOutcome
 from confiq._explain import build_explanation
 from confiq._field import ConfigField
 from confiq._hookspecs import make_plugin_manager
@@ -37,6 +37,7 @@ from confiq.source._source import SyncSource
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable
+    from collections.abc import Callable
     from collections.abc import Mapping
     from collections.abc import Sequence
     from typing import NoReturn
@@ -62,13 +63,11 @@ _EMPTY_SECRETS: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
-class _ResolutionOutcome:
-    """Validated value paired with retained snapshot and schema metadata (ADR 0043, 0056)."""
+class _FieldParser:
+    """Dotted leaf path paired with its configured string parser callable."""
 
-    value: object
-    snapshot: ResolvedSnapshot
-    metadata: FieldAnnotations
-    secrets: frozenset[str]
+    path: str
+    parser: Callable[[str], object]
 
 
 @dataclass(frozen=True)
@@ -88,8 +87,7 @@ def resolve(
 ) -> T | SchemalessConfig:
     """Run the synchronous resolution pipeline and return the validated config (design.md §6.2)."""
     contributed: list[ContributedEntry] = _fetch_sync(sources, profile, async_alternative="load_async()")
-    outcome: _ResolutionOutcome = _resolve_from_fetched(schema, contributed, plugins)
-    return cast("T | SchemalessConfig", outcome.value)
+    return _resolve_from_fetched(schema, contributed, plugins).value
 
 
 async def resolve_async(
@@ -101,8 +99,7 @@ async def resolve_async(
 ) -> T | SchemalessConfig:
     """Run the asynchronous resolution pipeline over the shared color-agnostic core (ADR 0035, 0047)."""
     contributed: list[ContributedEntry] = await _fetch_async(sources, profile)
-    outcome: _ResolutionOutcome = _resolve_from_fetched(schema, contributed, plugins)
-    return cast("T | SchemalessConfig", outcome.value)
+    return _resolve_from_fetched(schema, contributed, plugins).value
 
 
 def resolve_with_explanation(
@@ -114,8 +111,7 @@ def resolve_with_explanation(
 ) -> Explanation[T | SchemalessConfig]:
     """Run the synchronous pipeline and project the retained snapshot into an Explanation (ADR 0056)."""
     contributed: list[ContributedEntry] = _fetch_sync(sources, profile, async_alternative="explain_async()")
-    outcome: _ResolutionOutcome = _resolve_from_fetched(schema, contributed, plugins)
-    return _project_explanation(schema, outcome)
+    return build_explanation(_resolve_from_fetched(schema, contributed, plugins))
 
 
 async def resolve_with_explanation_async(
@@ -127,8 +123,7 @@ async def resolve_with_explanation_async(
 ) -> Explanation[T | SchemalessConfig]:
     """Run the asynchronous pipeline and project the retained snapshot into an Explanation (ADR 0056)."""
     contributed: list[ContributedEntry] = await _fetch_async(sources, profile)
-    outcome: _ResolutionOutcome = _resolve_from_fetched(schema, contributed, plugins)
-    return _project_explanation(schema, outcome)
+    return build_explanation(_resolve_from_fetched(schema, contributed, plugins))
 
 
 def _fetch_sync(
@@ -149,21 +144,6 @@ async def _fetch_async(sources: Sequence[Source], profile: str | None) -> list[C
     fetches: list[Awaitable[ContributedEntry]] = [_fetch_one_async(source) for source in filtered]
     results: list[ContributedEntry] = list(await asyncio.gather(*fetches))
     return results
-
-
-def _project_explanation(
-    schema: type[T] | None,
-    outcome: _ResolutionOutcome,
-) -> Explanation[T | SchemalessConfig]:
-    """Convert an internal _ResolutionOutcome into a public Explanation."""
-    explanation_input: ExplanationInput[T | SchemalessConfig] = ExplanationInput(
-        schema=schema,
-        value=cast("T | SchemalessConfig", outcome.value),
-        metadata=outcome.metadata,
-        snapshot=outcome.snapshot,
-        secrets=outcome.secrets,
-    )
-    return build_explanation(explanation_input)
 
 
 def _fetch_one_sync(source: Source) -> ContributedEntry:
@@ -198,7 +178,7 @@ def _resolve_from_fetched(
     schema: type[T] | None,
     contributed: list[ContributedEntry],
     plugins: Plugins,
-) -> _ResolutionOutcome:
+) -> ResolutionOutcome[T | SchemalessConfig]:
     """Run the color-agnostic core: adapt, validate aliases, bind, merge, coerce, and validate (ADR 0035, 0049)."""
     manager: pluggy.PluginManager = make_plugin_manager(plugins)
     adapter: SchemaAdapter[Any] = resolve_schema_adapter(manager, schema)
@@ -208,9 +188,15 @@ def _resolve_from_fetched(
         validate_source_aliases(contributed, metadata)
     bound: list[FetchedEntry] = bind_sources(contributed, metadata)
     snapshot: ResolvedSnapshot = merge_sources(bound)
-    coerced: dict[str, Any] = _apply_parsers(snapshot.merged, metadata, snapshot.provenance, secrets)
-    value: object = _validate(adapter, coerced, snapshot.provenance, secrets)
-    return _ResolutionOutcome(value=value, snapshot=snapshot, metadata=metadata, secrets=secrets)
+    coerced: Mapping[str, Any] = _apply_parsers(snapshot.merged, metadata, snapshot.provenance, secrets)
+    value: T | SchemalessConfig = cast("T | SchemalessConfig", _validate(adapter, coerced, snapshot.provenance, secrets))
+    return ResolutionOutcome(
+        schema=schema,
+        value=value,
+        metadata=metadata,
+        snapshot=snapshot,
+        secrets=secrets,
+    )
 
 
 def _filter_by_profile(sources: Sequence[_SourceT], profile: str | None) -> list[_SourceT]:
@@ -225,27 +211,37 @@ def _apply_parsers(
     metadata: FieldAnnotations,
     provenance: Provenance,
     secrets: frozenset[str] = _EMPTY_SECRETS,
-) -> dict[str, Any]:
+) -> Mapping[str, Any]:
     """Coerce string leaves via ConfigField parsers on a deep copy, aggregating all failures (ADR 0029, 0045)."""
+    parsers: tuple[_FieldParser, ...] = _collect_parsers(metadata)
+    if not parsers:
+        return merged
     coerced: dict[str, Any] = deepcopy(dict(merged))
     failures: list[_ParserFailure] = []
-    for path, extras in metadata.items():
-        config_field: ConfigField | None = _find_config_field(extras)
-        if config_field is None or config_field.parser is None:
-            continue
-        segments: list[str] = path.split(".")
+    for entry in parsers:
+        segments: list[str] = entry.path.split(".")
         hit: LookupHit | None = read_mapping_path(coerced, segments)
         if hit is None or not isinstance(hit.value, str):
             continue
         try:
-            parsed: object = config_field.parser(hit.value)
+            parsed: object = entry.parser(hit.value)
         except Exception as error:  # noqa: BLE001  # arbitrary user parser; BaseException still propagates
-            failures.append(_ParserFailure(path=path, error=error))
+            failures.append(_ParserFailure(path=entry.path, error=error))
             continue
         insert_mapping_path(coerced, segments, parsed)
     if failures:
         _raise_parser_errors(failures, provenance, secrets)
     return coerced
+
+
+def _collect_parsers(metadata: FieldAnnotations) -> tuple[_FieldParser, ...]:
+    """Extract every field path declaring a ConfigField parser from *metadata*."""
+    collected: list[_FieldParser] = []
+    for path, extras in metadata.items():
+        config_field: ConfigField | None = _find_config_field(extras)
+        if config_field is not None and config_field.parser is not None:
+            collected.append(_FieldParser(path=path, parser=config_field.parser))
+    return tuple(collected)
 
 
 def _raise_parser_errors(

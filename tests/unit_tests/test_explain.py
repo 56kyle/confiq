@@ -11,8 +11,8 @@ from pydantic import SecretStr
 
 from confiq._explain import SECRET_MASK
 from confiq._explain import Explanation
-from confiq._explain import ExplanationInput
 from confiq._explain import FieldOrigin
+from confiq._explain import ResolutionOutcome
 from confiq._explain import _format_entry
 from confiq._explain import _mask_if_secret
 from confiq._explain import _read_resolved_path
@@ -107,7 +107,7 @@ def test_build_explanation_for_typed_schema_sorts_masks_secrets_and_marks_defaul
     )
 
     explanation = build_explanation(
-        ExplanationInput(
+        ResolutionOutcome(
             schema=_Settings,
             value=value,
             metadata=build_path_table(_Settings),
@@ -162,7 +162,7 @@ def test_build_explanation_for_schemaless_projects_snapshot_leaves() -> None:
     value = SchemalessConfig(merged)
 
     explanation = build_explanation(
-        ExplanationInput(
+        ResolutionOutcome(
             schema=None,
             value=value,
             metadata={},
