@@ -5,14 +5,16 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from typing import Annotated
 from typing import Any
-from typing import cast
 from typing import get_args
 from typing import get_origin
 from typing import get_type_hints
 
 from typing_extensions import Protocol
+from typing_extensions import runtime_checkable
 
 from confiq._cli import ConfigBind
+from confiq._paths import is_object_mapping
+from confiq.exceptions import SchemaError
 from confiq.source._source import RawBinding
 
 
@@ -53,6 +55,7 @@ class _CommandLike(Protocol):
     def callback(self) -> Callable[..., Any] | None: ...
 
 
+@runtime_checkable
 class CommandContext(Protocol):
     """Invocation-context protocol satisfied by both Click and Typer's vendored Click (ADR 0054, 0058)."""
 
@@ -63,6 +66,17 @@ class CommandContext(Protocol):
     def command(self) -> _CommandLike: ...
 
     def get_parameter_source(self, name: str) -> _ParameterSourceLike | None: ...
+
+
+def validate_command_context(context: object, *, framework: str) -> CommandContext:
+    """Verify *context* satisfies CommandContext at the CLI boundary, raising RuntimeError otherwise."""
+    params: object = getattr(context, "params", None)
+    if not isinstance(context, CommandContext) or not is_object_mapping(params):
+        raise RuntimeError(
+            f"{framework}Source received an incompatible context object of type {type(context).__name__}; "
+            + "expected an active CommandContext.",
+        )
+    return context
 
 
 def capture_bindings(context: CommandContext) -> tuple[RawBinding, ...]:
@@ -91,18 +105,19 @@ def _callback_binds(callback: Callable[..., Any] | None) -> dict[str, ConfigBind
         return {}
     binds: dict[str, ConfigBind] = {}
     for name, hint in hints.items():
-        bind: ConfigBind | None = _config_bind_in(hint)
+        bind: ConfigBind | None = _config_bind_in(hint, parameter_name=name)
         if bind is not None:
             binds[name] = bind
     return binds
 
 
-def _config_bind_in(hint: object) -> ConfigBind | None:
-    """Return the first ConfigBind extra in an Annotated *hint*, or None."""
+def _config_bind_in(hint: object, *, parameter_name: str | None = None) -> ConfigBind | None:
+    """Return the sole ConfigBind extra in an Annotated *hint*, or None; raise SchemaError on duplicates."""
     if get_origin(hint) is not Annotated:
         return None
-    extras: tuple[object, ...] = cast("tuple[object, ...]", get_args(hint)[1:])
-    for extra in extras:
-        if isinstance(extra, ConfigBind):
-            return extra
-    return None
+    args: tuple[object, ...] = get_args(hint)
+    matches: list[ConfigBind] = [extra for extra in args[1:] if isinstance(extra, ConfigBind)]
+    if len(matches) > 1:
+        subject: str = f"CLI parameter {parameter_name!r}" if parameter_name is not None else "CLI parameter"
+        raise SchemaError(f"{subject} declares multiple ConfigBind markers; declare at most one.")
+    return matches[0] if matches else None

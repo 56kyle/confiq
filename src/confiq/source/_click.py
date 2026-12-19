@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from typing import cast
 
 from confiq._imports import import_optional
 from confiq.source._command_context import NO_ACTIVE_CONTEXT_MESSAGE_TEMPLATE
 from confiq.source._command_context import capture_bindings
+from confiq.source._command_context import validate_command_context
 
 
 if TYPE_CHECKING:
@@ -16,6 +16,9 @@ if TYPE_CHECKING:
 
     from confiq.source._command_context import CommandContext
     from confiq.source._source import RawBinding
+
+
+_CURRENT_CONTEXT_ATTRIBUTE: str = "get_current_context"
 
 
 class ClickSource:
@@ -46,7 +49,11 @@ class ClickSource:
 
 def _current_click_context(click_module: ModuleType) -> CommandContext:
     """Return the active Click context, or raise RuntimeError outside a command invocation."""
+    get_current_context: object = getattr(click_module, _CURRENT_CONTEXT_ATTRIBUTE, None)
+    if not callable(get_current_context):
+        raise RuntimeError(NO_ACTIVE_CONTEXT_MESSAGE_TEMPLATE.format(framework="Click"))
     try:
-        return cast("CommandContext", click_module.get_current_context())  # pyright: ignore[reportAny]  # optional-dep module attr is Any
+        raw_context: object = get_current_context()
     except RuntimeError as error:
         raise RuntimeError(NO_ACTIVE_CONTEXT_MESSAGE_TEMPLATE.format(framework="Click")) from error
+    return validate_command_context(raw_context, framework="Click")

@@ -6,11 +6,11 @@ import enum
 import importlib
 from typing import TYPE_CHECKING
 from typing import ClassVar
-from typing import cast
 
 from confiq._imports import import_optional
 from confiq.source._command_context import NO_ACTIVE_CONTEXT_MESSAGE_TEMPLATE
 from confiq.source._command_context import capture_bindings
+from confiq.source._command_context import validate_command_context
 
 
 if TYPE_CHECKING:
@@ -88,9 +88,10 @@ def _context_from(module_name: str) -> CommandContext | _ContextOutcome:
     if not callable(get_current_context):
         return _ContextOutcome.NO_CONTEXT
     try:
-        return cast("CommandContext", get_current_context())
+        raw_context: object = get_current_context()
     except RuntimeError:
         return _ContextOutcome.NO_CONTEXT
+    return validate_command_context(raw_context, framework="Typer")
 
 
 def _is_missing_module_itself(error: ModuleNotFoundError, module_name: str) -> bool:
