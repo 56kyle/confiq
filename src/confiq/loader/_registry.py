@@ -1,4 +1,4 @@
-"""Module mapping file suffixes to loader instances for FileSource dispatch."""
+"""File-suffix loader registry for FileSource dispatch (ADR 0042)."""
 
 from __future__ import annotations
 
@@ -16,20 +16,24 @@ if TYPE_CHECKING:
 _LOADER_CLASSES: tuple[type[Loader], ...] = (JsonLoader, TomlLoader, YamlLoader)
 
 
-def default_loaders() -> dict[str, Loader]:
-    """Map each known file suffix to a fresh loader instance (ADR 0042)."""
+def _build_default_loaders() -> dict[str, Loader]:
+    """Instantiate built-in stateless loaders and index them by lowercase suffix."""
     registry: dict[str, Loader] = {}
     for loader_class in _LOADER_CLASSES:
-        instance = loader_class()
+        instance: Loader = loader_class()
         for suffix in instance.suffixes:
             registry[suffix] = instance
     return registry
 
 
-def loader_for_suffix(suffix: str) -> Loader | None:
-    """Return a loader for the given file suffix, or None if unrecognized.
+_DEFAULT_LOADERS: dict[str, Loader] = _build_default_loaders()
 
-    Unknown suffixes return None so FileSource can raise a SourceError naming the
-    path rather than surfacing an opaque KeyError.
-    """
-    return default_loaders().get(suffix.lower())
+
+def default_loaders() -> dict[str, Loader]:
+    """Return a mutable copy of the built-in suffix-to-loader registry (ADR 0042)."""
+    return dict(_DEFAULT_LOADERS)
+
+
+def loader_for_suffix(suffix: str) -> Loader | None:
+    """Return the built-in loader for *suffix* (case-insensitive), or None if unrecognized."""
+    return _DEFAULT_LOADERS.get(suffix.lower())

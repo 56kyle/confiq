@@ -1,4 +1,4 @@
-"""Module defining the base for loading configuration data from bytes into mappings."""
+"""Protocol and top-level mapping validator for byte-to-mapping loaders."""
 
 from __future__ import annotations
 
@@ -12,12 +12,12 @@ from typing_extensions import runtime_checkable
 
 @runtime_checkable
 class Loader(Protocol):
-    """Base class for loading configuration data from bytes into mappings."""
+    """Protocol for parsing raw configuration bytes into a mapping."""
 
     suffixes: frozenset[str]
 
     def parse(self, raw: bytes) -> Mapping[str, Any]:
-        """Parses the provided bytes into a mapping."""
+        """Parse *raw* bytes into a configuration mapping."""
         ...
 
 
@@ -25,10 +25,7 @@ _NON_MAPPING_MESSAGE: str = "top-level must be a mapping"
 
 
 def ensure_mapping(value: object) -> dict[str, Any]:
-    """Return value as a dict, refusing a non-mapping top level (ADR 0041).
-
-    Raises ValueError on a non-mapping so the wrapping source names the file.
-    """
+    """Return *value* as a dict, or raise ValueError if top-level input is not a mapping (ADR 0041)."""
     if not isinstance(value, Mapping):
         raise ValueError(f"{_NON_MAPPING_MESSAGE}, got {type(value).__name__}")
     return dict(cast("Mapping[str, Any]", value))

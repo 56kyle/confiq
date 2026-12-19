@@ -1,4 +1,4 @@
-"""Unit tests pinning the Stage 3 file source (`confiq.source._file`)."""
+"""Unit tests pinning the file configuration source (`confiq.source._file`)."""
 
 from __future__ import annotations
 
@@ -218,7 +218,10 @@ def test_file_source_fetch_passes_storage_options_to_fsspec(monkeypatch: pytest.
 
     monkeypatch.setattr(fsspec, "open", _fake_open)
 
-    result = FileSource("memory://remote/opts/app.json", storage_options={"key": "val"}).fetch()
+    caller_options: dict[str, object] = {"key": "val"}
+    source = FileSource("memory://remote/opts/app.json", storage_options=caller_options)
+    caller_options["key"] = "mutated"
+    result = source.fetch()
 
     assert captured == {"key": "val"}
     assert result == {"host": "localhost"}

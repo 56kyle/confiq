@@ -1,4 +1,4 @@
-"""Module defining a .env file configuration source."""
+"""Dotenv (.env) file configuration source (confiq[dotenv])."""
 
 from __future__ import annotations
 
@@ -16,20 +16,14 @@ from confiq.source._env_mapping import flat_to_nested
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from collections.abc import Sequence
+    from types import ModuleType
 
 
-_DELIMITER = "__"
+_DELIMITER: str = "__"
 
 
 class DotenvSource:
-    """Reads a .env file via python-dotenv (confiq[dotenv]).
-
-    A .env file is env-shaped, so its keys nest by the same delimiter convention as EnvSource
-    (KEY__NESTED); an aliases map reads a specifically-named var into a declared config path,
-    winning over the convention at that path (ADR 0048). A missing file yields an empty mapping
-    unless required (ADR 0040); the [dotenv] extra is imported only when the file is present.
-    Values are raw strings; coercion via ConfigField.parser happens in the resolver's step 5.
-    """
+    """Source that reads a .env file via python-dotenv and nests keys by delimiter (ADR 0040, 0048)."""
 
     def __init__(
         self,
@@ -46,27 +40,28 @@ class DotenvSource:
 
     @property
     def name(self) -> str:
+        """Return the source identifier."""
         return f"dotenv:{self._path}"
 
     @property
     def alias_targets(self) -> Sequence[str]:
+        """Return declared dotted config paths targeted by aliases."""
         return tuple(self._aliases)
 
     def fetch(self) -> Mapping[str, Any]:
-        """Read the .env file into a nested mapping, wrapping IO errors in SourceError.
+        """Read and nest the .env file, raising SourceNotFoundError if required and absent.
 
-        Raises SourceNotFoundError when a required file is missing, and lets the missing
-        [dotenv] extra's ImportError propagate.
+        Propagates ImportError when confiq[dotenv] is missing and wraps OSError in SourceError.
         """
         if not self._path.exists():
             if self._required:
                 raise SourceNotFoundError(self.name, f"file not found: {self._path}")
             return {}
-        dotenv = import_optional("dotenv", extra="dotenv")
+        dotenv_module: ModuleType = import_optional("dotenv", extra="dotenv")
         try:
-            values = cast(
+            values: dict[str, str | None] = cast(
                 "dict[str, str | None]",
-                dotenv.dotenv_values(self._path),  # pyright: ignore[reportAny]  # optional-dep module attr is Any
+                dotenv_module.dotenv_values(self._path),  # pyright: ignore[reportAny]  # optional-dep module attr is Any
             )
         except OSError as error:
             raise SourceError(self.name, str(error)) from error

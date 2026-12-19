@@ -1,4 +1,4 @@
-"""Module defining an environment variable configuration source."""
+"""Environment variable configuration source."""
 
 from __future__ import annotations
 
@@ -15,12 +15,7 @@ if TYPE_CHECKING:
 
 
 class EnvSource:
-    """Maps PREFIX__NESTED__KEY env vars to nested config paths (design.md §5.4, ADR 0048).
-
-    Values are raw strings; coercion via ConfigField.parser happens in resolver step 5. An
-    aliases map reads a specifically-named var into a declared config path, winning over the
-    prefix convention at that path; the resolver validates alias targets against the schema.
-    """
+    """Source that maps prefixed environment variables and aliases to nested config paths (ADR 0048)."""
 
     def __init__(
         self,
@@ -37,16 +32,19 @@ class EnvSource:
 
     @property
     def name(self) -> str:
+        """Return the source identifier."""
         return f"env:{self._prefix}"
 
     @property
     def alias_targets(self) -> Sequence[str]:
+        """Return declared dotted config paths targeted by aliases."""
         return tuple(self._aliases)
 
     def fetch(self) -> Mapping[str, Any]:
-        """Nest every prefixed env var, then overlay alias-targeted values (ADR 0048)."""
+        """Read os.environ, nest prefixed variables, and apply alias overrides (ADR 0048)."""
+        environment: dict[str, str] = dict(os.environ)
         return flat_to_nested(
-            dict(os.environ),
+            environment,
             prefix=self._prefix,
             delimiter=self._delimiter,
             aliases=self._aliases,

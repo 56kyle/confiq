@@ -1,4 +1,4 @@
-"""Module defining a YAML loader for configuration data."""
+"""YAML configuration loader backed by PyYAML (confiq[yaml])."""
 
 from __future__ import annotations
 
@@ -15,21 +15,18 @@ if TYPE_CHECKING:
 
 
 class YamlLoader:
-    """Parses YAML bytes via PyYAML (confiq[yaml]).
-
-    Raises ImportError with a helpful message if PyYAML is not installed.
-    """
+    """YAML bytes loader using PyYAML (confiq[yaml])."""
 
     suffixes: frozenset[str] = frozenset({".yaml", ".yml"})
 
     def parse(self, raw: bytes) -> Mapping[str, Any]:
-        """Parse YAML bytes, treating empty or null documents as an empty mapping.
+        """Parse YAML bytes, returning an empty mapping for blank or null documents.
 
-        Lets PyYAML's error surface for the source to wrap; refuses a non-mapping
-        top level.
+        Raises ImportError when PyYAML is absent, propagates yaml.YAMLError on malformed YAML,
+        and raises ValueError for non-mapping top levels.
         """
-        yaml: ModuleType = import_optional("yaml", extra="yaml")
-        parsed: object = yaml.safe_load(raw)  # pyright: ignore[reportAny]  # optional-dep module attr is Any
+        yaml_module: ModuleType = import_optional("yaml", extra="yaml")
+        parsed: object = yaml_module.safe_load(raw)  # pyright: ignore[reportAny]  # optional-dep module attr is Any
         if parsed is None:
             return {}
         return ensure_mapping(parsed)

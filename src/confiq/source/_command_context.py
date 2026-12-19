@@ -1,16 +1,16 @@
-"""Shared command-context protocol and eager snapshot helper for Click and Typer sources (ADR 0032, 0054, 0058)."""
+"""Shared command-context protocol and eager snapshot helper for Click and Typer (ADR 0032, 0054, 0058)."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from typing import Annotated
 from typing import Any
-from typing import Protocol
 from typing import cast
 from typing import get_args
 from typing import get_origin
 from typing import get_type_hints
 
-from typing_extensions import Annotated
+from typing_extensions import Protocol
 
 from confiq._cli import ConfigBind
 from confiq.source._source import RawBinding
@@ -22,29 +22,29 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
-_DEFAULT_PARAMETER_SOURCE_NAMES = frozenset({"DEFAULT", "DEFAULT_MAP"})
-NO_ACTIVE_CONTEXT_MESSAGE_TEMPLATE = (
+_DEFAULT_PARAMETER_SOURCE_NAMES: frozenset[str] = frozenset({"DEFAULT", "DEFAULT_MAP"})
+NO_ACTIVE_CONTEXT_MESSAGE_TEMPLATE: str = (
     "{framework}Source must be constructed inside an active {framework} command "
     "invocation; no active context was found."
 )
 
 
 class _ParameterLike(Protocol):
-    """The parameter surface capture needs: a name."""
+    """Parameter surface needed by snapshot capture."""
 
     @property
     def name(self) -> str | None: ...
 
 
 class _ParameterSourceLike(Protocol):
-    """The parameter-source surface capture needs: the enum member's name."""
+    """Parameter-source surface exposing the enum member name."""
 
     @property
     def name(self) -> str: ...
 
 
 class _CommandLike(Protocol):
-    """The command surface capture needs: its declared parameters and its callback."""
+    """Command surface exposing declared parameters and callback."""
 
     @property
     def params(self) -> Sequence[_ParameterLike]: ...
@@ -54,12 +54,7 @@ class _CommandLike(Protocol):
 
 
 class CommandContext(Protocol):
-    """The invocation-context surface capture needs, satisfied by both real and vendored Click.
-
-    Typer >= 0.26 vendors its own Click fork, whose Context is structurally identical here but is
-    not a click.Context subclass; capture is written against this shape rather than either class
-    (ADR 0054, 0058).
-    """
+    """Invocation-context protocol satisfied by both Click and Typer's vendored Click (ADR 0054, 0058)."""
 
     @property
     def params(self) -> Mapping[str, object]: ...
@@ -71,14 +66,14 @@ class CommandContext(Protocol):
 
 
 def capture_bindings(context: CommandContext) -> tuple[RawBinding, ...]:
-    """Snapshot every explicitly-set parameter of the command as a RawBinding (ADR 0027, 0032, 0058)."""
-    callback_binds = _callback_binds(context.command.callback)
+    """Snapshot every explicitly-set parameter of *context* as an immutable RawBinding tuple (ADR 0027, 0032)."""
+    callback_binds: dict[str, ConfigBind] = _callback_binds(context.command.callback)
     bindings: list[RawBinding] = []
-    for param in context.command.params:
-        name = param.name
+    for parameter in context.command.params:
+        name: str | None = parameter.name
         if name is None:
             continue
-        parameter_source = context.get_parameter_source(name)
+        parameter_source: _ParameterSourceLike | None = context.get_parameter_source(name)
         if parameter_source is None or parameter_source.name in _DEFAULT_PARAMETER_SOURCE_NAMES:
             continue
         value: object = context.params.get(name)
@@ -87,29 +82,25 @@ def capture_bindings(context: CommandContext) -> tuple[RawBinding, ...]:
 
 
 def _callback_binds(callback: Callable[..., Any] | None) -> dict[str, ConfigBind]:
-    """Extract each parameter's ConfigBind from the command callback's annotations (ADR 0027).
-
-    Degrades to no binds (convention for all) when there is no callback or its annotations cannot
-    be resolved, so an unresolved forward reference never blocks a plain CLI.
-    """
+    """Extract ConfigBind markers from *callback* annotations, degrading to empty on resolution errors (ADR 0027)."""
     if callback is None:
         return {}
     try:
         hints: dict[str, object] = get_type_hints(callback, include_extras=True)
-    except Exception:  # noqa: BLE001  # unresolved annotation degrades to convention, never blocks
+    except Exception:  # noqa: BLE001  # unresolved annotation degrades to convention, never blocks CLI
         return {}
     binds: dict[str, ConfigBind] = {}
     for name, hint in hints.items():
-        bind = _config_bind_in(hint)
+        bind: ConfigBind | None = _config_bind_in(hint)
         if bind is not None:
             binds[name] = bind
     return binds
 
 
 def _config_bind_in(hint: object) -> ConfigBind | None:
-    """Return the ConfigBind in an Annotated hint's extras, or None."""
+    """Return the first ConfigBind extra in an Annotated *hint*, or None."""
     if get_origin(hint) is Annotated:
-        extras = cast("tuple[object, ...]", get_args(hint)[1:])
+        extras: tuple[object, ...] = cast("tuple[object, ...]", get_args(hint)[1:])
         for extra in extras:
             if isinstance(extra, ConfigBind):
                 return extra
