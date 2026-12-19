@@ -1,4 +1,4 @@
-"""Unit tests pinning the Stage 2 read-only schemaless mapping (`confiq._schemaless`, ADR 0038)."""
+"""Unit tests pinning the read-only schemaless mapping (`confiq._schemaless`, ADR 0038)."""
 
 from __future__ import annotations
 
@@ -47,3 +47,15 @@ def test_schemaless_config_repr_is_readable() -> None:
     config = SchemalessConfig({"host": "localhost"})
 
     assert repr(config) == "SchemalessConfig({'host': 'localhost'})"
+
+
+def test_schemaless_config_isolates_from_external_input_mutations() -> None:
+    raw: dict[str, object] = {"host": "localhost", "database": {"port": 5432}}
+    config = SchemalessConfig(raw)
+
+    raw["host"] = "mutated"
+    nested_raw = cast("dict[str, object]", raw["database"])
+    nested_raw["port"] = 9999
+
+    assert config["host"] == "localhost"
+    assert config["database"]["port"] == 5432
