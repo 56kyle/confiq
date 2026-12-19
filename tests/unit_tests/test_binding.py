@@ -1,9 +1,9 @@
-"""Unit tests pinning the Stage 7 bind step (`confiq._resolve` binding helpers, ADR 0027, 0049).
+"""Unit tests pinning the bind and alias-validation step (`confiq._bind`, ADR 0027, 0048, 0049).
 
 The bind step maps a binding source's raw parameter names to config paths against the schema
-path table. These pin `_resolve_binding` (one raw name → path | None | error) directly, and the
-`_bind_sources` seam through a test-local BindingSource that yields RawBindings — the honest way
-to exercise binding without standing up a live Click context (that lives in test_cli_sources.py).
+path table and validates declared alias targets. These pin `resolve_binding` (one raw name ->
+path | None | error), `bind_sources`, and `validate_source_aliases` directly through minimal
+test-local sources without standing up a live Click context (that lives in test_cli_sources.py).
 """
 
 from __future__ import annotations
@@ -14,10 +14,12 @@ import pytest
 from pydantic import BaseModel
 
 from confiq import ConfigBind
+from confiq import MemorySource
+from confiq._bind import ContributedEntry
+from confiq._bind import bind_sources
+from confiq._bind import resolve_binding
+from confiq._bind import validate_source_aliases
 from confiq._merge import FetchedEntry
-from confiq._resolve import ContributedEntry
-from confiq._resolve import _bind_sources
-from confiq._resolve import _resolve_binding
 from confiq.adapter._path_table import build_path_table
 from confiq.adapter._path_table import leaf_paths
 from confiq.exceptions import AmbiguousBindingError
@@ -79,99 +81,99 @@ def app_leaves(app_metadata: FieldAnnotations) -> frozenset[str]:
     return leaf_paths(app_metadata)
 
 
-def test__resolve_binding_with_convention_binds_underscore_name_to_nested_leaf(
+def test_resolve_binding_with_convention_binds_underscore_name_to_nested_leaf(
     app_leaves: frozenset[str],
     app_metadata: FieldAnnotations,
 ) -> None:
     binding = RawBinding("database_host", "somewhere", None)
 
-    assert _resolve_binding(binding, app_leaves, app_metadata) == "database.host"
+    assert resolve_binding(binding, app_leaves, app_metadata) == "database.host"
 
 
-def test__resolve_binding_with_exact_top_level_name_binds(
+def test_resolve_binding_with_exact_top_level_name_binds(
     app_leaves: frozenset[str],
     app_metadata: FieldAnnotations,
 ) -> None:
     binding = RawBinding("debug", True, None)
 
-    assert _resolve_binding(binding, app_leaves, app_metadata) == "debug"
+    assert resolve_binding(binding, app_leaves, app_metadata) == "debug"
 
 
-def test__resolve_binding_with_explicit_bind_overrides_convention(
+def test_resolve_binding_with_explicit_bind_overrides_convention(
     app_leaves: frozenset[str],
     app_metadata: FieldAnnotations,
 ) -> None:
     binding = RawBinding("database_host", "somewhere", ConfigBind("database.port"))
 
-    assert _resolve_binding(binding, app_leaves, app_metadata) == "database.port"
+    assert resolve_binding(binding, app_leaves, app_metadata) == "database.port"
 
 
-def test__resolve_binding_with_bind_none_opts_out_even_when_name_matches_leaf(
+def test_resolve_binding_with_bind_none_opts_out_even_when_name_matches_leaf(
     app_leaves: frozenset[str],
     app_metadata: FieldAnnotations,
 ) -> None:
     binding = RawBinding("debug", True, ConfigBind(None))
 
-    assert _resolve_binding(binding, app_leaves, app_metadata) is None
+    assert resolve_binding(binding, app_leaves, app_metadata) is None
 
 
-def test__resolve_binding_with_zero_matches_does_not_participate(
+def test_resolve_binding_with_zero_matches_does_not_participate(
     app_leaves: frozenset[str],
     app_metadata: FieldAnnotations,
 ) -> None:
     binding = RawBinding("verbose", True, None)
 
-    assert _resolve_binding(binding, app_leaves, app_metadata) is None
+    assert resolve_binding(binding, app_leaves, app_metadata) is None
 
 
-def test__resolve_binding_with_ambiguous_name_raises_naming_parameter_and_candidates() -> None:
+def test_resolve_binding_with_ambiguous_name_raises_naming_parameter_and_candidates() -> None:
     metadata = build_path_table(AmbiguousSchema)
     leaves = leaf_paths(metadata)
     binding = RawBinding("a_b", 1, None)
 
     with pytest.raises(AmbiguousBindingError) as exc_info:
-        _resolve_binding(binding, leaves, metadata)
+        resolve_binding(binding, leaves, metadata)
 
     assert exc_info.value.parameter == "a_b"
     assert exc_info.value.candidates == ("a.b", "a_b")
 
 
-def test__resolve_binding_ambiguity_is_still_catchable_as_schema_error() -> None:
+def test_resolve_binding_ambiguity_is_still_catchable_as_schema_error() -> None:
     metadata = build_path_table(AmbiguousSchema)
     leaves = leaf_paths(metadata)
     binding = RawBinding("a_b", 1, None)
 
     with pytest.raises(SchemaError) as exc_info:
-        _resolve_binding(binding, leaves, metadata)
+        resolve_binding(binding, leaves, metadata)
 
     assert isinstance(exc_info.value, AmbiguousBindingError)
 
 
-def test__resolve_binding_with_explicit_unknown_path_raises_unknown_bind_target(
+def test_resolve_binding_with_explicit_unknown_path_raises_unknown_bind_target(
     app_leaves: frozenset[str],
     app_metadata: FieldAnnotations,
 ) -> None:
     binding = RawBinding("whatever", "x", ConfigBind("database.nope"))
 
     with pytest.raises(UnknownBindTargetError) as exc_info:
-        _resolve_binding(binding, app_leaves, app_metadata)
+        resolve_binding(binding, app_leaves, app_metadata)
 
     assert exc_info.value.target == "database.nope"
 
 
-def test__resolve_binding_with_explicit_intermediate_path_raises_intermediate_bind_target(
+def test_resolve_binding_with_explicit_intermediate_path_raises_intermediate_bind_target(
     app_leaves: frozenset[str],
     app_metadata: FieldAnnotations,
 ) -> None:
     binding = RawBinding("whatever", "x", ConfigBind("database"))
 
     with pytest.raises(IntermediateBindTargetError) as exc_info:
-        _resolve_binding(binding, app_leaves, app_metadata)
+        resolve_binding(binding, app_leaves, app_metadata)
 
     assert exc_info.value.target == "database"
 
 
-def test__bind_sources_rewrites_binding_source_into_nested_config_path_shape(
+def test_bind_sources_rewrites_binding_source_into_nested_config_path_shape(
     app_metadata: FieldAnnotations,
 ) -> None:
     source = _FakeBindingSource(
@@ -181,12 +183,12 @@ def test__bind_sources_rewrites_binding_source_into_nested_config_path_shape(
         ],
     )
 
-    entries = _bind_sources([ContributedEntry(source, None)], app_metadata)
+    entries = bind_sources([ContributedEntry(source, None)], app_metadata)
 
     assert entries == [FetchedEntry("cli:fake", {"database": {"host": "localhost"}, "debug": True})]
 
 
-def test__bind_sources_drops_non_participating_bindings(app_metadata: FieldAnnotations) -> None:
+def test_bind_sources_drops_non_participating_bindings(app_metadata: FieldAnnotations) -> None:
     source = _FakeBindingSource(
         [
             RawBinding("verbose", True, None),
@@ -194,6 +196,59 @@ def test__bind_sources_drops_non_participating_bindings(app_metadata: FieldAnnot
         ],
     )
 
-    entries = _bind_sources([ContributedEntry(source, None)], app_metadata)
+    entries = bind_sources([ContributedEntry(source, None)], app_metadata)
 
     assert entries == [FetchedEntry("cli:fake", {})]
+
+
+class _FakeAliasedSource:
+    """Minimal AliasedSource declaring fixed alias targets for unit testing."""
+
+    def __init__(self, targets: Sequence[str]) -> None:
+        self._targets: tuple[str, ...] = tuple(targets)
+        self.profile: str | None = None
+
+    @property
+    def name(self) -> str:
+        return "env:fake"
+
+    @property
+    def alias_targets(self) -> Sequence[str]:
+        return self._targets
+
+    def fetch(self) -> dict[str, object]:
+        return {}
+
+
+def test_validate_source_aliases_with_valid_leaf_targets_passes(app_metadata: FieldAnnotations) -> None:
+    source = _FakeAliasedSource(("database.host", "debug"))
+
+    validate_source_aliases([ContributedEntry(source, {})], app_metadata)
+
+
+def test_validate_source_aliases_with_non_aliased_source_passes(app_metadata: FieldAnnotations) -> None:
+    source = MemorySource({"debug": True}, name="mem")
+
+    validate_source_aliases([ContributedEntry(source, {"debug": True})], app_metadata)
+
+
+def test_validate_source_aliases_with_unknown_target_raises_unknown_bind_target(
+    app_metadata: FieldAnnotations,
+) -> None:
+    source = _FakeAliasedSource(("database.missing",))
+
+    with pytest.raises(UnknownBindTargetError) as exc_info:
+        validate_source_aliases([ContributedEntry(source, {})], app_metadata)
+
+    assert exc_info.value.target == "database.missing"
+
+
+def test_validate_source_aliases_with_intermediate_target_raises_intermediate_bind_target(
+    app_metadata: FieldAnnotations,
+) -> None:
+    source = _FakeAliasedSource(("database",))
+
+    with pytest.raises(IntermediateBindTargetError) as exc_info:
+        validate_source_aliases([ContributedEntry(source, {})], app_metadata)
+
+    assert exc_info.value.target == "database"

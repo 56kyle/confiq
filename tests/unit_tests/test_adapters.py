@@ -12,9 +12,12 @@ import pytest
 import typing_extensions
 from pydantic import BaseModel
 from pydantic import ValidationError
+from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from confiq._schemaless import SchemalessConfig
 from confiq.adapter._dataclass import DataclassAdapter
+from confiq.adapter._kinds import is_stdlib_dataclass
+from confiq.adapter._kinds import is_supported_nested_kind
 from confiq.adapter._path_table import build_path_table
 from confiq.adapter._pydantic import PydanticAdapter
 from confiq.adapter._schemaless import SchemalessAdapter
@@ -126,3 +129,19 @@ def test_typeddict_adapter_with_plain_typing_typeddict_at_312_constructs() -> No
     adapter = TypedDictAdapter(PlainTypingTypedDict)
 
     assert adapter.validate({"value": 1}) == {"value": 1}
+
+
+@pydantic_dataclass
+class _PydanticDataclassItem:
+    value: int
+
+
+def test_is_stdlib_dataclass_rejects_dataclass_instances() -> None:
+    stdlib_instance = DataclassNested(host="localhost")
+    pydantic_instance = _PydanticDataclassItem(value=1)
+
+    assert is_stdlib_dataclass(DataclassNested) is True
+    assert is_stdlib_dataclass(stdlib_instance) is False
+    assert is_stdlib_dataclass(pydantic_instance) is False
+    assert is_supported_nested_kind(stdlib_instance) is False
+    assert is_supported_nested_kind(pydantic_instance) is False

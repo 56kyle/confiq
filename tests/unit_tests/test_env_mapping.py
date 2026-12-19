@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import logging
+
+import pytest
+
+from confiq.source._env_mapping import EMPTY_DELIMITER_MESSAGE
 from confiq.source._env_mapping import flat_to_nested
 
 
@@ -38,3 +43,48 @@ def test_flat_to_nested_alias_with_absent_named_var_contributes_nothing() -> Non
     result = flat_to_nested({}, prefix="APP", delimiter="__", aliases={"database.url": "MISSING"})
 
     assert result == {}
+
+
+def test_flat_to_nested_with_empty_delimiter_raises_value_error() -> None:
+    with pytest.raises(ValueError, match=EMPTY_DELIMITER_MESSAGE):
+        _ = flat_to_nested({"APP": "1"}, prefix="APP", delimiter="", aliases={})
+
+
+@pytest.mark.parametrize(
+    "bad_key",
+    [
+        pytest.param("APP__DB____HOST", id="consecutive-delimiters"),
+        pytest.param("APP__DB__", id="trailing-delimiter"),
+        pytest.param("APP____HOST", id="leading-delimiter-after-prefix"),
+    ],
+)
+def test_flat_to_nested_skips_empty_segment_keys_and_warns_without_logging_value(
+    bad_key: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    redacted_payload = "do-not-emit-this-value"
+    with caplog.at_level(logging.WARNING, logger="confiq.source._env_mapping"):
+        result = flat_to_nested(
+            {bad_key: redacted_payload, "APP__OK": "yes"},
+            prefix="APP",
+            delimiter="__",
+            aliases={},
+        )
+
+    assert result == {"ok": "yes"}
+    assert bad_key in caplog.text
+    assert redacted_payload not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "bad_target",
+    [
+        pytest.param("", id="empty-target"),
+        pytest.param("db..host", id="consecutive-dots"),
+        pytest.param(".host", id="leading-dot"),
+        pytest.param("host.", id="trailing-dot"),
+    ],
+)
+def test_flat_to_nested_rejects_malformed_alias_target_paths(bad_target: str) -> None:
+    with pytest.raises(ValueError, match="alias target path"):
+        _ = flat_to_nested({}, prefix="APP", delimiter="__", aliases={bad_target: "RAW"})

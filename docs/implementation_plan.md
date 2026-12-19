@@ -39,7 +39,7 @@ ergonomics pass (ADRs `0055`–`0059`) and a repository-wide code-quality and pu
 
 ### Stage 5 — Public sync API and test primitives — DONE
 
-- `_load.py`: `ResolutionSpec`, `ResolutionSpec.schemaless()`, `spec_with()`, and `load()` positional-or-keyword overloads (ADR `0046`).
+- `_load.py`: `ResolutionSpec`, `ResolutionSpec.schemaless()`, `ResolutionSpec.with_overrides()`, `ResolutionSpec.with_sources()`, and `load()` positional-or-keyword overloads (ADR `0046`, `0059`).
 - `_schemaless.py`: read-only `SchemalessConfig`.
 - `context.py`: `override()`, `async_override()`, and `current_override()` read only by `LazyConfig` (ADR `0028`).
 
@@ -80,7 +80,7 @@ ergonomics pass (ADRs `0055`–`0059`) and a repository-wide code-quality and pu
 
 ### Stage 11 — `pytest-confiq` companion plugin (DEFERRED, ADR `0059`)
 
-- Deferred indefinitely until real-world application usage demonstrates repeated pytest-specific boilerplate that core primitives (`LazyConfig.bound_to()`, `MutableMemorySource`, `spec_with()`, `ResolutionSpec.with_sources()`) do not cleanly cover.
+- Deferred indefinitely until real-world application usage demonstrates repeated pytest-specific boilerplate that core primitives (`LazyConfig.bound_to()`, `MutableMemorySource`, `ResolutionSpec.with_overrides()`, `ResolutionSpec.with_sources()`) do not cleanly cover.
 
 ### Stage 10b+ — Additional Cloud Secret/Parameter Sources (DEFERRED)
 

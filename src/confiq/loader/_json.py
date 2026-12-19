@@ -1,4 +1,4 @@
-"""Module defining a JSON loader for configuration data."""
+"""JSON configuration loader backed by the standard library."""
 
 from __future__ import annotations
 
@@ -14,16 +14,16 @@ if TYPE_CHECKING:
 
 
 class JsonLoader:
-    """Parses JSON bytes via stdlib json (no extra required)."""
+    """JSON bytes loader using stdlib json (no optional extra required)."""
 
     suffixes: frozenset[str] = frozenset({".json"})
 
     def parse(self, raw: bytes) -> Mapping[str, Any]:
-        """Parse JSON bytes, treating empty input as an empty mapping.
+        """Parse JSON bytes, returning an empty mapping for blank input.
 
-        Lets json.JSONDecodeError surface for the source to wrap; refuses a
-        non-mapping top level.
+        Propagates json.JSONDecodeError for invalid JSON and ValueError for non-mapping top levels.
         """
         if not raw.strip():
             return {}
-        return ensure_mapping(json.loads(raw))  # pyright: ignore[reportAny]
+        decoded: object = json.loads(raw)  # pyright: ignore[reportAny]  # json.loads returns Any
+        return ensure_mapping(decoded)

@@ -197,9 +197,9 @@ It is the load-bearing wall behind multi-schema support.
 ```python
 class SchemaAdapter(Protocol[T]):
     def field_metadata(self) -> FieldAnnotations: ...
-        # dotted path → the Annotated *extras* for that field (incl. ConfigField). Not the
-        # bare type — callers that need the type hold the schema class directly.
-        # FieldAnnotations is a TypeAlias for Mapping[str, list[Any]].
+        # dotted path → immutable tuple of Annotated *extras* for that field (incl. ConfigField).
+        # Not the bare type — callers that need the type hold the schema class directly.
+        # FieldAnnotations is a TypeAlias for Mapping[str, tuple[object, ...]].
     def validate(self, data: Mapping[str, Any]) -> T: ...
         # validate/coerce the merged mapping into an instance of the declared type.
 ```
@@ -478,7 +478,7 @@ contract. Single-value intermediates remain plain types. (ADR 0023.)
 | `FieldOrigin`      | frozen dataclass | `path: str`, `value: object`, `source: str \| None`, `shadowed: tuple[str, ...]`, `is_secret: bool` | One leaf entry in an `Explanation[T]` (ADR 0056)                                                                                                                                                                                |
 | `Explanation[T]`   | frozen dataclass | `value: T`, `entries: tuple[FieldOrigin, ...]`                                                      | Return type of `explain()` / `explain_async()`, with human-readable `__str__` (ADR 0056)                                                                                                                                        |
 | `Provenance`       | `TypeAlias`      | `Mapping[str, str]`                                                                                 | Dotted field path → winning source name                                                                                                                                                                                         |
-| `FieldAnnotations` | `TypeAlias`      | `Mapping[str, list[Any]]`                                                                           | Return type of `SchemaAdapter.field_metadata`; keyed by dotted field path (the path table, ADR 0026)                                                                                                                            |
+| `FieldAnnotations` | `TypeAlias`      | `Mapping[str, tuple[object, ...]]`                                                                  | Return type of `SchemaAdapter.field_metadata`; keyed by dotted field path (the path table, ADR 0026)                                                                                                                            |
 | `Plugins`          | `TypeAlias`      | `tuple[object, ...]`                                                                                | Ordered immutable sequence of pluggy plugins in `ResolutionSpec`                                                                                                                                                                |
 
 ---
@@ -498,6 +498,7 @@ class ResolutionSpec(Generic[T]):
     profile: str | None = None
     plugins: Plugins = ()                        # custom sources / adapters / transforms
     def with_sources(self, *extra_sources: Source) -> ResolutionSpec[T]: ...  # append sources at highest precedence (ADR 0059)
+    def with_overrides(self, overrides: Mapping[str, Any]) -> ResolutionSpec[T]: ...  # append a highest-precedence MemorySource of overrides
 ```
 
 `load()` (§7.2) and `ConfigHandle` (§8) both take a spec, so they cannot drift: a handle is
@@ -522,7 +523,7 @@ The sync entry points accept `Sequence[SyncCapable]` (`SyncSource | BindingSourc
 `Sequence[SyncSource]`, so the eager-snapshot CLI sources (which are `BindingSource`s, not
 `SyncSource`s) type-check into `load()` while an `AsyncSource` stays a static type error.
 `ResolutionSpec.schemaless(sources, ...)` pins `T = SchemalessConfig` for the schemaless spec
-form, and `spec_with(spec, overrides)` (§11.2) returns a new spec with a highest-precedence
+form, and `spec.with_overrides(overrides)` (§11.2) returns a new spec with a highest-precedence
 `MemorySource(overrides)` appended.
 
 The convenience form builds a `ResolutionSpec` internally; both forms run the same resolver
@@ -953,7 +954,7 @@ The core provides the testing primitives directly, with no pytest dependency (AD
 - **`MutableMemorySource(mapping=None)`** — thread-safe mutable in-process source with `replace()`,
   deep-merging `update()`, and `clear()`, enabling zero-mocking tests of `ConfigHandle.reload()` and
   reload subscribers.
-- **`spec.with_sources(*extra_sources)`** and **`spec_with(spec, overrides)`** — pure helpers for
+- **`spec.with_sources(*extra_sources)`** and **`spec.with_overrides(overrides)`** — pure helpers for
   appending runtime sources or highest-precedence overrides to a `ResolutionSpec`.
 - **`context.override(data)`** / **`context.async_override(data)`** — `ContextVar`-based scoped data
   overlay, async-safe, read only by the `LazyConfig` proxy (`load()` never consults it).

@@ -1,12 +1,12 @@
-"""Module containing the shared schema path-table builder for the confiq adapter layer."""
+"""Shared schema path-table, secret-path, and nested-schema traversal for adapters."""
 
 from __future__ import annotations
 
 import types
 import typing
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Annotated
-from typing import Any
 from typing import cast
 from typing import get_args
 from typing import get_origin
@@ -15,11 +15,14 @@ from typing import get_type_hints
 from pydantic import Secret
 from pydantic import SecretBytes
 from pydantic import SecretStr
-from pydantic.dataclasses import is_pydantic_dataclass
+from pydantic.fields import FieldInfo
 from typing_extensions import NotRequired
 from typing_extensions import Required
 
+from confiq._paths import ancestor_paths
+from confiq._paths import is_object_mapping
 from confiq.adapter._kinds import is_base_model
+from confiq.adapter._kinds import is_pydantic_dataclass_type
 from confiq.adapter._kinds import is_supported_nested_kind
 from confiq.exceptions import SchemaError
 
@@ -28,121 +31,155 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from collections.abc import Mapping
 
-    from pydantic.fields import FieldInfo
-
     from confiq._types import FieldAnnotations
 
 
-_SECRET_TYPES: tuple[type[Any], ...] = (Secret, SecretStr, SecretBytes)
+_SECRET_TYPES: tuple[type[object], ...] = (Secret, SecretStr, SecretBytes)
 # Optional[T] / typing.Union[A, B] still resolve get_origin() to typing.Union on Python 3.10+.
 _TYPING_UNION: object = cast("object", getattr(typing, "Union"))  # noqa: B009  # avoids pyright reportDeprecated on typing.Union
 
 
+@dataclass(frozen=True)
+class NestedSchema:
+    """A reachable nested schema struct paired with its dotted path from the root."""
+
+    path: str
+    schema: type[object]
+
+
+@dataclass(frozen=True)
+class _SchemaField:
+    """A single resolved field descriptor emitted while walking a schema tree."""
+
+    path: str
+    field_type: object
+    extras: tuple[object, ...]
+
+
+@dataclass(frozen=True)
+class _UnwrappedType:
+    """Inner field type paired with collected Annotated metadata extras."""
+
+    field_type: object
+    extras: tuple[object, ...]
+
+
 def is_secret_value(value: object) -> bool:
-    """Report whether a runtime value is an instance of a Pydantic Secret type (ADR 0055)."""
+    """Report whether a runtime *value* is a Pydantic Secret instance (ADR 0055)."""
     return isinstance(value, _SECRET_TYPES)
 
 
-def secret_paths(schema: type[Any] | None) -> frozenset[str]:
+def secret_paths(schema: type[object] | None) -> frozenset[str]:
     """Return dotted paths whose field annotations use a Pydantic Secret type (ADR 0055).
 
-    Detects SecretStr, SecretBytes, and Secret[T], including inside Optional/Union,
+    Detects SecretStr, SecretBytes, and Secret[T], including inside Optional, Union,
     Annotated, Required, and NotRequired wrappers. Returns an empty set for schemaless
     or non-built-in plugin schemas.
     """
     if schema is None or not is_supported_nested_kind(schema):
         return frozenset()
-    return frozenset(path for path, field_type, _extras in _iter_schema_fields(schema) if _is_secret_type(field_type))
+    return frozenset(field.path for field in _iter_schema_fields(schema) if _is_secret_type(field.field_type))
 
 
-def iter_nested_schemas(schema: type[Any]) -> Iterator[tuple[str, type[Any]]]:
-    """Yield (dotted_path, nested_schema) for every reachable nested schema struct (ADR 0026, 0057).
+def iter_nested_schemas(schema: type[object]) -> Iterator[NestedSchema]:
+    """Yield every reachable nested schema struct with cycle protection (ADR 0026, 0057).
 
-    Follows the same fixed-path recursion boundary as build_path_table (nested BaseModel,
-    pydantic/stdlib dataclass, and TypedDict; stops at scalars, collections, and unions),
-    with cycle protection.
+    Follows the fixed-path recursion boundary of build_path_table: recurses through nested
+    BaseModel, Pydantic/stdlib dataclass, and TypedDict fields, stopping at scalars,
+    collections, and unions.
     """
     if not is_supported_nested_kind(schema):
         return
-    for path, field_type, _extras in _iter_schema_fields(schema):
-        if is_supported_nested_kind(field_type) and isinstance(field_type, type):
-            yield path, field_type
+    for field in _iter_schema_fields(schema):
+        if is_supported_nested_kind(field.field_type) and isinstance(field.field_type, type):
+            yield NestedSchema(path=field.path, schema=field.field_type)
 
 
 def leaf_paths(table: FieldAnnotations) -> frozenset[str]:
-    """Return the path-table keys with no descendant key: the bindable leaves (ADR 0026, 0027).
+    """Return path-table keys with no descendant key, identifying bindable leaves (ADR 0026, 0027)."""
+    ancestors: frozenset[str] = ancestor_paths(table)
+    return frozenset(key for key in table if key not in ancestors)
 
-    Intermediate nested-model nodes are present in the table but are dotted prefixes of deeper
-    keys, so they are excluded; only true leaves are bindable by CLI name convention or an
-    explicit ConfigBind target.
+
+def build_path_table(schema: type[object]) -> FieldAnnotations:
+    """Build the dotted-path table for *schema* across all nested schema kinds (ADR 0026).
+
+    Includes intermediate nested-model nodes alongside leaves; each value is an immutable
+    tuple of Annotated extras for that path. Stops at scalars, collections, and unions.
     """
-    keys: set[str] = set(table)
-    return frozenset(key for key in keys if not any(other != key and other.startswith(f"{key}.") for other in keys))
-
-
-def build_path_table(schema: type[Any]) -> FieldAnnotations:
-    """Build the dotted-path table for a schema, recursing through nested schema kinds (ADR 0026).
-
-    Keys are dotted paths from the schema root, including intermediate nested-model nodes;
-    values are the list of Annotated extras for that path (empty when the field is not
-    Annotated). Recursion stops at scalars, collections, and unions - those contribute a
-    single leaf entry and no per-element paths. Each nested type is dispatched by its own
-    kind, so a pydantic model nesting a stdlib dataclass reads each subtree correctly.
-    """
-    return {path: extras for path, _field_type, extras in _iter_schema_fields(schema)}
+    return {field.path: field.extras for field in _iter_schema_fields(schema)}
 
 
 def _iter_schema_fields(
     schema: object,
     prefix: str = "",
     active_ancestors: set[object] | None = None,
-) -> Iterator[tuple[str, object, list[Any]]]:
-    """Yield (dotted_path, field_type, annotated_extras) across nested schema kinds with cycle protection."""
-    ancestors = {schema} if active_ancestors is None else active_ancestors
-    for name, field_type, extras in _read_fields(schema):
-        path = f"{prefix}.{name}" if prefix else name
-        yield path, field_type, extras
-        if not is_supported_nested_kind(field_type) or field_type in ancestors:
+) -> Iterator[_SchemaField]:
+    """Yield _SchemaField descriptors across nested schema kinds with cycle protection."""
+    ancestors: set[object] = {schema} if active_ancestors is None else active_ancestors
+    for field in _read_fields(schema):
+        path: str = f"{prefix}.{field.path}" if prefix else field.path
+        yield _SchemaField(path=path, field_type=field.field_type, extras=field.extras)
+        if not is_supported_nested_kind(field.field_type) or field.field_type in ancestors:
             continue
-        ancestors.add(field_type)
+        ancestors.add(field.field_type)
         try:
-            yield from _iter_schema_fields(field_type, path, ancestors)
+            yield from _iter_schema_fields(field.field_type, path, ancestors)
         finally:
-            ancestors.discard(field_type)
+            ancestors.discard(field.field_type)
 
 
 def _is_secret_type(annotation: object) -> bool:
-    """Report whether a field annotation resolves to a Pydantic Secret type (ADR 0055)."""
+    """Report whether *annotation* resolves to a Pydantic Secret type (ADR 0055)."""
     if isinstance(annotation, type) and issubclass(annotation, _SECRET_TYPES):
         return True
     origin: object = get_origin(annotation)
     if origin is None:
         return False
     if origin is Annotated or origin is Required or origin is NotRequired:
-        args: tuple[object, ...] = get_args(annotation)
-        return bool(args) and _is_secret_type(args[0])
+        wrapped_args: tuple[object, ...] = get_args(annotation)
+        return bool(wrapped_args) and _is_secret_type(wrapped_args[0])
     if origin is _TYPING_UNION or origin is types.UnionType:
         union_args: tuple[object, ...] = get_args(annotation)
         return any(_is_secret_type(arg) for arg in union_args)
     return isinstance(origin, type) and issubclass(origin, _SECRET_TYPES)
 
 
-def _read_fields(schema: object) -> Iterator[tuple[str, object, list[Any]]]:
+def _read_fields(schema: object) -> Iterator[_SchemaField]:
+    """Yield immediate field descriptors for a BaseModel, Pydantic dataclass, dataclass, or TypedDict."""
     if is_base_model(schema):
         yield from _read_field_infos(schema.model_fields)
         return
-    if isinstance(schema, type) and is_pydantic_dataclass(schema):
-        yield from _read_field_infos(schema.__pydantic_fields__)
+    if is_pydantic_dataclass_type(schema):
+        yield from _read_field_infos(_pydantic_dataclass_fields(schema))
         return
     yield from _read_type_hint_fields(schema)
 
 
-def _read_field_infos(fields: Mapping[str, FieldInfo]) -> Iterator[tuple[str, object, list[Any]]]:
-    for name, info in fields.items():
-        yield name, info.annotation, list(info.metadata)
+def _pydantic_dataclass_fields(schema: object) -> dict[str, FieldInfo]:
+    """Extract and validate __pydantic_fields__ from a Pydantic dataclass type."""
+    raw_fields: object = getattr(schema, "__pydantic_fields__", None)
+    schema_name: str = getattr(schema, "__name__", repr(schema))
+    if not is_object_mapping(raw_fields):
+        raise SchemaError(f"Pydantic dataclass {schema_name} does not expose a __pydantic_fields__ mapping")
+    validated: dict[str, FieldInfo] = {}
+    for name, field_info in raw_fields.items():
+        if not isinstance(name, str) or not isinstance(field_info, FieldInfo):
+            raise SchemaError(
+                f"Pydantic dataclass {schema_name} exposed invalid __pydantic_fields__ entry for {name!r}",
+            )
+        validated[name] = field_info
+    return validated
 
 
-def _read_type_hint_fields(schema: object) -> Iterator[tuple[str, object, list[Any]]]:
+def _read_field_infos(fields: Mapping[str, FieldInfo]) -> Iterator[_SchemaField]:
+    """Yield _SchemaField descriptors from Pydantic FieldInfo entries."""
+    for name, field_info in fields.items():
+        yield _SchemaField(path=name, field_type=field_info.annotation, extras=tuple(field_info.metadata))
+
+
+def _read_type_hint_fields(schema: object) -> Iterator[_SchemaField]:
+    """Yield _SchemaField descriptors via typing.get_type_hints, raising SchemaError on unresolved refs."""
     try:
         hints: dict[str, object] = get_type_hints(schema, include_extras=True)
     except NameError as error:
@@ -151,21 +188,19 @@ def _read_type_hint_fields(schema: object) -> Iterator[tuple[str, object, list[A
             f"could not resolve type hints for schema {schema_name}: unresolved forward reference {error.name!r}",
         ) from error
     for name, hint in hints.items():
-        field_type, extras = _unwrap_field_type(hint)
-        yield name, field_type, extras
+        unwrapped: _UnwrappedType = _unwrap_field_type(hint)
+        yield _SchemaField(path=name, field_type=unwrapped.field_type, extras=unwrapped.extras)
 
 
-def _unwrap_field_type(hint: object) -> tuple[object, list[Any]]:
+def _unwrap_field_type(hint: object) -> _UnwrappedType:
     """Strip Annotated (collecting extras) and Required/NotRequired wrappers in any order."""
-    current = hint
-    extras: list[Any] = []
-    while True:
-        origin: object = get_origin(current)
-        if origin is Annotated:
-            args: tuple[object, ...] = get_args(current)
-            extras = [*args[1:], *extras]
-            current = args[0]
-        elif origin is Required or origin is NotRequired:
-            current = cast("object", get_args(current)[0])
-        else:
-            return current, extras
+    origin: object = get_origin(hint)
+    args: tuple[object, ...] = get_args(hint)
+    if not args:
+        return _UnwrappedType(field_type=hint, extras=())
+    if origin is Annotated:
+        inner: _UnwrappedType = _unwrap_field_type(args[0])
+        return _UnwrappedType(field_type=inner.field_type, extras=(*inner.extras, *args[1:]))
+    if origin is Required or origin is NotRequired:
+        return _unwrap_field_type(args[0])
+    return _UnwrappedType(field_type=hint, extras=())
