@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from dataclasses import field
 from typing import TYPE_CHECKING
 from typing import Any
-from typing import cast
+from typing import TypeVar
+
+from confiq._paths import is_object_mapping
+from confiq._paths import is_str_dict
 
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from collections.abc import Sequence
 
     from confiq._types import Provenance
+
+
+_KT = TypeVar("_KT")
 
 
 @dataclass(frozen=True)
@@ -71,19 +77,22 @@ class _MergeState:
     def _merge_mapping(
         self,
         target: dict[str, object],
-        overlay: Mapping[str, object],
+        overlay: Mapping[_KT, object],
         *,
         source_name: str,
         path_prefix: str,
     ) -> None:
         """Recursively overlay *overlay* onto *target*, tracking provenance at each leaf."""
         for key, incoming in overlay.items():
+            if not isinstance(key, str):
+                location: str = f" at {path_prefix!r}" if path_prefix else ""
+                raise ValueError(f"mapping keys must be str{location}, got {type(key).__name__} ({key!r})")
             path: str = f"{path_prefix}.{key}" if path_prefix else key
-            if isinstance(incoming, Mapping):
+            if is_object_mapping(incoming):
                 branch: dict[str, object] = self._ensure_branch(target, key, path)
                 self._merge_mapping(
                     branch,
-                    cast("Mapping[str, object]", incoming),
+                    incoming,
                     source_name=source_name,
                     path_prefix=path,
                 )
@@ -93,8 +102,8 @@ class _MergeState:
     def _ensure_branch(self, target: dict[str, object], key: str, path: str) -> dict[str, object]:
         """Return an existing nested dict at *key*, or replace a scalar leaf with a fresh branch."""
         existing: object = target.get(key)
-        if isinstance(existing, dict):
-            return cast("dict[str, object]", existing)
+        if is_str_dict(existing):
+            return existing
         branch: dict[str, object] = {}
         target[key] = branch
         _ = self._provenance.pop(path, None)

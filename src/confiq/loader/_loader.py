@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from typing import TYPE_CHECKING
 from typing import Any
-from typing import cast
 
 from typing_extensions import Protocol
 from typing_extensions import runtime_checkable
+
+from confiq._paths import is_object_mapping
+from confiq._paths import validate_str_keyed_mapping
+
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 @runtime_checkable
@@ -25,7 +31,7 @@ _NON_MAPPING_MESSAGE: str = "top-level must be a mapping"
 
 
 def ensure_mapping(value: object) -> dict[str, Any]:
-    """Return *value* as a dict, or raise ValueError if top-level input is not a mapping (ADR 0041)."""
-    if not isinstance(value, Mapping):
+    """Validate *value* is a str-keyed mapping, raising ValueError otherwise (ADR 0041)."""
+    if not is_object_mapping(value):
         raise ValueError(f"{_NON_MAPPING_MESSAGE}, got {type(value).__name__}")
-    return dict(cast("Mapping[str, Any]", value))
+    return validate_str_keyed_mapping(value)

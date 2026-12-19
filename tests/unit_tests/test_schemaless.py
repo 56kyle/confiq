@@ -59,3 +59,10 @@ def test_schemaless_config_isolates_from_external_input_mutations() -> None:
 
     assert config["host"] == "localhost"
     assert config["database"]["port"] == 5432
+
+
+def test_schemaless_config_rejects_non_str_keys() -> None:
+    bad_data: object = {"database": {1: "bad"}}
+
+    with pytest.raises(ValueError, match="mapping keys must be str"):
+        _ = SchemalessConfig(bad_data)  # pyright: ignore[reportArgumentType]  # exercising runtime guard

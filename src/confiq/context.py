@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Any
 
+from confiq._paths import validate_str_keyed_mapping
+
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -41,7 +43,7 @@ _OVERRIDE_VAR: ContextVar[OverrideFrame | None] = ContextVar("_confiq_override",
 @contextmanager
 def override(data: Mapping[str, Any]) -> Generator[None, None, None]:
     """Install a scoped data overlay for the LazyConfig proxy; inner overrides replace outer ones (ADR 0028)."""
-    frame: OverrideFrame = OverrideFrame(data=deepcopy(dict(data)))
+    frame: OverrideFrame = OverrideFrame(data=deepcopy(validate_str_keyed_mapping(data)))
     token: Token[OverrideFrame | None] = _OVERRIDE_VAR.set(frame)
     try:
         yield
@@ -52,7 +54,7 @@ def override(data: Mapping[str, Any]) -> Generator[None, None, None]:
 @asynccontextmanager
 async def async_override(data: Mapping[str, Any]) -> AsyncGenerator[None, None]:
     """Install an async-scoped data overlay that propagates within the current task across await."""
-    frame: OverrideFrame = OverrideFrame(data=deepcopy(dict(data)))
+    frame: OverrideFrame = OverrideFrame(data=deepcopy(validate_str_keyed_mapping(data)))
     token: Token[OverrideFrame | None] = _OVERRIDE_VAR.set(frame)
     try:
         yield
