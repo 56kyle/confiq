@@ -12,6 +12,9 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 
+EMPTY_DELIMITER_MESSAGE: str = "delimiter must be a non-empty string"
+
+
 def flat_to_nested(
     flat: Mapping[str, str | None],
     *,
@@ -23,8 +26,10 @@ def flat_to_nested(
 
     Keys matching *prefix* + *delimiter* (or all keys when *prefix* is empty) split on
     *delimiter* into lowercase segments. Aliases apply afterward so an explicit alias wins
-    over the prefix convention at the same dotted path.
+    over the prefix convention at the same dotted path. Raises ValueError on empty *delimiter*.
     """
+    if not delimiter:
+        raise ValueError(EMPTY_DELIMITER_MESSAGE)
     result: dict[str, Any] = {}
     boundary: str = f"{prefix}{delimiter}" if prefix else ""
     for key, value in flat.items():

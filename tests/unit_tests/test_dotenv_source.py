@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from confiq.exceptions import SourceError
 from confiq.exceptions import SourceNotFoundError
 from confiq.source._dotenv import DotenvSource
 
@@ -55,3 +56,15 @@ def test_dotenv_source_name_includes_path(tmp_path: Path) -> None:
     path = tmp_path / ".env"
 
     assert DotenvSource(path).name == f"dotenv:{path}"
+
+
+def test_dotenv_source_fetch_with_non_utf8_file_raises_source_error(tmp_path: Path) -> None:
+    pytest.importorskip("dotenv")
+    path = tmp_path / ".env"
+    path.write_bytes(b"\xff\xfe\x00invalid")
+
+    with pytest.raises(SourceError) as exc_info:
+        DotenvSource(path).fetch()
+
+    assert not isinstance(exc_info.value, SourceNotFoundError)
+    assert str(path) in str(exc_info.value)

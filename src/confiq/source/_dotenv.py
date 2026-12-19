@@ -51,7 +51,7 @@ class DotenvSource:
     def fetch(self) -> Mapping[str, Any]:
         """Read and nest the .env file, raising SourceNotFoundError if required and absent.
 
-        Propagates ImportError when confiq[dotenv] is missing and wraps OSError in SourceError.
+        Propagates ImportError when confiq[dotenv] is missing and wraps read/decode errors in SourceError.
         """
         if not self._path.exists():
             if self._required:
@@ -63,6 +63,6 @@ class DotenvSource:
                 "dict[str, str | None]",
                 dotenv_module.dotenv_values(self._path),  # pyright: ignore[reportAny]  # optional-dep module attr is Any
             )
-        except OSError as error:
+        except (OSError, UnicodeDecodeError) as error:
             raise SourceError(self.name, str(error)) from error
         return flat_to_nested(values, prefix="", delimiter=_DELIMITER, aliases=self._aliases)

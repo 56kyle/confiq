@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import pytest
+
+from confiq.source._env_mapping import EMPTY_DELIMITER_MESSAGE
 from confiq.source._env_mapping import flat_to_nested
 
 
@@ -38,3 +41,8 @@ def test_flat_to_nested_alias_with_absent_named_var_contributes_nothing() -> Non
     result = flat_to_nested({}, prefix="APP", delimiter="__", aliases={"database.url": "MISSING"})
 
     assert result == {}
+
+
+def test_flat_to_nested_with_empty_delimiter_raises_value_error() -> None:
+    with pytest.raises(ValueError, match=EMPTY_DELIMITER_MESSAGE):
+        _ = flat_to_nested({"APP": "1"}, prefix="APP", delimiter="", aliases={})

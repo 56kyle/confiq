@@ -6,6 +6,7 @@ import os
 from typing import TYPE_CHECKING
 from typing import Any
 
+from confiq.source._env_mapping import EMPTY_DELIMITER_MESSAGE
 from confiq.source._env_mapping import flat_to_nested
 
 
@@ -25,6 +26,8 @@ class EnvSource:
         aliases: Mapping[str, str] | None = None,
         profile: str | None = None,
     ) -> None:
+        if not delimiter:
+            raise ValueError(EMPTY_DELIMITER_MESSAGE)
         self._prefix: str = prefix
         self._delimiter: str = delimiter
         self._aliases: dict[str, str] = dict(aliases or {})
