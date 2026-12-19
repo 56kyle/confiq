@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from dataclasses import field
 from typing import TYPE_CHECKING
 
 import pytest
@@ -178,3 +180,16 @@ def test_build_explanation_for_schemaless_projects_snapshot_leaves() -> None:
             FieldOrigin(path="debug", value=True, source="file:base.toml", shadowed=(), is_secret=False),
         ),
     )
+
+
+@dataclass
+class _DataclassWithUnsetField:
+    host: str
+    computed: int = field(init=False)
+
+
+def test__read_resolved_path_with_unset_init_false_dataclass_field_returns_none() -> None:
+    instance = _DataclassWithUnsetField(host="localhost")
+
+    assert _read_resolved_path(instance, ["host"]) == LookupHit("localhost")
+    assert _read_resolved_path(instance, ["computed"]) is None

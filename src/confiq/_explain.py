@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Any
@@ -16,6 +15,8 @@ from typing_extensions import override
 
 from confiq._paths import LookupHit
 from confiq._paths import ancestor_paths
+from confiq._paths import is_object_dict
+from confiq._paths import is_object_mapping
 from confiq._paths import read_mapping_path
 from confiq.adapter._path_table import is_secret_value
 from confiq.adapter._path_table import leaf_paths
@@ -32,6 +33,7 @@ _T_co = TypeVar("_T_co", covariant=True)
 
 SECRET_MASK: str = "**********"  # noqa: S105  # redaction placeholder, not a credential
 _DEFAULT_SOURCE_LABEL: str = "<default>"
+_MISSING: object = object()
 
 
 @dataclass(frozen=True)
@@ -197,14 +199,14 @@ def _read_resolved_path(root: object, segments: Sequence[str]) -> LookupHit | No
 
 def _read_segment(current: object, segment: str) -> LookupHit | None:
     """Read a single path *segment* from a mapping, BaseModel, dataclass, or object attribute."""
-    if isinstance(current, Mapping):
-        mapping: Mapping[str, object] = cast("Mapping[str, object]", current)
-        if segment not in mapping:
+    if is_object_mapping(current):
+        if segment not in current:
             return None
-        return LookupHit(value=mapping[segment])
+        return LookupHit(value=current[segment])
     if isinstance(current, BaseModel):
         if segment in type(current).model_fields:
-            return LookupHit(value=cast("object", getattr(current, segment)))
+            field_value: object = cast("object", getattr(current, segment, _MISSING))
+            return None if field_value is _MISSING else LookupHit(value=field_value)
         extras: dict[str, Any] | None = current.model_extra
         if extras is not None and segment in extras:
             return LookupHit(value=cast("object", extras[segment]))
@@ -212,12 +214,12 @@ def _read_segment(current: object, segment: str) -> LookupHit | None:
     if dataclasses.is_dataclass(current) and not isinstance(current, type):
         field_names: set[str] = {dataclass_field.name for dataclass_field in dataclasses.fields(current)}
         if segment in field_names:
-            return LookupHit(value=cast("object", getattr(current, segment)))
+            dc_value: object = cast("object", getattr(current, segment, _MISSING))
+            return None if dc_value is _MISSING else LookupHit(value=dc_value)
         return None
     instance_attributes: object = getattr(current, "__dict__", None)
-    if isinstance(instance_attributes, dict) and segment in instance_attributes:
-        attribute_dict: dict[str, object] = cast("dict[str, object]", instance_attributes)
-        return LookupHit(value=attribute_dict[segment])
+    if is_object_dict(instance_attributes) and segment in instance_attributes:
+        return LookupHit(value=instance_attributes[segment])
     return None
 
 
