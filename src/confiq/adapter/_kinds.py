@@ -28,7 +28,7 @@ def is_pydantic_schema(schema: object) -> bool:
 
 def is_stdlib_dataclass(schema: object) -> bool:
     """Report whether *schema* is a stdlib dataclass and not a Pydantic dataclass."""
-    return dataclasses.is_dataclass(schema) and not is_pydantic_dataclass_type(schema)
+    return isinstance(schema, type) and dataclasses.is_dataclass(schema) and not is_pydantic_dataclass_type(schema)
 
 
 def is_typed_dict(schema: object) -> bool:
