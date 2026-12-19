@@ -191,3 +191,8 @@ def test_aws_secrets_manager_source_fetch_with_yaml_loader_override_returns_nest
 
 def test_aws_secrets_manager_source_name_includes_secret_id() -> None:
     assert AwsSecretsManagerSource("app/config").name == "aws-secrets:app/config"
+
+
+def test_aws_secrets_manager_source_init_with_empty_secret_id_raises_value_error() -> None:
+    with pytest.raises(ValueError, match="secret_id must not be empty"):
+        _ = AwsSecretsManagerSource("")

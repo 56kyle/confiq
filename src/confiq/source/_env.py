@@ -8,6 +8,7 @@ from typing import Any
 
 from confiq.source._env_mapping import EMPTY_DELIMITER_MESSAGE
 from confiq.source._env_mapping import flat_to_nested
+from confiq.source._env_mapping import validate_aliases
 
 
 if TYPE_CHECKING:
@@ -31,6 +32,7 @@ class EnvSource:
         self._prefix: str = prefix
         self._delimiter: str = delimiter
         self._aliases: dict[str, str] = dict(aliases or {})
+        validate_aliases(self._aliases)
         self.profile: str | None = profile
 
     @property

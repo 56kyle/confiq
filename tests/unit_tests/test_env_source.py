@@ -79,3 +79,8 @@ def test_env_source_exposes_profile() -> None:
 def test_env_source_init_with_empty_delimiter_raises_value_error() -> None:
     with pytest.raises(ValueError, match=EMPTY_DELIMITER_MESSAGE):
         _ = EnvSource("APP", delimiter="")
+
+
+def test_env_source_init_with_malformed_alias_target_raises_value_error() -> None:
+    with pytest.raises(ValueError, match="alias target path"):
+        _ = EnvSource("APP", aliases={"db..host": "DB_HOST"})

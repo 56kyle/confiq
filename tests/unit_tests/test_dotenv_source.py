@@ -68,3 +68,10 @@ def test_dotenv_source_fetch_with_non_utf8_file_raises_source_error(tmp_path: Pa
 
     assert not isinstance(exc_info.value, SourceNotFoundError)
     assert str(path) in str(exc_info.value)
+
+
+def test_dotenv_source_init_rejects_empty_path_and_malformed_alias() -> None:
+    with pytest.raises(ValueError, match="path must not be empty"):
+        _ = DotenvSource("")
+    with pytest.raises(ValueError, match="alias target path"):
+        _ = DotenvSource(".env", aliases={"db..host": "DB_HOST"})

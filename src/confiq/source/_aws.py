@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING
 from typing import Any
 
 from confiq._imports import import_optional
+from confiq._paths import is_object_mapping
+from confiq._paths import validate_str_keyed_mapping
 from confiq.exceptions import SourceError
 from confiq.exceptions import SourceNotFoundError
 from confiq.loader._json import JsonLoader
@@ -44,6 +46,8 @@ class AwsSecretsManagerSource:
         required: bool = True,
         profile: str | None = None,
     ) -> None:
+        if not secret_id.strip():
+            raise ValueError("AwsSecretsManagerSource secret_id must not be empty")
         self._secret_id: str = secret_id
         self._region_name: str | None = region_name
         self._profile_name: str | None = profile_name
@@ -60,7 +64,7 @@ class AwsSecretsManagerSource:
     def fetch(self) -> Mapping[str, Any]:
         """Fetch and decode the secret, raising SourceNotFoundError if required and absent (ADR 0040, 0053)."""
         client: _SecretsClient = self._create_secrets_client()
-        response: Mapping[str, Any] | None = self._fetch_secret_response(client)
+        response: Mapping[object, object] | None = self._fetch_secret_response(client)
         if response is None:
             return {}
         return self._decode(response)
@@ -76,18 +80,24 @@ class AwsSecretsManagerSource:
         except Exception as error:
             raise SourceError(self.name, str(error)) from error
 
-    def _fetch_secret_response(self, client: _SecretsClient) -> Mapping[str, Any] | None:
+    def _fetch_secret_response(self, client: _SecretsClient) -> Mapping[object, object] | None:
         """Call get_secret_value, returning None for an absent optional secret."""
         try:
-            return client.get_secret_value(SecretId=self._secret_id)
+            response: object = client.get_secret_value(SecretId=self._secret_id)
         except client.exceptions.ResourceNotFoundException as error:
             if self._required:
                 raise SourceNotFoundError(self.name, f"secret not found: {self._secret_id}") from error
             return None
         except Exception as error:
             raise SourceError(self.name, str(error)) from error
+        if not is_object_mapping(response):
+            raise SourceError(
+                self.name,
+                f"get_secret_value() returned unexpected type {type(response).__name__}",
+            )
+        return response
 
-    def _decode(self, response: Mapping[str, Any]) -> Mapping[str, Any]:
+    def _decode(self, response: Mapping[object, object]) -> Mapping[str, Any]:
         """Extract SecretString from *response* and decode it through the configured Loader."""
         secret_string: object = response.get("SecretString")
         if not isinstance(secret_string, str):
@@ -96,7 +106,8 @@ class AwsSecretsManagerSource:
                 "secret has no SecretString (binary-only secrets are unsupported)",
             )
         try:
-            return self._loader.parse(secret_string.encode())
+            parsed: object = self._loader.parse(secret_string.encode())
+            return validate_str_keyed_mapping(parsed)
         except ImportError:
             raise
         except Exception as error:

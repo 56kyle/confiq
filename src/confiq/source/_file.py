@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from typing import Any
 
 from confiq._imports import import_optional
+from confiq._paths import validate_str_keyed_mapping
 from confiq.exceptions import SourceError
 from confiq.exceptions import SourceNotFoundError
 from confiq.loader._registry import loader_for_suffix
@@ -58,7 +59,10 @@ class FileSource:
         profile: str | None = None,
         storage_options: Mapping[str, Any] | None = None,
     ) -> None:
-        self._location: str = str(path)
+        location: str = str(path)
+        if not location.strip():
+            raise ValueError("FileSource path must not be empty")
+        self._location: str = location
         self._loader: Loader | None = loader
         self._required: bool = required
         self.profile: str | None = profile
@@ -103,7 +107,8 @@ class FileSource:
         if loader is None:
             raise SourceError(self.name, f"no loader for suffix {self._suffix!r}")
         try:
-            return loader.parse(content)
+            parsed: object = loader.parse(content)
+            return validate_str_keyed_mapping(parsed)
         except ImportError:
             raise
         except Exception as error:

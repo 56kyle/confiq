@@ -280,3 +280,24 @@ def test_file_source_fetch_wraps_os_error_when_path_is_directory(tmp_path: Path)
 
     assert not isinstance(exc_info.value, SourceNotFoundError)
     assert str(directory) in str(exc_info.value)
+
+
+def test_file_source_init_with_empty_path_raises_value_error() -> None:
+    with pytest.raises(ValueError, match="path must not be empty"):
+        _ = FileSource("")
+
+
+class _NonStrKeyLoader:
+    suffixes: frozenset[str] = frozenset({".json"})
+
+    def parse(self, raw: bytes) -> dict[object, object]:
+        _ = raw
+        return {1: "bad-key"}
+
+
+def test_file_source_fetch_wraps_custom_loader_non_str_keys_in_source_error(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text("{}")
+
+    with pytest.raises(SourceError, match="mapping keys must be str"):
+        _ = FileSource(path, loader=_NonStrKeyLoader()).fetch()  # pyright: ignore[reportArgumentType]  # exercising runtime guard against buggy custom Loader

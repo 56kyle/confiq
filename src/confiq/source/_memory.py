@@ -9,6 +9,7 @@ from typing import Any
 
 from confiq._merge import FetchedEntry
 from confiq._merge import merge_sources
+from confiq._paths import validate_str_keyed_mapping
 
 
 if TYPE_CHECKING:
@@ -25,7 +26,7 @@ class MemorySource:
         name: str = "memory",
         profile: str | None = None,
     ) -> None:
-        self._data: dict[str, Any] = copy.deepcopy(dict(data))
+        self._data: dict[str, Any] = copy.deepcopy(validate_str_keyed_mapping(data))
         self._name: str = name
         self.profile: str | None = profile
 
@@ -55,7 +56,9 @@ class MutableMemorySource:
         profile: str | None = None,
     ) -> None:
         self._lock: threading.Lock = threading.Lock()
-        self._data: dict[str, Any] = copy.deepcopy(dict(data)) if data is not None else {}
+        self._data: dict[str, Any] = (
+            copy.deepcopy(validate_str_keyed_mapping(data)) if data is not None else {}
+        )
         self._name: str = name
         self.profile: str | None = profile
 
@@ -71,13 +74,13 @@ class MutableMemorySource:
 
     def replace(self, data: Mapping[str, Any]) -> None:
         """Replace the stored mapping with a deep copy of *data*."""
-        snapshot: dict[str, Any] = copy.deepcopy(dict(data))
+        snapshot: dict[str, Any] = copy.deepcopy(validate_str_keyed_mapping(data))
         with self._lock:
             self._data = snapshot
 
     def update(self, data: Mapping[str, Any]) -> None:
         """Deep-merge *data* into the stored mapping using confiq merge semantics."""
-        patch: dict[str, Any] = copy.deepcopy(dict(data))
+        patch: dict[str, Any] = copy.deepcopy(validate_str_keyed_mapping(data))
         with self._lock:
             merged: Mapping[str, Any] = merge_sources(
                 [
