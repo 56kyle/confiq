@@ -54,6 +54,16 @@ def test_resolution_spec_defaults_profile_and_plugins() -> None:
     assert spec.plugins == ()
 
 
+def test_resolution_spec_coerces_plugins_to_tuple_without_aliasing() -> None:
+    plugins_list = [object()]
+    spec = ResolutionSpec(SinglePort, [MemorySource({"port": 1})], plugins=plugins_list)  # pyright: ignore[reportArgumentType]  # exercising runtime coercion
+
+    plugins_list.append(object())
+
+    assert isinstance(spec.plugins, tuple)
+    assert len(spec.plugins) == 1
+
+
 def test_resolution_spec_schemaless_leaves_schema_none() -> None:
     spec = ResolutionSpec.schemaless([MemorySource({"port": 1})])
 

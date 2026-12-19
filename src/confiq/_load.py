@@ -46,8 +46,9 @@ class ResolutionSpec(Generic[T]):
     plugins: Plugins = ()
 
     def __post_init__(self) -> None:
-        """Store sources as an immutable tuple."""
+        """Store sources and plugins as immutable tuples."""
         object.__setattr__(self, "sources", tuple(self.sources))
+        object.__setattr__(self, "plugins", tuple(self.plugins))
 
     def with_sources(self, *extra_sources: Source) -> ResolutionSpec[T]:
         """Return a new spec with *extra_sources* appended at highest precedence (ADR 0059)."""
@@ -108,7 +109,7 @@ def load(
     spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins)
     return resolve(
         spec.schema,
-        cast("Sequence[SyncCapable]", spec.sources),
+        spec.sources,
         profile=spec.profile,
         plugins=spec.plugins,
     )
@@ -204,7 +205,7 @@ def explain(
     spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins)
     return resolve_with_explanation(
         spec.schema,
-        cast("Sequence[SyncCapable]", spec.sources),
+        spec.sources,
         profile=spec.profile,
         plugins=spec.plugins,
     )

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import cast
+from typing import overload
 
 import pluggy
 
@@ -13,14 +14,16 @@ from confiq.adapter._kinds import is_pydantic_schema
 from confiq.adapter._kinds import is_stdlib_dataclass
 from confiq.adapter._kinds import is_typed_dict
 from confiq.adapter._pydantic import PydanticAdapter
+from confiq.adapter._schema_adapter import SchemaAdapter
 from confiq.adapter._schemaless import SchemalessAdapter
 from confiq.adapter._typeddict import TypedDictAdapter
 from confiq.exceptions import SchemaError
 
 
 if TYPE_CHECKING:
+    from confiq._schemaless import SchemalessConfig
     from confiq._types import Plugins
-    from confiq.adapter._schema_adapter import SchemaAdapter
+    from confiq._types import T
 
 
 hookspec: pluggy.HookspecMarker = pluggy.HookspecMarker("confiq")
@@ -70,12 +73,26 @@ def make_plugin_manager(extra_plugins: Plugins = ()) -> pluggy.PluginManager:
     return manager
 
 
-def resolve_schema_adapter(manager: pluggy.PluginManager, schema: type[Any] | None) -> SchemaAdapter[Any]:
-    """Run the resolution hook and raise SchemaError if no adapter claims *schema* (ADR 0030)."""
-    adapter: SchemaAdapter[Any] | None = cast(
-        "SchemaAdapter[Any] | None",
-        manager.hook.confiq_get_schema_adapter(schema=schema),
-    )
-    if adapter is None:
+@overload
+def resolve_schema_adapter(manager: pluggy.PluginManager, schema: type[T]) -> SchemaAdapter[T]: ...
+@overload
+def resolve_schema_adapter(manager: pluggy.PluginManager, schema: None) -> SchemaAdapter[SchemalessConfig]: ...
+@overload
+def resolve_schema_adapter(
+    manager: pluggy.PluginManager,
+    schema: type[T] | None,
+) -> SchemaAdapter[T | SchemalessConfig]: ...
+def resolve_schema_adapter(
+    manager: pluggy.PluginManager,
+    schema: type[T] | None,
+) -> SchemaAdapter[T | SchemalessConfig]:
+    """Run the resolution hook, verifying a valid SchemaAdapter claims *schema* (ADR 0030)."""
+    raw_adapter: object = cast("object", manager.hook.confiq_get_schema_adapter(schema=schema))
+    if raw_adapter is None:
         raise SchemaError(f"no schema adapter claims schema type {schema!r}")
-    return adapter
+    if not isinstance(raw_adapter, SchemaAdapter):
+        raise SchemaError(
+            f"schema adapter plugin returned invalid object of type {type(raw_adapter).__name__} "
+            + f"for schema {schema!r}; expected a SchemaAdapter.",
+        )
+    return cast("SchemaAdapter[T | SchemalessConfig]", raw_adapter)

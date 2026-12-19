@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+from typing import Any
+
 import pytest
 
 from confiq import MemorySource
@@ -10,8 +13,12 @@ from confiq._resolve import _apply_parsers
 from confiq._resolve import _filter_by_profile
 from confiq._resolve import assert_no_async_sources
 from confiq._resolve import error_may_expose_secret
+from confiq._resolve import resolve
+from confiq._resolve import resolve_async
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
+from confiq.exceptions import SchemaError
+from confiq.exceptions import SourceError
 from tests.helpers import AsyncMemorySource
 from tests.helpers import DualSource
 
@@ -124,3 +131,56 @@ def test_assert_no_async_sources_with_async_only_source_raises_naming_source_and
 
 def test_assert_no_async_sources_with_dual_source_does_not_raise() -> None:
     assert_no_async_sources([DualSource(name="dual")])
+
+
+def test__apply_parsers_with_duplicate_config_fields_raises_schema_error() -> None:
+    with pytest.raises(SchemaError, match="multiple ConfigField"):
+        _ = _apply_parsers(
+            {"port": "8080"},
+            {"port": (ConfigField(parser=int), ConfigField(parser=str))},
+            {},
+        )
+
+
+class _BrokenSyncSource:
+    def __init__(self, payload: Any) -> None:
+        self._payload: Any = payload
+        self.profile: str | None = None
+
+    @property
+    def name(self) -> str:
+        return "broken:sync"
+
+    def fetch(self) -> Any:
+        return self._payload
+
+
+class _BrokenAsyncSource:
+    def __init__(self, payload: Any) -> None:
+        self._payload: Any = payload
+        self.profile: str | None = None
+
+    @property
+    def name(self) -> str:
+        return "broken:async"
+
+    async def fetch_async(self) -> Any:
+        return self._payload
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param(None, id="none"),
+        pytest.param(["not", "a", "mapping"], id="list"),
+        pytest.param({1: "bad-key"}, id="non-str-key"),
+    ],
+)
+def test_resolve_rejects_broken_sync_and_async_source_payloads_with_source_error(payload: object) -> None:
+    with pytest.raises(SourceError) as sync_exc:
+        _ = resolve(None, [_BrokenSyncSource(payload)])
+    assert sync_exc.value.source_name == "broken:sync"
+
+    with pytest.raises(SourceError) as async_exc:
+        _ = asyncio.run(resolve_async(None, [_BrokenAsyncSource(payload)]))
+    assert async_exc.value.source_name == "broken:async"

@@ -15,10 +15,12 @@ from typing import get_type_hints
 from pydantic import Secret
 from pydantic import SecretBytes
 from pydantic import SecretStr
+from pydantic.fields import FieldInfo
 from typing_extensions import NotRequired
 from typing_extensions import Required
 
 from confiq._paths import ancestor_paths
+from confiq._paths import is_object_mapping
 from confiq.adapter._kinds import is_base_model
 from confiq.adapter._kinds import is_pydantic_dataclass_type
 from confiq.adapter._kinds import is_supported_nested_kind
@@ -28,8 +30,6 @@ from confiq.exceptions import SchemaError
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from collections.abc import Mapping
-
-    from pydantic.fields import FieldInfo
 
     from confiq._types import FieldAnnotations
 
@@ -151,13 +151,25 @@ def _read_fields(schema: object) -> Iterator[_SchemaField]:
         yield from _read_field_infos(schema.model_fields)
         return
     if is_pydantic_dataclass_type(schema):
-        pydantic_fields: Mapping[str, FieldInfo] = cast(
-            "Mapping[str, FieldInfo]",
-            getattr(schema, "__pydantic_fields__"),  # noqa: B009  # attribute exists on Pydantic dataclasses
-        )
-        yield from _read_field_infos(pydantic_fields)
+        yield from _read_field_infos(_pydantic_dataclass_fields(schema))
         return
     yield from _read_type_hint_fields(schema)
+
+
+def _pydantic_dataclass_fields(schema: object) -> dict[str, FieldInfo]:
+    """Extract and validate __pydantic_fields__ from a Pydantic dataclass type."""
+    raw_fields: object = getattr(schema, "__pydantic_fields__", None)
+    schema_name: str = getattr(schema, "__name__", repr(schema))
+    if not is_object_mapping(raw_fields):
+        raise SchemaError(f"Pydantic dataclass {schema_name} does not expose a __pydantic_fields__ mapping")
+    validated: dict[str, FieldInfo] = {}
+    for name, field_info in raw_fields.items():
+        if not isinstance(name, str) or not isinstance(field_info, FieldInfo):
+            raise SchemaError(
+                f"Pydantic dataclass {schema_name} exposed invalid __pydantic_fields__ entry for {name!r}",
+            )
+        validated[name] = field_info
+    return validated
 
 
 def _read_field_infos(fields: Mapping[str, FieldInfo]) -> Iterator[_SchemaField]:

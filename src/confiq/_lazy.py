@@ -13,6 +13,7 @@ from typing import cast
 from typing import overload
 from weakref import WeakKeyDictionary
 
+from pydantic import PydanticSchemaGenerationError
 from pydantic import TypeAdapter
 from pydantic import ValidationError
 from typing_extensions import override
@@ -24,6 +25,7 @@ from confiq._load import load
 from confiq._load import spec_from_args
 from confiq._merge import FetchedEntry
 from confiq._merge import merge_sources
+from confiq._paths import validate_str_keyed_mapping
 from confiq._resolve import error_may_expose_secret
 from confiq._types import Plugins
 from confiq._types import T
@@ -72,7 +74,7 @@ class _BoundState(Generic[T]):
     """Bound config state swapped atomically by bind/reset, with a weak per-override memo cache."""
 
     base: T
-    adapter: SchemaAdapter[Any]
+    adapter: SchemaAdapter[T]
     secrets: frozenset[str]
     base_mapping: dict[str, Any]
     override_cache: WeakKeyDictionary[OverrideFrame, T] = field(default_factory=WeakKeyDictionary)
@@ -95,7 +97,7 @@ class _BoundState(Generic[T]):
             ],
         ).merged
         try:
-            return cast("T", self.adapter.validate(merged))
+            return self.adapter.validate(merged)
         except ValidationError as error:
             contexts: tuple[ErrorContext, ...] = tuple(
                 ErrorContext(field_path=join_error_location(detail["loc"]), sources=(_OVERRIDE_SOURCE_NAME,))
@@ -254,17 +256,25 @@ def _require_matching_schema(spec_schema: type[T] | None, expected: type[T]) -> 
 def _build_bound_state(base: T, schema: type[T], plugins: Plugins) -> _BoundState[T]:
     """Build a _BoundState pairing *base* with its adapter, secret paths, and mapping form."""
     manager: pluggy.PluginManager = make_plugin_manager(plugins)
-    adapter: SchemaAdapter[Any] = resolve_schema_adapter(manager, schema)
-    dumped: object = cast("object", TypeAdapter(schema).dump_python(base))
-    if not isinstance(dumped, dict):
+    adapter: SchemaAdapter[T] = resolve_schema_adapter(manager, schema)
+    try:
+        dumped: object = cast("object", TypeAdapter(schema).dump_python(base))
+    except PydanticSchemaGenerationError as error:
+        raise SchemaError(
+            "LazyConfig requires a Pydantic-serializable schema for context.override() overlays; "
+            + f"{schema.__name__} is not serializable by Pydantic TypeAdapter.",
+        ) from error
+    try:
+        base_mapping: dict[str, Any] = validate_str_keyed_mapping(dumped)
+    except ValueError as error:
         raise TypeError(
             f"LazyConfig expected a mapping-serializable {schema.__name__} instance, got {type(base).__name__}.",
-        )
+        ) from error
     return _BoundState(
         base=base,
         adapter=adapter,
         secrets=secret_paths(schema),
-        base_mapping=cast("dict[str, Any]", dumped),
+        base_mapping=base_mapping,
     )
 
 

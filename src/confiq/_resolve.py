@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import TypeVar
-from typing import cast
 
 from pydantic import ValidationError
 
@@ -23,11 +22,14 @@ from confiq._hookspecs import resolve_schema_adapter
 from confiq._merge import merge_sources
 from confiq._paths import insert_mapping_path
 from confiq._paths import read_mapping_path
+from confiq._paths import validate_str_keyed_mapping
 from confiq.adapter._path_table import secret_paths
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
 from confiq.exceptions import ErrorContext
 from confiq.exceptions import MissingConfigError
+from confiq.exceptions import SchemaError
+from confiq.exceptions import SourceError
 from confiq.exceptions import join_error_location
 from confiq.source._source import AsyncSource
 from confiq.source._source import BindingSource
@@ -55,7 +57,6 @@ if TYPE_CHECKING:
     from confiq._types import Provenance
     from confiq._types import T
     from confiq.adapter._schema_adapter import SchemaAdapter
-    from confiq.source._source import SyncCapable
 
 
 _SourceT = TypeVar("_SourceT", bound=Source)
@@ -80,7 +81,7 @@ class _ParserFailure:
 
 def resolve(
     schema: type[T] | None,
-    sources: Sequence[SyncCapable],
+    sources: Sequence[Source],
     *,
     profile: str | None = None,
     plugins: Plugins = (),
@@ -104,7 +105,7 @@ async def resolve_async(
 
 def resolve_with_explanation(
     schema: type[T] | None,
-    sources: Sequence[SyncCapable],
+    sources: Sequence[Source],
     *,
     profile: str | None = None,
     plugins: Plugins = (),
@@ -127,14 +128,14 @@ async def resolve_with_explanation_async(
 
 
 def _fetch_sync(
-    sources: Sequence[SyncCapable],
+    sources: Sequence[Source],
     profile: str | None,
     *,
     async_alternative: str,
 ) -> list[ContributedEntry]:
     """Reject async-only sources, filter by *profile*, and fetch every remaining source synchronously."""
     assert_no_async_sources(sources, alternative=async_alternative)
-    filtered: list[SyncCapable] = _filter_by_profile(sources, profile)
+    filtered: list[Source] = _filter_by_profile(sources, profile)
     return [_fetch_one_sync(source) for source in filtered]
 
 
@@ -151,7 +152,7 @@ def _fetch_one_sync(source: Source) -> ContributedEntry:
     if isinstance(source, BindingSource):
         return ContributedEntry(source, None)
     if isinstance(source, SyncSource):
-        return ContributedEntry(source, source.fetch())
+        return ContributedEntry(source, _validate_fetched_mapping(source.name, source.fetch()))
     raise ConfiqError(
         f"{source.name}: source implements neither fetch() nor raw bindings; "
         + "implement fetch() or expose it as a binding source.",
@@ -162,16 +163,24 @@ async def _fetch_one_async(source: Source) -> ContributedEntry:
     """Fetch one source by color: await AsyncSource, call SyncSource inline, defer BindingSource (ADR 0013)."""
     if isinstance(source, BindingSource):
         return ContributedEntry(source, None)
-    data: Mapping[str, Any]
+    raw_data: object
     if isinstance(source, AsyncSource):
-        data = await source.fetch_async()
+        raw_data = await source.fetch_async()
     elif isinstance(source, SyncSource):
-        data = source.fetch()
+        raw_data = source.fetch()
     else:
         raise ConfiqError(
             f"{source.name}: source implements neither fetch() nor fetch_async(); implement fetch() or fetch_async().",
         )
-    return ContributedEntry(source, data)
+    return ContributedEntry(source, _validate_fetched_mapping(source.name, raw_data))
+
+
+def _validate_fetched_mapping(source_name: str, data: object) -> dict[str, Any]:
+    """Verify a fetched source payload is a str-keyed mapping, wrapping failures in SourceError."""
+    try:
+        return validate_str_keyed_mapping(data)
+    except ValueError as error:
+        raise SourceError(source_name, str(error)) from error
 
 
 def _resolve_from_fetched(
@@ -181,7 +190,7 @@ def _resolve_from_fetched(
 ) -> ResolutionOutcome[T | SchemalessConfig]:
     """Run the color-agnostic core: adapt, validate aliases, bind, merge, coerce, and validate (ADR 0035, 0049)."""
     manager: pluggy.PluginManager = make_plugin_manager(plugins)
-    adapter: SchemaAdapter[Any] = resolve_schema_adapter(manager, schema)
+    adapter: SchemaAdapter[T | SchemalessConfig] = resolve_schema_adapter(manager, schema)
     metadata: FieldAnnotations = adapter.field_metadata()
     secrets: frozenset[str] = secret_paths(schema)
     if schema is not None:
@@ -189,7 +198,7 @@ def _resolve_from_fetched(
     bound: list[FetchedEntry] = bind_sources(contributed, metadata)
     snapshot: ResolvedSnapshot = merge_sources(bound)
     coerced: Mapping[str, Any] = _apply_parsers(snapshot.merged, metadata, snapshot.provenance, secrets)
-    value: T | SchemalessConfig = cast("T | SchemalessConfig", _validate(adapter, coerced, snapshot.provenance, secrets))
+    value: T | SchemalessConfig = _validate(adapter, coerced, snapshot.provenance, secrets)
     return ResolutionOutcome(
         schema=schema,
         value=value,
@@ -238,7 +247,7 @@ def _collect_parsers(metadata: FieldAnnotations) -> tuple[_FieldParser, ...]:
     """Extract every field path declaring a ConfigField parser from *metadata*."""
     collected: list[_FieldParser] = []
     for path, extras in metadata.items():
-        config_field: ConfigField | None = _find_config_field(extras)
+        config_field: ConfigField | None = _find_config_field(extras, path=path)
         if config_field is not None and config_field.parser is not None:
             collected.append(_FieldParser(path=path, parser=config_field.parser))
     return tuple(collected)
@@ -260,14 +269,14 @@ def _raise_parser_errors(
 
 
 def _validate(
-    adapter: SchemaAdapter[Any],
+    adapter: SchemaAdapter[T],
     coerced: Mapping[str, Any],
     provenance: Provenance,
     secrets: frozenset[str] = _EMPTY_SECRETS,
-) -> object:
+) -> T:
     """Validate *coerced* through *adapter*, translating Pydantic ValidationError into confiq errors (ADR 0029)."""
     try:
-        return adapter.validate(coerced)  # pyright: ignore[reportAny]  # schema-erased adapter (SchemaAdapter[Any])
+        return adapter.validate(coerced)
     except ValidationError as error:
         _raise_translated_validation_error(error, provenance, secrets)
 
@@ -337,12 +346,12 @@ def assert_no_async_sources(
             )
 
 
-def _find_config_field(extras: Sequence[object]) -> ConfigField | None:
-    """Return the first ConfigField in an Annotated path's *extras*, or None."""
-    for extra in extras:
-        if isinstance(extra, ConfigField):
-            return extra
-    return None
+def _find_config_field(extras: Sequence[object], *, path: str) -> ConfigField | None:
+    """Return the sole ConfigField in an Annotated path's *extras*, or None; raise SchemaError on duplicates."""
+    matches: list[ConfigField] = [extra for extra in extras if isinstance(extra, ConfigField)]
+    if len(matches) > 1:
+        raise SchemaError(f"field {path!r} declares multiple ConfigField markers; declare at most one.")
+    return matches[0] if matches else None
 
 
 def _sources_for(provenance: Provenance, field_path: str) -> tuple[str, ...]:

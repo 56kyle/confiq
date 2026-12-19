@@ -27,6 +27,7 @@ from confiq import FileSource
 from confiq import LazyConfig
 from confiq import MemorySource
 from confiq import ResolutionSpec
+from confiq import hookimpl
 from confiq._lazy import _NOT_BOUND_MESSAGE
 from confiq._lazy import _UNSUPPORTED_SCHEMA_MESSAGE
 from confiq._lazy import _UnboundConfigError
@@ -469,3 +470,35 @@ def test_repr_reflects_unbound_and_bound_state() -> None:
     assert repr(lazy.value) == "<LazyConfig value: unbound>"
     lazy.bind()
     assert repr(lazy.value) == "<LazyConfig value: bound to AppConfig>"
+
+
+class _CustomNonPydanticSchema:
+    def __init__(self, host: str) -> None:
+        self.host: str = host
+
+
+class _CustomSchemaAdapter:
+    def field_metadata(self) -> dict[str, tuple[object, ...]]:
+        return {"host": ()}
+
+    def validate(self, data: Mapping[str, Any]) -> _CustomNonPydanticSchema:
+        return _CustomNonPydanticSchema(host=str(data["host"]))
+
+
+class _CustomSchemaPlugin:
+    @hookimpl
+    def confiq_get_schema_adapter(self, schema: type[Any] | None) -> _CustomSchemaAdapter | None:
+        if schema is _CustomNonPydanticSchema:
+            return _CustomSchemaAdapter()
+        return None
+
+
+def test_lazy_config_wraps_non_pydantic_plugin_schema_serialization_failure_in_schema_error() -> None:
+    lazy = LazyConfig(
+        _CustomNonPydanticSchema,
+        [MemorySource({"host": "localhost"})],
+        plugins=(_CustomSchemaPlugin(),),
+    )
+
+    with pytest.raises(SchemaError, match="Pydantic-serializable"):
+        lazy.bind()
