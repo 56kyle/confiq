@@ -1,4 +1,4 @@
-"""Module defining how configuration loading occurs throughout the confiq package."""
+"""Public configuration loading, spec composition, and explanation entry points."""
 
 from __future__ import annotations
 
@@ -29,15 +29,15 @@ if TYPE_CHECKING:
     from confiq.source._source import SyncCapable
 
 
-_SPEC_WITH_SOURCE_NAME = "spec_with"
+_OVERRIDES_SOURCE_NAME: str = "overrides"
 
 
 @dataclass(frozen=True)
 class ResolutionSpec(Generic[T]):
-    """Immutable bundle of everything needed to resolve a configuration (design.md §7.1).
+    """Immutable bundle of schema, sources, profile, and plugins for resolution (design.md §7.1).
 
-    ``sources`` is accepted as any Sequence and stored immutably as a tuple (coerced in
-    ``__post_init__``) so the frozen spec cannot be mutated through a shared list.
+    Coerces ``sources`` to a tuple in ``__post_init__`` so external list mutations cannot
+    alter a frozen spec.
     """
 
     schema: type[T] | None
@@ -46,7 +46,7 @@ class ResolutionSpec(Generic[T]):
     plugins: Plugins = ()
 
     def __post_init__(self) -> None:
-        """Store sources as a tuple so a frozen spec cannot be mutated through a shared list."""
+        """Store sources as an immutable tuple."""
         object.__setattr__(self, "sources", tuple(self.sources))
 
     def with_sources(self, *extra_sources: Source) -> ResolutionSpec[T]:
@@ -54,6 +54,11 @@ class ResolutionSpec(Generic[T]):
         if not extra_sources:
             return self
         return replace(self, sources=(*self.sources, *extra_sources))
+
+    def with_overrides(self, overrides: Mapping[str, Any]) -> ResolutionSpec[T]:
+        """Return a new spec with a highest-precedence MemorySource of *overrides* appended (ADR 0028, 0060)."""
+        override_source: MemorySource = MemorySource(overrides, name=_OVERRIDES_SOURCE_NAME)
+        return self.with_sources(override_source)
 
     @classmethod
     def schemaless(
@@ -63,24 +68,11 @@ class ResolutionSpec(Generic[T]):
         profile: str | None = None,
         plugins: Plugins = (),
     ) -> ResolutionSpec[SchemalessConfig]:
-        """Build a schemaless spec with the value type solved as SchemalessConfig.
-
-        A bare ResolutionSpec(None, sources) leaves T unsolved for load(spec); this
-        factory pins it.
-        """
+        """Build a schemaless spec typed as ResolutionSpec[SchemalessConfig]."""
         return cast(
             "ResolutionSpec[SchemalessConfig]",
             cls(None, sources, profile, plugins),
         )
-
-
-def spec_with(spec: ResolutionSpec[T], overrides: Mapping[str, Any]) -> ResolutionSpec[T]:
-    """Return a new spec with a MemorySource(overrides) appended at highest precedence.
-
-    The "splice one key into an existing source list" operation (design.md §11.2,
-    ADR 0028) as explicit data flow.
-    """
-    return spec.with_sources(MemorySource(overrides, name=_SPEC_WITH_SOURCE_NAME))
 
 
 @overload
@@ -108,14 +100,12 @@ def load(
     profile: str | None = None,
     plugins: Plugins = (),
 ) -> T | SchemalessConfig:
-    """Synchronous load entry point (design.md §7.2).
+    """Resolve configuration synchronously from a ResolutionSpec or ``(schema, sources, *, profile, plugins)``.
 
-    Accepts a ResolutionSpec as the sole argument, or the convenience form
-    ``(schema, sources, *, profile, plugins)``.  Raises ConfiqError if any source
-    is an AsyncSource — use load_async() for mixed lists.  Propagates
-    ConfigValidationError / MissingConfigError from resolve() on invalid or missing config.
+    Raises ConfiqError if any source is async-only; propagates MissingConfigError and
+    ConfigValidationError on validation failure.
     """
-    spec = spec_from_args(schema, sources, profile, plugins)
+    spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins)
     return resolve(
         spec.schema,
         cast("Sequence[SyncCapable]", spec.sources),
@@ -130,11 +120,10 @@ def spec_from_args(
     profile: str | None,
     plugins: Plugins,
 ) -> ResolutionSpec[T]:
-    """Build the ResolutionSpec for either load entry point (design.md §7.1).
+    """Normalize spec-form or convenience-form arguments into a ResolutionSpec.
 
-    The spec form takes the spec alone; the convenience form requires sources. This is the
-    color-agnostic dispatch shared by load() and load_async(); the async-only rejection lives
-    in resolve(), not here (ADR 0035 corollary 2).
+    Shared by load(), load_async(), explain(), explain_async(), and LazyConfig.__init__.
+    Raises TypeError when extra arguments accompany a ResolutionSpec or when sources is omitted.
     """
     if isinstance(schema, ResolutionSpec):
         if sources is not None or profile is not None or plugins != ():
@@ -173,15 +162,11 @@ async def load_async(
     profile: str | None = None,
     plugins: Plugins = (),
 ) -> T | SchemalessConfig:
-    """Asynchronous load entry point (design.md §7.3).
+    """Resolve configuration asynchronously from a ResolutionSpec or ``(schema, sources, *, profile, plugins)``.
 
-    Accepts a ResolutionSpec as the sole argument, or the convenience form
-    ``(schema, sources, *, profile, plugins)``.  Drives AsyncSources natively
-    (gathered on the running loop) and runs sync Sources inline; unlike load(),
-    async-only sources are accepted rather than rejected.  Propagates
-    ConfigValidationError / MissingConfigError from resolve_async() on invalid or missing config.
+    Gathers AsyncSources concurrently on the running loop and executes sync sources inline.
     """
-    spec = spec_from_args(schema, sources, profile, plugins)
+    spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins)
     return await resolve_async(
         spec.schema,
         spec.sources,
@@ -215,12 +200,8 @@ def explain(
     profile: str | None = None,
     plugins: Plugins = (),
 ) -> Explanation[T | SchemalessConfig]:
-    """Synchronous resolution observability entry point (design.md §7.5, ADR 0056).
-
-    Mirrors load() and returns a frozen Explanation[T] pairing the validated value with
-    per-leaf origin, shadowed override trail, and automatic Secret* masking.
-    """
-    spec = spec_from_args(schema, sources, profile, plugins)
+    """Resolve configuration synchronously and return a frozen Explanation[T] with provenance (ADR 0056)."""
+    spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins)
     return resolve_with_explanation(
         spec.schema,
         cast("Sequence[SyncCapable]", spec.sources),
@@ -254,12 +235,8 @@ async def explain_async(
     profile: str | None = None,
     plugins: Plugins = (),
 ) -> Explanation[T | SchemalessConfig]:
-    """Asynchronous resolution observability entry point (design.md §7.5, ADR 0056).
-
-    Mirrors load_async() and returns a frozen Explanation[T] pairing the validated value with
-    per-leaf origin, shadowed override trail, and automatic Secret* masking.
-    """
-    spec = spec_from_args(schema, sources, profile, plugins)
+    """Resolve configuration asynchronously and return a frozen Explanation[T] with provenance (ADR 0056)."""
+    spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins)
     return await resolve_with_explanation_async(
         spec.schema,
         spec.sources,

@@ -1,7 +1,7 @@
-"""Integration tests pinning the assembled Stage 5 sync load surface (`confiq._load.load`).
+"""Integration tests pinning the synchronous load surface (`confiq._load.load`).
 
 These drive load() end-to-end through the real resolver: dispatch equivalence, precedence,
-schemaless, profile threading, the spec_with splice, and error taxonomy preservation.
+schemaless, profile threading, ResolutionSpec.with_overrides(), and error taxonomy preservation.
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ from confiq import MemorySource
 from confiq import ResolutionSpec
 from confiq import SchemalessConfig
 from confiq import load
-from confiq import spec_with
 from confiq.exceptions import ConfigValidationError
 from tests.helpers import DbConfig
 from tests.helpers import SinglePort
@@ -71,10 +70,10 @@ def test_load_with_mismatched_profile_excludes_profiled_source() -> None:
     assert result.port == 1
 
 
-def test_load_with_spec_with_splice_lets_override_win_over_base_sources() -> None:
+def test_load_with_overrides_splice_lets_override_win_over_base_sources() -> None:
     base = ResolutionSpec(SinglePort, (MemorySource({"port": 1}, name="base"),))
 
-    result = load(spec_with(base, {"port": 2}))
+    result = load(base.with_overrides({"port": 2}))
 
     assert isinstance(result, SinglePort)
     assert result.port == 2

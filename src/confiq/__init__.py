@@ -15,7 +15,6 @@ from confiq._load import explain
 from confiq._load import explain_async
 from confiq._load import load
 from confiq._load import load_async
-from confiq._load import spec_with
 from confiq._merge import FetchedEntry
 from confiq._schemaless import SchemalessConfig
 from confiq._types import FieldAnnotations
@@ -82,5 +81,4 @@ __all__: list[str] = [
     "hookimpl",
     "load",
     "load_async",
-    "spec_with",
 ]

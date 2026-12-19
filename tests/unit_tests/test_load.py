@@ -1,7 +1,8 @@
-"""Unit tests pinning the Stage 5 loading surface (`confiq._load`).
+"""Unit tests pinning the loading surface (`confiq._load`).
 
-Covers the ResolutionSpec bundle, the spec_with splice, and load()'s dispatch and
-guards. The end-to-end resolver behaviour is pinned in the integration suite.
+Covers the ResolutionSpec bundle, ResolutionSpec.with_overrides/with_sources,
+and load()'s dispatch and guards. End-to-end resolver behaviour is pinned in
+the integration suite.
 """
 
 from __future__ import annotations
@@ -14,8 +15,7 @@ import pytest
 from confiq import MemorySource
 from confiq import ResolutionSpec
 from confiq import load
-from confiq import spec_with
-from confiq._load import _SPEC_WITH_SOURCE_NAME
+from confiq._load import _OVERRIDES_SOURCE_NAME
 from confiq.exceptions import ConfiqError
 from tests.helpers import AsyncMemorySource
 from tests.helpers import SinglePort
@@ -74,39 +74,39 @@ def test_resolution_spec_schemaless_carries_profile_and_plugins() -> None:
     assert spec.plugins == (plugin,)
 
 
-def test_spec_with_returns_a_new_spec_leaving_the_original_unchanged() -> None:
+def test_resolution_spec_with_overrides_returns_a_new_spec_leaving_original_unchanged() -> None:
     base = ResolutionSpec(SinglePort, (MemorySource({"port": 1}),))
 
-    spliced = spec_with(base, {"port": 2})
+    spliced = base.with_overrides({"port": 2})
 
     assert spliced is not base
     assert len(base.sources) == 1
 
 
-def test_spec_with_appends_exactly_one_source_at_highest_precedence() -> None:
+def test_resolution_spec_with_overrides_appends_one_source_at_highest_precedence() -> None:
     base = ResolutionSpec(SinglePort, (MemorySource({"port": 1}, name="base"),))
 
-    spliced = spec_with(base, {"port": 2})
+    spliced = base.with_overrides({"port": 2})
 
     assert len(spliced.sources) == 2
-    assert spliced.sources[-1].name == _SPEC_WITH_SOURCE_NAME
+    assert spliced.sources[-1].name == _OVERRIDES_SOURCE_NAME
 
 
-def test_spec_with_appended_source_carries_the_overrides() -> None:
+def test_resolution_spec_with_overrides_appended_source_carries_the_overrides() -> None:
     base = ResolutionSpec(SinglePort, (MemorySource({"port": 1}),))
 
-    spliced = spec_with(base, {"port": 2})
+    spliced = base.with_overrides({"port": 2})
 
     appended = spliced.sources[-1]
     assert isinstance(appended, MemorySource)
     assert appended.fetch() == {"port": 2}
 
 
-def test_spec_with_preserves_schema_profile_and_plugins() -> None:
+def test_resolution_spec_with_overrides_preserves_schema_profile_and_plugins() -> None:
     plugin = object()
     base = ResolutionSpec(SinglePort, (MemorySource({"port": 1}),), profile="prod", plugins=(plugin,))
 
-    spliced = spec_with(base, {"port": 2})
+    spliced = base.with_overrides({"port": 2})
 
     assert spliced.schema is SinglePort
     assert spliced.profile == "prod"
