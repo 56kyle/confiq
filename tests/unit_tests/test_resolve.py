@@ -1,4 +1,4 @@
-"""Unit tests pinning the Stage 4 resolver helpers (`confiq._resolve`)."""
+"""Unit tests pinning resolver helpers (`confiq._resolve`)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from confiq._field import ConfigField
 from confiq._resolve import _apply_parsers
 from confiq._resolve import _filter_by_profile
 from confiq._resolve import assert_no_async_sources
+from confiq._resolve import error_may_expose_secret
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
 from tests.helpers import AsyncMemorySource
@@ -34,25 +35,25 @@ def test__filter_by_profile_with_profile_keeps_unset_and_matching_drops_mismatch
 
 
 def test__apply_parsers_with_str_leaf_coerces_through_parser() -> None:
-    coerced = _apply_parsers({"port": "8080"}, {"port": [ConfigField(parser=int)]}, {})
+    coerced = _apply_parsers({"port": "8080"}, {"port": (ConfigField(parser=int),)}, {})
 
     assert coerced == {"port": 8080}
 
 
 def test__apply_parsers_with_non_str_leaf_passes_through_untouched() -> None:
-    coerced = _apply_parsers({"port": 8080}, {"port": [ConfigField(parser=int)]}, {})
+    coerced = _apply_parsers({"port": 8080}, {"port": (ConfigField(parser=int),)}, {})
 
     assert coerced == {"port": 8080}
 
 
 def test__apply_parsers_with_absent_path_is_skipped() -> None:
-    coerced = _apply_parsers({}, {"port": [ConfigField(parser=int)]}, {})
+    coerced = _apply_parsers({}, {"port": (ConfigField(parser=int),)}, {})
 
     assert coerced == {}
 
 
 def test__apply_parsers_with_nested_path_coerces_leaf() -> None:
-    coerced = _apply_parsers({"db": {"port": "5432"}}, {"db.port": [ConfigField(parser=int)]}, {})
+    coerced = _apply_parsers({"db": {"port": "5432"}}, {"db.port": (ConfigField(parser=int),)}, {})
 
     assert coerced == {"db": {"port": 5432}}
 
@@ -60,7 +61,7 @@ def test__apply_parsers_with_nested_path_coerces_leaf() -> None:
 def test__apply_parsers_does_not_mutate_input_mapping() -> None:
     merged = {"db": {"port": "5432"}}
 
-    _apply_parsers(merged, {"db.port": [ConfigField(parser=int)]}, {})
+    _apply_parsers(merged, {"db.port": (ConfigField(parser=int),)}, {})
 
     assert merged == {"db": {"port": "5432"}}
 
@@ -69,7 +70,7 @@ def test__apply_parsers_with_raising_parser_raises_validation_error_with_provena
     with pytest.raises(ConfigValidationError) as exc_info:
         _apply_parsers(
             {"db": {"port": "notanint"}},
-            {"db.port": [ConfigField(parser=int)]},
+            {"db.port": (ConfigField(parser=int),)},
             {"db.port": "primary"},
         )
 
@@ -77,6 +78,27 @@ def test__apply_parsers_with_raising_parser_raises_validation_error_with_provena
     assert error.field_path == "db.port"
     assert error.sources == ("primary",)
     assert isinstance(error.original, ValueError)
+
+
+@pytest.mark.parametrize(
+    ("field_path", "secrets", "expected"),
+    [
+        pytest.param("db.password", frozenset(), False, id="no-secrets"),
+        pytest.param("", frozenset({"db.password"}), True, id="root-error"),
+        pytest.param("debug", frozenset({"db.password"}), True, id="top-level-error"),
+        pytest.param("db.password", frozenset({"db.password"}), True, id="exact-secret"),
+        pytest.param("db.password.inner", frozenset({"db.password"}), True, id="descendant-of-secret"),
+        pytest.param("db.auth", frozenset({"db.auth.token"}), True, id="ancestor-of-secret"),
+        pytest.param("db.host", frozenset({"db.password"}), True, id="sibling-in-same-mapping"),
+        pytest.param("cache.host", frozenset({"db.password"}), False, id="unrelated-nested-branch"),
+    ],
+)
+def test_error_may_expose_secret_with_axis(
+    field_path: str,
+    secrets: frozenset[str],
+    expected: bool,
+) -> None:
+    assert error_may_expose_secret(field_path, secrets) is expected
 
 
 def test_assert_no_async_sources_with_sync_sources_passes_silently() -> None:

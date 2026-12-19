@@ -1,4 +1,4 @@
-"""Module defining resolution explanation types and formatting (ADR 0056)."""
+"""Resolution explanation types, leaf projection, and formatting (ADR 0056)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,8 @@ from typing import cast
 from pydantic import BaseModel
 from typing_extensions import override
 
+from confiq._paths import LookupHit
+from confiq._paths import read_mapping_path
 from confiq.adapter._path_table import is_secret_value
 from confiq.adapter._path_table import leaf_paths
 
@@ -27,8 +29,8 @@ if TYPE_CHECKING:
 
 _T_co = TypeVar("_T_co", covariant=True)
 
-SECRET_MASK = "**********"  # noqa: S105  # redaction placeholder, not a credential
-_DEFAULT_SOURCE_LABEL = "<default>"
+SECRET_MASK: str = "**********"  # noqa: S105  # redaction placeholder, not a credential
+_DEFAULT_SOURCE_LABEL: str = "<default>"
 
 
 @dataclass(frozen=True)
@@ -51,66 +53,80 @@ class Explanation(Generic[_T_co]):
 
     @override
     def __str__(self) -> str:
-        """Render each leaf on one line with its value, winning source (or default), and shadowed trail."""
+        """Render each leaf on one line with its value, winning source or default, and shadowed trail."""
         return "\n".join(_format_entry(entry) for entry in self.entries)
 
 
-def build_explanation(
-    schema: type[Any] | None,
-    value: _T_co,
-    metadata: FieldAnnotations,
-    snapshot: ResolvedSnapshot,
-    secrets: frozenset[str],
-) -> Explanation[_T_co]:
+@dataclass(frozen=True)
+class ExplanationInput(Generic[_T_co]):
+    """Resolved value and retained snapshot data needed to project an Explanation (ADR 0056)."""
+
+    schema: type[object] | None
+    value: _T_co
+    metadata: FieldAnnotations
+    snapshot: ResolvedSnapshot
+    secrets: frozenset[str]
+
+
+@dataclass(frozen=True)
+class _LeafOrigin:
+    """Winning source and shadowed override trail for a single leaf path."""
+
+    source: str | None
+    shadowed: tuple[str, ...] = ()
+
+
+def build_explanation(resolved: ExplanationInput[_T_co]) -> Explanation[_T_co]:
     """Project a resolved value and retained snapshot into an Explanation (ADR 0043, 0055, 0056).
 
-    For typed schemas, includes every leaf present on the validated value (including schema
-    defaults as source=None and allowed extras) and masks Pydantic Secret* fields. Parent
-    paths of dict or Optional-model fields that have deeper provenance entries are suppressed
-    so they are not misattributed as <default>, while secret mapping leaves stay collapsed
-    and masked as a single entry. For schemaless resolution, projects every leaf in the
-    merged snapshot.
+    For typed schemas, emits every leaf present on the validated value (marking schema defaults
+    with source=None) and masks Pydantic Secret* fields. Parent paths of dict or Optional-model
+    fields with deeper provenance entries are suppressed, while secret mappings stay collapsed
+    and masked as one entry. For schemaless resolution, emits every leaf in the merged snapshot.
     """
-    if schema is None:
-        entries = tuple(_schemaless_entry(path, snapshot) for path in sorted(snapshot.provenance))
-        return Explanation(value=value, entries=entries)
+    if resolved.schema is None:
+        schemaless_entries: tuple[FieldOrigin, ...] = tuple(
+            _schemaless_entry(path, resolved.snapshot) for path in sorted(resolved.snapshot.provenance)
+        )
+        return Explanation(value=resolved.value, entries=schemaless_entries)
 
-    provenance_keys = set(snapshot.provenance)
-    candidate_paths = _resolved_candidate_paths(leaf_paths(metadata), provenance_keys, secrets)
+    provenance_keys: set[str] = set(resolved.snapshot.provenance)
+    schema_leaves: frozenset[str] = leaf_paths(resolved.metadata)
+    leaf_selection: list[str] = _select_leaf_paths(schema_leaves, provenance_keys, resolved.secrets)
     resolved_entries: list[FieldOrigin] = []
-    for path in candidate_paths:
-        present, resolved = _read_resolved_path(value, path.split("."))
-        if not present:
+    for path in leaf_selection:
+        hit: LookupHit | None = _read_resolved_path(resolved.value, path.split("."))
+        if hit is None:
             continue
-        is_secret = path in secrets or is_secret_value(resolved)
-        display_value: object = _mask_if_secret(resolved, is_secret=is_secret)
-        source, shadowed = _resolve_leaf_origin(path, snapshot, is_secret=is_secret)
+        is_secret: bool = path in resolved.secrets or is_secret_value(hit.value)
+        display_value: object = _mask_if_secret(hit.value, is_secret=is_secret)
+        origin: _LeafOrigin = _resolve_leaf_origin(path, resolved.snapshot, is_secret=is_secret)
         resolved_entries.append(
             FieldOrigin(
                 path=path,
                 value=display_value,
-                source=source,
-                shadowed=shadowed,
+                source=origin.source,
+                shadowed=origin.shadowed,
                 is_secret=is_secret,
             ),
         )
-    return Explanation(value=value, entries=tuple(resolved_entries))
+    return Explanation(value=resolved.value, entries=tuple(resolved_entries))
 
 
-def _resolved_candidate_paths(
+def _select_leaf_paths(
     schema_leaves: frozenset[str],
     provenance_keys: set[str],
     secrets: frozenset[str],
 ) -> list[str]:
     """Compute sorted leaf paths without parent/child duplication or secret-subtree expansion."""
-    candidates: set[str] = set()
+    selected: set[str] = set()
     for path in schema_leaves | provenance_keys:
         if any(path.startswith(f"{secret}.") for secret in secrets):
             continue
         if path not in secrets and any(other.startswith(f"{path}.") for other in provenance_keys):
             continue
-        candidates.add(path)
-    return sorted(candidates)
+        selected.add(path)
+    return sorted(selected)
 
 
 def _resolve_leaf_origin(
@@ -118,20 +134,22 @@ def _resolve_leaf_origin(
     snapshot: ResolvedSnapshot,
     *,
     is_secret: bool,
-) -> tuple[str | None, tuple[str, ...]]:
-    """Resolve winning source and shadowed trail for *path*, aggregating secret mapping subtrees."""
-    direct = snapshot.provenance.get(path)
+) -> _LeafOrigin:
+    """Resolve the winning source and shadowed trail for *path*, collapsing secret subtrees."""
+    direct: str | None = snapshot.provenance.get(path)
     if direct is not None or not is_secret:
-        return direct, snapshot.shadowed.get(path, ())
-    prefix = f"{path}."
-    child_sources = [source for key, source in snapshot.provenance.items() if key.startswith(prefix)]
+        return _LeafOrigin(source=direct, shadowed=snapshot.shadowed.get(path, ()))
+    prefix: str = f"{path}."
+    child_sources: list[str] = [source for key, source in snapshot.provenance.items() if key.startswith(prefix)]
     if not child_sources:
-        return None, ()
-    return child_sources[-1], ()
+        return _LeafOrigin(source=None)
+    return _LeafOrigin(source=child_sources[-1])
 
 
 def _schemaless_entry(path: str, snapshot: ResolvedSnapshot) -> FieldOrigin:
-    _present, merged_value = _read_resolved_path(snapshot.merged, path.split("."))
+    """Build a FieldOrigin entry for one leaf in a schemaless ResolvedSnapshot."""
+    hit: LookupHit | None = read_mapping_path(snapshot.merged, path.split("."))
+    merged_value: object = None if hit is None else hit.value
     return FieldOrigin(
         path=path,
         value=merged_value,
@@ -141,54 +159,60 @@ def _schemaless_entry(path: str, snapshot: ResolvedSnapshot) -> FieldOrigin:
     )
 
 
-def _read_resolved_path(root: object, segments: Sequence[str]) -> tuple[bool, object]:
-    """Read a dotted path across declared model/dataclass fields, mappings, or instance attributes.
+def _read_resolved_path(root: object, segments: Sequence[str]) -> LookupHit | None:
+    """Read a dotted path across model/dataclass fields, mappings, or instance attributes.
 
     Restricts lookup on BaseModel and dataclass instances to declared fields (plus BaseModel
-    model_extra) so dropped unknown keys sharing a method name such as 'model_dump' or 'copy'
-    never resolve to bound methods.
+    model_extra) so dropped keys sharing a method name never resolve to bound methods.
     """
+    if not segments:
+        return None
     current: object = root
     for segment in segments:
-        found, current = _read_segment(current, segment)
-        if not found:
-            return False, None
-    return True, current
+        step: LookupHit | None = _read_segment(current, segment)
+        if step is None:
+            return None
+        current = step.value
+    return LookupHit(value=current)
 
 
-def _read_segment(current: object, segment: str) -> tuple[bool, object]:
+def _read_segment(current: object, segment: str) -> LookupHit | None:
+    """Read a single path *segment* from a mapping, BaseModel, dataclass, or object attribute."""
     if isinstance(current, Mapping):
-        mapping = cast("Mapping[str, object]", current)
+        mapping: Mapping[str, object] = cast("Mapping[str, object]", current)
         if segment not in mapping:
-            return False, None
-        return True, mapping[segment]
+            return None
+        return LookupHit(value=mapping[segment])
     if isinstance(current, BaseModel):
         if segment in type(current).model_fields:
-            return True, cast("object", getattr(current, segment))
-        extras = current.model_extra
+            return LookupHit(value=cast("object", getattr(current, segment)))
+        extras: dict[str, Any] | None = current.model_extra
         if extras is not None and segment in extras:
-            return True, cast("object", extras[segment])
-        return False, None
+            return LookupHit(value=cast("object", extras[segment]))
+        return None
     if dataclasses.is_dataclass(current) and not isinstance(current, type):
-        field_names = {dataclass_field.name for dataclass_field in dataclasses.fields(current)}
+        field_names: set[str] = {dataclass_field.name for dataclass_field in dataclasses.fields(current)}
         if segment in field_names:
-            return True, cast("object", getattr(current, segment))
-        return False, None
-    instance_attributes = getattr(current, "__dict__", None)
+            return LookupHit(value=cast("object", getattr(current, segment)))
+        return None
+    instance_attributes: object = getattr(current, "__dict__", None)
     if isinstance(instance_attributes, dict) and segment in instance_attributes:
-        return True, cast("object", instance_attributes[segment])
-    return False, None
+        attribute_dict: dict[str, object] = cast("dict[str, object]", instance_attributes)
+        return LookupHit(value=attribute_dict[segment])
+    return None
 
 
 def _mask_if_secret(value: object, *, is_secret: bool) -> object:
+    """Return SECRET_MASK for non-None secret values, else return *value* unchanged."""
     if not is_secret:
         return value
     return None if value is None else SECRET_MASK
 
 
 def _format_entry(entry: FieldOrigin) -> str:
-    origin = _DEFAULT_SOURCE_LABEL if entry.source is None else f"from {entry.source}"
+    """Format one FieldOrigin as a single human-readable line."""
+    origin: str = _DEFAULT_SOURCE_LABEL if entry.source is None else f"from {entry.source}"
     if entry.shadowed:
-        overridden = ", ".join(entry.shadowed)
+        overridden: str = ", ".join(entry.shadowed)
         origin = f"{origin}, overriding {overridden}"
     return f"{entry.path} = {entry.value!r}  ({origin})"

@@ -1,12 +1,17 @@
-"""Module defining per-field configuration metadata."""
+"""Per-field configuration metadata attached via typing.Annotated."""
+
+from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
-from typing import Callable
+from typing import TYPE_CHECKING
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 @dataclass(frozen=True)
 class ConfigField:
-    """Data structure tracking per-field configuration metadata (ADR 0048, 0055)."""
+    """Per-field configuration metadata carried in Annotated extras (ADR 0048, 0055)."""
 
-    parser: Callable[[str], Any] | None = None
+    parser: Callable[[str], object] | None = None

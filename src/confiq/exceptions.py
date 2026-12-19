@@ -1,4 +1,4 @@
-"""Module containing error types used throughout the confiq package."""
+"""Error hierarchy and diagnostic context types for confiq (design.md §13)."""
 
 from __future__ import annotations
 
@@ -23,36 +23,28 @@ class SourceError(ConfiqError):
 
 
 class SourceNotFoundError(SourceError):
-    """A source's backing input is absent, distinct from malformed content (ADR 0040)."""
+    """A required source's backing input is absent, distinct from malformed content (ADR 0040)."""
 
 
 class SchemaError(ConfiqError):
-    """A schema is unclaimed by any adapter, misconfigured, or violates a binding/frozen contract."""
+    """A schema is unclaimed by any adapter, misconfigured, or violates a binding or frozen contract."""
 
 
 class AmbiguousBindingError(SchemaError):
-    """A CLI parameter's name matches more than one config-path leaf by convention (ADR 0027).
-
-    Subclasses SchemaError, so `except SchemaError` still catches it; the parameter and the
-    candidate paths are kept on attributes so callers need not parse the message.
-    """
+    """A CLI parameter name matches more than one config-path leaf by convention (ADR 0027)."""
 
     def __init__(self, parameter: str, candidates: tuple[str, ...]) -> None:
         self.parameter: str = parameter
         self.candidates: tuple[str, ...] = candidates
-        rendered = ", ".join(candidates)
+        rendered_candidates: str = ", ".join(candidates)
         super().__init__(
             f"CLI parameter {parameter!r} is ambiguous: its name matches config paths "
-            + f"{rendered}. Disambiguate with ConfigBind('dotted.path').",
+            + f"{rendered_candidates}. Disambiguate with ConfigBind('dotted.path').",
         )
 
 
 class UnknownBindTargetError(SchemaError):
-    """A declared bind or alias target names no field in the schema path table (ADR 0027, 0048).
-
-    Subclasses SchemaError; the offending target is kept on an attribute so callers need not
-    parse the message.
-    """
+    """A declared bind or alias target names no field in the schema path table (ADR 0027, 0048)."""
 
     def __init__(self, target: str) -> None:
         self.target: str = target
@@ -62,11 +54,7 @@ class UnknownBindTargetError(SchemaError):
 
 
 class IntermediateBindTargetError(SchemaError):
-    """A declared bind or alias target names an intermediate node rather than a leaf (ADR 0027, 0048).
-
-    Subclasses SchemaError; the offending target is kept on an attribute so callers need not
-    parse the message.
-    """
+    """A declared bind or alias target names an intermediate node rather than a leaf (ADR 0027, 0048)."""
 
     def __init__(self, target: str) -> None:
         self.target: str = target
@@ -75,9 +63,9 @@ class IntermediateBindTargetError(SchemaError):
         )
 
 
-def join_loc(loc: Sequence[str | int]) -> str:
-    """Dot-join a pydantic error loc into an ErrorContext.field_path (ADR 0029)."""
-    return ".".join(str(part) for part in loc)
+def join_error_location(location: Sequence[str | int]) -> str:
+    """Join a Pydantic error location sequence into a dotted field path (ADR 0029)."""
+    return ".".join(str(segment) for segment in location)
 
 
 @dataclass(frozen=True)
@@ -88,17 +76,20 @@ class ErrorContext:
     sources: Sequence[str]
 
     def __post_init__(self) -> None:
-        """Coerce sources to a tuple so a frozen instance holds no mutable field."""
+        """Coerce sources to a tuple so the frozen instance holds no mutable container."""
         object.__setattr__(self, "sources", tuple(self.sources))
 
 
 def _render_contexts(contexts: tuple[ErrorContext, ...]) -> str:
+    """Format diagnostic contexts into a single semicolon-separated summary."""
     return "; ".join(f"{context.field_path} (from {', '.join(context.sources)})" for context in contexts)
 
 
 class _AggregateError(ConfiqError):
+    """Base error holding one or more ErrorContext diagnostics (ADR 0029)."""
+
     def __init__(self, contexts: Sequence[ErrorContext]) -> None:
-        coerced = tuple(contexts)
+        coerced: tuple[ErrorContext, ...] = tuple(contexts)
         if not coerced:
             raise ValueError(f"{type(self).__name__} requires at least one context")
         self._contexts: tuple[ErrorContext, ...] = coerced
@@ -106,17 +97,18 @@ class _AggregateError(ConfiqError):
 
     @property
     def contexts(self) -> tuple[ErrorContext, ...]:
+        """Return every diagnostic context collected for this failure."""
         return self._contexts
 
     @property
     def field_path(self) -> str:
-        """Forwards to contexts[0].field_path (single-error convenience)."""
+        """Return the first failing field path for single-error convenience."""
         return self._contexts[0].field_path
 
     @property
-    def sources(self) -> Sequence[str]:
-        """Forwards to contexts[0].sources (single-error convenience)."""
-        return self._contexts[0].sources
+    def sources(self) -> tuple[str, ...]:
+        """Return the winning source names for the first failing field."""
+        return tuple(self._contexts[0].sources)
 
 
 class MissingConfigError(_AggregateError):
@@ -127,10 +119,9 @@ class MissingConfigError(_AggregateError):
 
 
 class ConfigValidationError(_AggregateError):
-    """Validation/coercion failed; carries every failure from the load (ADR 0029).
+    """Validation or coercion failed; carries every failure from the load (ADR 0029).
 
-    The message renders all contexts. Raises ValueError if constructed with zero
-    contexts.
+    Raises ValueError if constructed with zero contexts.
     """
 
     def __init__(

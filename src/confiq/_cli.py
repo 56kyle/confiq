@@ -7,18 +7,15 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class ConfigBind:
-    """Maps a CLI parameter to a dotted config path, or opts it out (design.md §10.2, ADR 0027).
+    """Explicit CLI parameter to dotted config-path mapping, or opt-out marker (ADR 0027).
 
     Usage::
 
         log_level: Annotated[str | None, typer.Option(), ConfigBind("logging.level")] = None
 
-    When the parameter name and config path match by convention (e.g. ``database_host``
-    ↔ ``database.host``), no ConfigBind is needed.
-
-    ``ConfigBind(None)`` is a meaningful opt-out: a CLI parameter whose name coincidentally
-    matches a schema path is treated as a plain flag, not config, and never participates in
-    the merge.
+    When the parameter name matches the config path by convention (``database_host`` to
+    ``database.host``), omit ConfigBind. Use ``ConfigBind(None)`` to opt a parameter out
+    so it never enters configuration resolution.
     """
 
     path: str | None

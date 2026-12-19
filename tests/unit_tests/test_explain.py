@@ -11,12 +11,14 @@ from pydantic import SecretStr
 
 from confiq._explain import SECRET_MASK
 from confiq._explain import Explanation
+from confiq._explain import ExplanationInput
 from confiq._explain import FieldOrigin
 from confiq._explain import _format_entry
 from confiq._explain import _mask_if_secret
 from confiq._explain import _read_resolved_path
 from confiq._explain import build_explanation
 from confiq._merge import ResolvedSnapshot
+from confiq._paths import LookupHit
 from confiq._schemaless import SchemalessConfig
 from confiq.adapter._path_table import build_path_table
 from confiq.adapter._path_table import secret_paths
@@ -56,14 +58,14 @@ def test__mask_if_secret_with_axis(value: object, is_secret: bool, expected: obj
 @pytest.mark.parametrize(
     ("root", "parts", "expected"),
     [
-        pytest.param(_Settings(db=_Db(host="prod")), ["db", "host"], (True, "prod"), id="model-field"),
-        pytest.param(_Settings(db=_Db(host="prod")), ["db", "missing"], (False, None), id="model-missing"),
-        pytest.param(_Settings(db=_Db(host="prod")), ["model_dump"], (False, None), id="model-method-ignored"),
-        pytest.param({"a": {"b": 1}}, ["a", "b"], (True, 1), id="mapping-key"),
-        pytest.param({"a": {"b": 1}}, ["a", "c"], (False, None), id="mapping-missing"),
+        pytest.param(_Settings(db=_Db(host="prod")), ["db", "host"], LookupHit("prod"), id="model-field"),
+        pytest.param(_Settings(db=_Db(host="prod")), ["db", "missing"], None, id="model-missing"),
+        pytest.param(_Settings(db=_Db(host="prod")), ["model_dump"], None, id="model-method-ignored"),
+        pytest.param({"a": {"b": 1}}, ["a", "b"], LookupHit(1), id="mapping-key"),
+        pytest.param({"a": {"b": 1}}, ["a", "c"], None, id="mapping-missing"),
     ],
 )
-def test__read_resolved_path_with_axis(root: object, parts: list[str], expected: tuple[bool, object]) -> None:
+def test__read_resolved_path_with_axis(root: object, parts: list[str], expected: LookupHit | None) -> None:
     assert _read_resolved_path(root, parts) == expected
 
 
@@ -105,11 +107,13 @@ def test_build_explanation_for_typed_schema_sorts_masks_secrets_and_marks_defaul
     )
 
     explanation = build_explanation(
-        _Settings,
-        value,
-        build_path_table(_Settings),
-        snapshot,
-        secret_paths(_Settings),
+        ExplanationInput(
+            schema=_Settings,
+            value=value,
+            metadata=build_path_table(_Settings),
+            snapshot=snapshot,
+            secrets=secret_paths(_Settings),
+        ),
     )
 
     assert explanation.value is value
@@ -157,7 +161,15 @@ def test_build_explanation_for_schemaless_projects_snapshot_leaves() -> None:
     )
     value = SchemalessConfig(merged)
 
-    explanation = build_explanation(None, value, {}, snapshot, frozenset())
+    explanation = build_explanation(
+        ExplanationInput(
+            schema=None,
+            value=value,
+            metadata={},
+            snapshot=snapshot,
+            secrets=frozenset(),
+        ),
+    )
 
     assert explanation == Explanation(
         value=value,

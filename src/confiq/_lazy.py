@@ -1,4 +1,4 @@
-"""Module defining LazyConfig, the opt-in lazy proxy for ambient config access."""
+"""Opt-in lazy proxy (LazyConfig) for ambient configuration access (design.md §8.4)."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ from confiq.context import current_override
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ErrorContext
 from confiq.exceptions import SchemaError
-from confiq.exceptions import join_loc
+from confiq.exceptions import join_error_location
 
 
 if TYPE_CHECKING:
@@ -41,17 +41,20 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from collections.abc import Sequence
 
+    import pluggy
+
     from confiq.adapter._schema_adapter import SchemaAdapter
     from confiq.source._source import SyncCapable
 
 
-_NOT_BOUND_MESSAGE = "LazyConfig is not bound: call bind() before dereferencing config."
-_UNSUPPORTED_SCHEMA_MESSAGE = (
+_NOT_BOUND_MESSAGE: str = "LazyConfig is not bound: call bind() before dereferencing config."
+_UNSUPPORTED_SCHEMA_MESSAGE: str = (
     "LazyConfig requires a Pydantic model or dataclass schema; "
     "schemaless and TypedDict configs use subscript access rather than attribute forwarding."
 )
-_BASE_SOURCE_NAME = "base"
-_OVERRIDE_SOURCE_NAME = "override"
+_BASE_SOURCE_NAME: str = "base"
+_OVERRIDE_SOURCE_NAME: str = "override"
+_PROXY_INTERNAL_ATTRIBUTES: frozenset[str] = frozenset({"_resolve_target", "_peek_base"})
 
 
 class _UnboundConfigError(AttributeError):
@@ -63,28 +66,36 @@ class _UnboundConfigError(AttributeError):
 
 
 @dataclass(frozen=True)
+class _CachedOverride(Generic[T]):
+    """Validated snapshot memoized against an active overlay mapping's object identity."""
+
+    overlay: Mapping[str, Any]
+    snapshot: T
+
+
+@dataclass(frozen=True)
 class _BoundState(Generic[T]):
-    """All state established atomically by LazyConfig binding and cleared together by reset()."""
+    """Bound config state swapped atomically by bind/reset, with an internal overlay memo cache."""
 
     base: T
     adapter: SchemaAdapter[Any]
     secrets: frozenset[str]
     base_mapping: dict[str, Any]
-    override_cache: dict[int, tuple[Mapping[str, Any], T]] = field(default_factory=dict)
+    override_cache: dict[int, _CachedOverride[T]] = field(default_factory=dict)
 
     def snapshot_for(self, overlay: Mapping[str, Any]) -> T:
-        """Return the validated base+overlay snapshot, memoised per overlay identity (ADR 0031)."""
-        key = id(overlay)
-        cached = self.override_cache.get(key)
-        if cached is not None and cached[0] is overlay:
-            return cached[1]
-        snapshot = self._validate_overlay(overlay)
-        self.override_cache[key] = (overlay, snapshot)
+        """Return the validated base-plus-overlay snapshot, memoized per overlay identity (ADR 0031)."""
+        key: int = id(overlay)
+        cached: _CachedOverride[T] | None = self.override_cache.get(key)
+        if cached is not None and cached.overlay is overlay:
+            return cached.snapshot
+        snapshot: T = self._validate_overlay(overlay)
+        self.override_cache[key] = _CachedOverride(overlay=overlay, snapshot=snapshot)
         return snapshot
 
     def _validate_overlay(self, overlay: Mapping[str, Any]) -> T:
         """Merge *overlay* over the base mapping at highest precedence and validate (ADR 0031)."""
-        merged = merge_sources(
+        merged: Mapping[str, Any] = merge_sources(
             [
                 FetchedEntry(_BASE_SOURCE_NAME, self.base_mapping),
                 FetchedEntry(_OVERRIDE_SOURCE_NAME, dict(overlay)),
@@ -93,8 +104,8 @@ class _BoundState(Generic[T]):
         try:
             return cast("T", self.adapter.validate(merged))
         except ValidationError as error:
-            contexts = tuple(
-                ErrorContext(field_path=join_loc(detail["loc"]), sources=(_OVERRIDE_SOURCE_NAME,))
+            contexts: tuple[ErrorContext, ...] = tuple(
+                ErrorContext(field_path=join_error_location(detail["loc"]), sources=(_OVERRIDE_SOURCE_NAME,))
                 for detail in error.errors()
             )
             if any(error_may_expose_secret(context.field_path, self.secrets) for context in contexts):
@@ -148,7 +159,7 @@ class LazyConfig(Generic[T]):
         profile: str | None = None,
         plugins: Plugins = (),
     ) -> None:
-        spec = spec_from_args(schema, sources, profile, plugins)
+        spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins)
         self._schema: type[T] = _require_attribute_schema(spec.schema)
         self._spec: ResolutionSpec[T] = spec
         self._state: _BoundState[T] | None = None
@@ -156,9 +167,9 @@ class LazyConfig(Generic[T]):
 
     @property
     def value(self) -> T:
-        """The lazy proxy, typed as the schema.
+        """Return the stable lazy proxy, typed as the schema.
 
-        Never raises: the "not bound" error surfaces on proxy dereference, so
+        Never raises: the unbound error surfaces on proxy dereference, so
         ``config = handle.value`` at import time is always safe.
         """
         return cast("T", self._proxy)
@@ -175,12 +186,12 @@ class LazyConfig(Generic[T]):
     def bind_spec(self, spec: ResolutionSpec[T]) -> None:
         """Resolve and bind the handle from an explicit *spec* (ADR 0059).
 
-        Useful when a caller needs dynamic source ordering or a test-only spec. Refuses
-        specs whose schema is unsupported or does not match the handle's configured schema.
-        All resolution runs before state assignment, so a failed bind leaves prior state intact.
+        Refuses specs whose schema is unsupported or does not match the handle's configured
+        schema. All resolution runs before state assignment, so a failed bind leaves prior
+        state intact.
         """
-        schema = _require_matching_schema(spec.schema, self._schema)
-        base = load(spec)
+        schema: type[T] = _require_matching_schema(spec.schema, self._schema)
+        base: T = load(spec)
         self._state = _build_bound_state(base, schema, spec.plugins)
 
     def bind_value(self, value: T) -> None:
@@ -198,7 +209,7 @@ class LazyConfig(Generic[T]):
     @contextmanager
     def bound_to(self, target: T | ResolutionSpec[T]) -> Generator[None, None, None]:
         """Bind to *target* (a config value or ResolutionSpec) for the block, then restore prior state (ADR 0059)."""
-        previous = self._state
+        previous: _BoundState[T] | None = self._state
         if isinstance(target, ResolutionSpec):
             self.bind_spec(cast("ResolutionSpec[T]", target))
         else:
@@ -214,19 +225,19 @@ class LazyConfig(Generic[T]):
 
     @property
     def bound(self) -> bool:
-        """True when bound and before reset() clears the state."""
+        """Return True while bound and before reset() clears the state."""
         return self._state is not None
 
     def _resolve_active_target(self) -> T:
         """Return the active base or override-overlaid snapshot, or refuse if unbound."""
-        state = self._state
+        state: _BoundState[T] | None = self._state
         if state is None:
             raise _UnboundConfigError(_NOT_BOUND_MESSAGE)
-        active_override = current_override()
+        active_override: Mapping[str, Any] | None = current_override()
         return state.base if active_override is None else state.snapshot_for(active_override)
 
     def _peek_base(self) -> T | None:
-        """Return the bound base or None, never raising (for __class__/__repr__ support)."""
+        """Return the bound base or None without raising (for __class__/__repr__ support)."""
         return None if self._state is None else self._state.base
 
 
@@ -238,8 +249,8 @@ def _require_attribute_schema(schema: type[T] | None) -> type[T]:
 
 
 def _require_matching_schema(spec_schema: type[T] | None, expected: type[T]) -> type[T]:
-    """Ensure *spec_schema* is supported and matches the LazyConfig handle's configured schema."""
-    validated = _require_attribute_schema(spec_schema)
+    """Verify *spec_schema* is supported and matches the LazyConfig handle's configured schema."""
+    validated: type[T] = _require_attribute_schema(spec_schema)
     if validated is not expected:
         raise SchemaError(
             f"LazyConfig expected a ResolutionSpec for {expected.__name__}, got {validated.__name__}.",
@@ -248,10 +259,10 @@ def _require_matching_schema(spec_schema: type[T] | None, expected: type[T]) -> 
 
 
 def _build_bound_state(base: T, schema: type[T], plugins: Plugins) -> _BoundState[T]:
-    """Build an immutable _BoundState pairing *base* with its adapter, secrets, and mapping form."""
-    manager = make_plugin_manager(plugins)
-    adapter = resolve_schema_adapter(manager, schema)
-    dumped = cast("object", TypeAdapter(schema).dump_python(base))
+    """Build a _BoundState pairing *base* with its adapter, secret paths, and mapping form."""
+    manager: pluggy.PluginManager = make_plugin_manager(plugins)
+    adapter: SchemaAdapter[Any] = resolve_schema_adapter(manager, schema)
+    dumped: object = cast("object", TypeAdapter(schema).dump_python(base))
     if not isinstance(dumped, dict):
         raise TypeError(
             f"LazyConfig expected a mapping-serializable {schema.__name__} instance, got {type(base).__name__}.",
@@ -279,7 +290,7 @@ class _LazyProxy(Generic[T]):
 
     @override
     def __setattr__(self, name: str, value: object) -> None:
-        if name in {"_resolve_target", "_peek_base"}:
+        if name in _PROXY_INTERNAL_ATTRIBUTES:
             super().__setattr__(name, value)
             return
         raise AttributeError("the config proxy is read-only; it forwards reads to the bound config value")
@@ -291,19 +302,19 @@ class _LazyProxy(Generic[T]):
         raise TypeError("LazyConfig proxy is not copyable; copy config_handle.value's target instead")
 
     def __getattr__(self, name: str) -> Any:  # pyright: ignore[reportAny]  # transparent proxy: forwards to the Any-typed wrapped value
-        target = self._resolve_target()
+        target: T = self._resolve_target()
         return getattr(target, name)  # pyright: ignore[reportAny]  # transparent proxy: wrapped value is Any-typed
 
     @property
     @override
-    def __class__(self) -> type:  # pyright: ignore[reportIncompatibleMethodOverride]  # transparent proxy: isinstance forwards to the wrapped type
+    def __class__(self) -> type[object]:  # pyright: ignore[reportIncompatibleMethodOverride]  # transparent proxy: isinstance forwards to the wrapped type
         """Forward isinstance() checks to the wrapped value's class."""
-        base = self._peek_base()
+        base: T | None = self._peek_base()
         return type(base) if base is not None else _LazyProxy
 
     @override
     def __repr__(self) -> str:
-        base = self._peek_base()
+        base: T | None = self._peek_base()
         if base is None:
             return "<LazyConfig value: unbound>"
         return f"<LazyConfig value: bound to {type(base).__name__}>"

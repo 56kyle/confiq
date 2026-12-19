@@ -1,4 +1,4 @@
-"""Module defining ConfigHandle for live-reload config management."""
+"""Live-reload configuration handle (ConfigHandle) with recursive frozen-schema validation."""
 
 from __future__ import annotations
 
@@ -22,46 +22,40 @@ from confiq.exceptions import SchemaError
 
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable
     from collections.abc import Callable
     from types import ModuleType
 
     from blinker import Signal
 
 
-_ASYNC_SUBSCRIBER_MESSAGE = (
+_ASYNC_SUBSCRIBER_MESSAGE: str = (
     "reload() cannot run: an async subscriber is registered on this handle and would be skipped; "
     "drive it with reload_async()."
 )
 
 
 class ConfigHandle(Generic[T]):
-    """Holds a ResolutionSpec and recomputes it on reload() (design.md §8.2).
+    """Live-reload handle holding a ResolutionSpec and publishing frozen snapshots (design.md §8.2).
 
-    Requires a recursively frozen schema — the lock-free read guarantee (§9.1)
-    depends on snapshots and their nested config structs being immutable. Raises
-    SchemaError on construction if the root or any nested schema struct is not
-    frozen (ADR 0051, 0057).
-
-    Ships behind confiq[reload]; blinker is a runtime requirement of this class
-    only, not of the core.
+    Requires a recursively frozen schema so lock-free reads (design.md §9.1) cannot
+    observe mutation (ADR 0051, 0057). Ships behind ``confiq[reload]`` (blinker).
     """
 
     def __init__(self, spec: ResolutionSpec[T]) -> None:
         """Construct a handle from *spec* synchronously (ADR 0018, 0057).
 
-        Raises SchemaError if spec.schema or any nested schema struct is not a
-        frozen pydantic model or frozen dataclass. Raises ImportError if blinker
-        is not installed, and ConfiqError if spec contains an async-only source
-        (use await ConfigHandle.create_async(spec) instead).
+        Raises ImportError without ``confiq[reload]``, SchemaError for unfrozen schemas,
+        and ConfiqError for async-only sources (use ConfigHandle.create_async()).
         """
-        blinker = import_optional("blinker", extra="reload")
+        blinker: ModuleType = import_optional("blinker", extra="reload")
         _require_frozen_schema(spec.schema)
         assert_no_async_sources(
             spec.sources,
             alternative="ConfigHandle.create_async()",
             action="constructed",
         )
-        initial = load(spec)
+        initial: T = load(spec)
         self._init_state(spec, blinker, initial)
 
     @classmethod
@@ -72,11 +66,21 @@ class ConfigHandle(Generic[T]):
         initialization inside an active event loop. Runs the same upfront blinker
         and recursive frozen-schema checks as __init__ before performing any I/O.
         """
-        blinker = import_optional("blinker", extra="reload")
+        blinker: ModuleType = import_optional("blinker", extra="reload")
         _require_frozen_schema(spec.schema)
-        initial = await load_async(spec)
-        instance = cls.__new__(cls)
-        instance._init_state(spec, blinker, initial)  # noqa: SLF001  # same-class async factory
+        initial: T = await load_async(spec)
+        return cls._from_loaded(spec, blinker, initial)
+
+    @classmethod
+    def _from_loaded(
+        cls,
+        spec: ResolutionSpec[T],
+        blinker: ModuleType,
+        initial: T,
+    ) -> ConfigHandle[T]:
+        """Allocate and initialize a handle from an already-loaded snapshot."""
+        instance: ConfigHandle[T] = cls.__new__(cls)
+        instance._init_state(spec, blinker, initial)
         return instance
 
     def _init_state(self, spec: ResolutionSpec[T], blinker: ModuleType, initial: T) -> None:
@@ -89,20 +93,19 @@ class ConfigHandle(Generic[T]):
 
     @property
     def current(self) -> T:
-        """The current configuration snapshot. Lock-free read (§9.1)."""
+        """Return the current configuration snapshot without locking (design.md §9.1)."""
         return self._current
 
     def reload(self) -> T:
-        """Recompute, atomically swap, and notify sync subscribers inline (§9.2-§9.3).
+        """Recompute, atomically swap, and notify sync subscribers inline (design.md §9.2-§9.3).
 
         Raises RuntimeError (via ReentrancyGuard) if called from within a reload
         subscriber, or if a live async subscriber is registered — an async
         subscriber commits the handle to reload_async(). Raises ConfiqError
         pointing to reload_async() if the spec contains an async-only source.
 
-        A failed recompute (load raising ConfigValidationError, MissingConfigError,
-        or SchemaError) propagates and leaves current unchanged: the swap runs only
-        after a successful load (the §9.2 choke point).
+        A failed recompute propagates and leaves current unchanged because the
+        swap runs only after a successful load.
         """
         with self._guard:
             assert_no_async_sources(
@@ -112,61 +115,60 @@ class ConfigHandle(Generic[T]):
             )
             if self._live_async_receivers():
                 raise RuntimeError(_ASYNC_SUBSCRIBER_MESSAGE)
-            new = load(self._spec)
-            old = self._swap(new)
-            self._notify_sync(old, new)
-            return new
+            updated: T = load(self._spec)
+            previous: T = self._swap(updated)
+            self._notify_sync(previous, updated)
+            return updated
 
     async def reload_async(self) -> T:
-        """Async variant of reload(); awaits async subscribers on the running loop.
+        """Recompute asynchronously, swap atomically, and await async subscribers.
 
-        Sync subscribers still run inline (§9.3).
+        Sync subscribers still run inline (design.md §9.3).
         """
         with self._guard:
-            new = await load_async(self._spec)
-            old = self._swap(new)
-            self._notify_sync(old, new)
-            pending = [receiver(old, new) for receiver in self._live_async_receivers()]
-            _ = await asyncio.gather(*pending)  # pyright: ignore[reportAny]  # blinker receiver returns an Any coroutine
-            return new
+            updated: T = await load_async(self._spec)
+            previous: T = self._swap(updated)
+            self._notify_sync(previous, updated)
+            pending: list[Awaitable[object]] = [
+                receiver(previous, updated)
+                for receiver in self._live_async_receivers()
+            ]
+            _ = await asyncio.gather(*pending)
+            return updated
 
     def on_reload(
         self,
-        subscriber: Callable[[T, T], Any],
+        subscriber: Callable[[T, T], object],
     ) -> Callable[[], None]:
-        """Register *subscriber* to run on reload.
+        """Register *subscriber* to receive ``(old, new)`` on reload and return a disconnect callable.
 
-        *subscriber* receives (old, new). Returns a disconnect callable (§14.1 #3).
-        Uses blinker weak-reference semantics. A coroutine subscriber is routed
-        to the async signal and fires only under reload_async().
+        Uses blinker weak-reference semantics. Coroutine subscribers route to the
+        async signal and run only under reload_async().
         """
-        signal = self._async_signal if inspect.iscoroutinefunction(subscriber) else self._sync_signal
+        signal: Signal = self._async_signal if inspect.iscoroutinefunction(subscriber) else self._sync_signal
         _ = signal.connect(subscriber)
         return lambda: signal.disconnect(subscriber)
 
-    def _swap(self, new: T) -> T:
-        """Store *new* as the current snapshot and return the prior one (single-writer atomic ref)."""
-        old = self._current
-        self._current = new
-        return old
+    def _swap(self, updated: T) -> T:
+        """Store *updated* as the current snapshot and return the previous one."""
+        previous: T = self._current
+        self._current = updated
+        return previous
 
-    def _notify_sync(self, old: T, new: T) -> None:
-        """Invoke every live sync subscriber inline with the positional (old, new) contract.
-
-        Shared by both reload colors so the notification path cannot drift (ADR 0035).
-        """
+    def _notify_sync(self, previous: T, updated: T) -> None:
+        """Invoke every live sync subscriber inline with ``(previous, updated)`` (ADR 0035)."""
         for receiver in self._sync_signal.receivers_for(self):
-            _ = receiver(old, new)  # pyright: ignore[reportAny]  # blinker receiver returns Any
+            _ = receiver(previous, updated)  # pyright: ignore[reportAny]  # blinker receiver returns Any
 
     def _live_async_receivers(self) -> list[Callable[..., Any]]:
-        """Return the currently-live async subscribers (weak-dead ones are pruned by blinker)."""
+        """Return currently live async subscribers (blinker prunes dead weak references)."""
         return list(self._async_signal.receivers_for(self))
 
 
-def _require_frozen_schema(schema: type[Any] | None) -> None:
-    """Refuse a schema whose root or any nested schema struct is mutable (§9.1, ADR 0051, 0057).
+def _require_frozen_schema(schema: type[object] | None) -> None:
+    """Refuse a schema whose root or any nested schema struct is mutable (ADR 0051, 0057).
 
-    Validates the root schema and every reachable nested BaseModel, pydantic/stdlib
+    Validates the root schema and every reachable nested BaseModel, pydantic or stdlib
     dataclass, and TypedDict (refusing nested TypedDicts). Ordinary collection fields
     (list, dict, set) remain allowed per Python's shallow-container boundary.
     """
@@ -176,13 +178,13 @@ def _require_frozen_schema(schema: type[Any] | None) -> None:
             + "Use a frozen pydantic model (model_config = ConfigDict(frozen=True)) or a frozen dataclass.",
         )
     _require_frozen_type(schema, path=None)
-    for nested_path, nested_schema in iter_nested_schemas(schema):
-        _require_frozen_type(nested_schema, path=nested_path)
+    for nested in iter_nested_schemas(schema):
+        _require_frozen_type(nested.schema, path=nested.path)
 
 
-def _require_frozen_type(schema: type[Any], *, path: str | None) -> None:
+def _require_frozen_type(schema: type[object], *, path: str | None) -> None:
     """Verify that a single schema class (root or nested at *path*) is frozen (ADR 0057)."""
-    subject = schema.__name__ if path is None else f"nested schema {path!r} ({schema.__name__})"
+    subject: str = schema.__name__ if path is None else f"nested schema {path!r} ({schema.__name__})"
     if is_base_model(schema):
         if not schema.model_config.get("frozen", False):
             raise SchemaError(
@@ -191,9 +193,9 @@ def _require_frozen_type(schema: type[Any], *, path: str | None) -> None:
             )
         return
     if dataclasses.is_dataclass(schema):
-        params = getattr(schema, "__dataclass_params__", None)
-        if not getattr(params, "frozen", False):
-            kind_prefix = "dataclass " if path is None else ""
+        dataclass_params: object = getattr(schema, "__dataclass_params__", None)
+        if not getattr(dataclass_params, "frozen", False):
+            kind_prefix: str = "dataclass " if path is None else ""
             raise SchemaError(
                 f"ConfigHandle requires a frozen schema; {kind_prefix}{subject} is not frozen. "
                 + "Declare it with @dataclass(frozen=True).",

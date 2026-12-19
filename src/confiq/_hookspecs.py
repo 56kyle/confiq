@@ -1,4 +1,4 @@
-"""Module defining pluggy hookspecs and the plugin manager factory for confiq."""
+"""Pluggy hookspecs and plugin manager factory for confiq."""
 
 from __future__ import annotations
 
@@ -19,11 +19,12 @@ from confiq.exceptions import SchemaError
 
 
 if TYPE_CHECKING:
+    from confiq._types import Plugins
     from confiq.adapter._schema_adapter import SchemaAdapter
 
 
-hookspec = pluggy.HookspecMarker("confiq")
-hookimpl = pluggy.HookimplMarker("confiq")
+hookspec: pluggy.HookspecMarker = pluggy.HookspecMarker("confiq")
+hookimpl: pluggy.HookimplMarker = pluggy.HookimplMarker("confiq")
 
 
 class ConfiqSpec:
@@ -34,7 +35,7 @@ class ConfiqSpec:
         self,
         schema: type[Any] | None,  # pyright: ignore[reportUnusedParameter]  # pluggy matches hookspec parameter names by exact signature
     ) -> SchemaAdapter[Any] | None:
-        """Returns a SchemaAdapter claiming the schema, or None to decline (ADR 0030)."""
+        """Return a SchemaAdapter claiming *schema*, or None to decline (ADR 0030)."""
         ...
 
 
@@ -43,7 +44,7 @@ class _BuiltinAdapters:
 
     @hookimpl
     def confiq_get_schema_adapter(self, schema: type[Any] | None) -> SchemaAdapter[Any] | None:
-        """Claims a built-in schema kind, or returns None for an unclaimed schema."""
+        """Claim a built-in schema kind, or return None for an unclaimed schema."""
         if schema is None:
             return SchemalessAdapter()
         if is_pydantic_schema(schema):
@@ -55,13 +56,13 @@ class _BuiltinAdapters:
         return None
 
 
-def make_plugin_manager(extra_plugins: tuple[object, ...] = ()) -> pluggy.PluginManager:
-    """Builds the confiq plugin manager: built-in adapters first, spec plugins last (ADR 0030).
+def make_plugin_manager(extra_plugins: Plugins = ()) -> pluggy.PluginManager:
+    """Build the confiq plugin manager with built-ins first and extra plugins last (ADR 0030).
 
-    Under pluggy's LIFO call order, registering built-ins first and extra_plugins last
-    means user plugins are consulted first and can override any built-in adapter.
+    Under pluggy's LIFO call order, registering built-ins first and *extra_plugins* last
+    means user plugins run first and can override any built-in adapter.
     """
-    manager = pluggy.PluginManager("confiq")
+    manager: pluggy.PluginManager = pluggy.PluginManager("confiq")
     manager.add_hookspecs(ConfiqSpec)
     _ = manager.register(_BuiltinAdapters())
     for plugin in extra_plugins:
@@ -70,8 +71,11 @@ def make_plugin_manager(extra_plugins: tuple[object, ...] = ()) -> pluggy.Plugin
 
 
 def resolve_schema_adapter(manager: pluggy.PluginManager, schema: type[Any] | None) -> SchemaAdapter[Any]:
-    """Runs the resolution hook, refusing with SchemaError when no adapter claims the schema (ADR 0030)."""
-    adapter = cast("SchemaAdapter[Any] | None", manager.hook.confiq_get_schema_adapter(schema=schema))
+    """Run the resolution hook and raise SchemaError if no adapter claims *schema* (ADR 0030)."""
+    adapter: SchemaAdapter[Any] | None = cast(
+        "SchemaAdapter[Any] | None",
+        manager.hook.confiq_get_schema_adapter(schema=schema),
+    )
     if adapter is None:
         raise SchemaError(f"no schema adapter claims schema type {schema!r}")
     return adapter

@@ -1,4 +1,4 @@
-"""Module containing merge logic for combining configuration sources."""
+"""Deep-merge logic combining ordered configuration sources with provenance tracking."""
 
 from __future__ import annotations
 
@@ -34,20 +34,19 @@ class ResolvedSnapshot:
 
 
 def merge_sources(fetched: Sequence[FetchedEntry]) -> ResolvedSnapshot:
-    """Fold fetched sources low -> high into a single snapshot (ADR 0023, 0037, 0056).
+    """Fold *fetched* sources from lowest to highest precedence into a ResolvedSnapshot (ADR 0037, 0056).
 
-    Later entries win on collision; provenance records the winning source per
-    leaf (ADR 0003), and shadowed records lower-precedence sources overridden at
-    each leaf in precedence order (ADR 0056).
+    Later entries win on key collision. Provenance records the winning source per leaf, and
+    shadowed records lower-precedence sources overridden at each leaf in precedence order.
     """
-    state = _MergeState()
+    state: _MergeState = _MergeState()
     for entry in fetched:
         state.apply(entry)
     return state.snapshot()
 
 
 class _MergeState:
-    """Accumulates merged config values alongside lockstep provenance and shadowed trails."""
+    """Mutable accumulator keeping merged values, provenance, and shadowed trails in lockstep."""
 
     def __init__(self) -> None:
         self._merged: dict[str, Any] = {}
@@ -59,8 +58,10 @@ class _MergeState:
         self._merge_mapping(self._merged, entry.data, source_name=entry.name, path_prefix="")
 
     def snapshot(self) -> ResolvedSnapshot:
-        """Return a ResolvedSnapshot of the accumulated merge state."""
-        frozen_shadowed = {path: tuple(trail) for path, trail in self._shadowed.items()}
+        """Return a ResolvedSnapshot capturing the accumulated merge state."""
+        frozen_shadowed: dict[str, tuple[str, ...]] = {
+            path: tuple(trail) for path, trail in self._shadowed.items()
+        }
         return ResolvedSnapshot(
             merged=self._merged,
             provenance=self._provenance,
@@ -75,10 +76,11 @@ class _MergeState:
         source_name: str,
         path_prefix: str,
     ) -> None:
+        """Recursively overlay *overlay* onto *target*, tracking provenance at each leaf."""
         for key, incoming in overlay.items():
-            path = f"{path_prefix}.{key}" if path_prefix else key
+            path: str = f"{path_prefix}.{key}" if path_prefix else key
             if isinstance(incoming, Mapping):
-                branch = self._ensure_branch(target, key, path)
+                branch: dict[str, object] = self._ensure_branch(target, key, path)
                 self._merge_mapping(
                     branch,
                     cast("Mapping[str, object]", incoming),
@@ -89,7 +91,8 @@ class _MergeState:
                 self._record_leaf(target, key, path, incoming, source_name)
 
     def _ensure_branch(self, target: dict[str, object], key: str, path: str) -> dict[str, object]:
-        existing = target.get(key)
+        """Return an existing nested dict at *key*, or replace a scalar leaf with a fresh branch."""
+        existing: object = target.get(key)
         if isinstance(existing, dict):
             return cast("dict[str, object]", existing)
         branch: dict[str, object] = {}
@@ -106,7 +109,8 @@ class _MergeState:
         value: object,
         source_name: str,
     ) -> None:
-        previous = self._provenance.get(path)
+        """Write a leaf value, update provenance and shadowed history, and drop stale descendants."""
+        previous: str | None = self._provenance.get(path)
         if previous is not None:
             self._shadowed.setdefault(path, []).append(previous)
         target[key] = value
@@ -114,9 +118,9 @@ class _MergeState:
         self._purge_descendants(path)
 
     def _purge_descendants(self, path: str) -> None:
-        """Drop stale provenance and shadowed entries for a subtree replaced by a leaf (ADR 0037, 0056)."""
-        prefix = f"{path}."
+        """Drop stale provenance and shadowed entries beneath a subtree replaced by a leaf (ADR 0037, 0056)."""
+        prefix: str = f"{path}."
         for mapping in (self._provenance, self._shadowed):
-            stale_keys = [key for key in mapping if key.startswith(prefix)]
+            stale_keys: list[str] = [key for key in mapping if key.startswith(prefix)]
             for key in stale_keys:
                 del mapping[key]

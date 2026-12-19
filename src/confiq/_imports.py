@@ -1,4 +1,4 @@
-"""Module containing the optional-dependency import guard used across the confiq package."""
+"""Optional-dependency import choke point for confiq extras."""
 
 from __future__ import annotations
 
@@ -11,10 +11,10 @@ if TYPE_CHECKING:
 
 
 def import_optional(module_name: str, *, extra: str) -> ModuleType:
-    """Import a module backing an optional extra, or raise a guiding ImportError.
+    """Import an optional dependency module, or raise ImportError naming the required extra.
 
-    The raised ImportError names the extra so the caller can install it; this is a
-    programmer install-time error, deliberately not a SourceError (ADR 0006).
+    Deliberately raises stdlib ImportError rather than SourceError because a missing extra
+    is an install-time programmer error (ADR 0006).
     """
     try:
         return importlib.import_module(module_name)
