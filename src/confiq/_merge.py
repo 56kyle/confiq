@@ -65,9 +65,7 @@ class _MergeState:
 
     def snapshot(self) -> ResolvedSnapshot:
         """Return a ResolvedSnapshot capturing the accumulated merge state."""
-        frozen_shadowed: dict[str, tuple[str, ...]] = {
-            path: tuple(trail) for path, trail in self._shadowed.items()
-        }
+        frozen_shadowed: dict[str, tuple[str, ...]] = {path: tuple(trail) for path, trail in self._shadowed.items()}
         return ResolvedSnapshot(
             merged=self._merged,
             provenance=self._provenance,

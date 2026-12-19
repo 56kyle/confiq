@@ -130,8 +130,7 @@ class ConfigHandle(Generic[T]):
             previous: T = self._swap(updated)
             self._notify_sync(previous, updated)
             pending: list[Awaitable[object]] = [
-                receiver(previous, updated)
-                for receiver in self._live_async_receivers()
+                receiver(previous, updated) for receiver in self._live_async_receivers()
             ]
             _ = await asyncio.gather(*pending)
             return updated

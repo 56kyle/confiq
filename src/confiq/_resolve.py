@@ -260,8 +260,7 @@ def _raise_parser_errors(
 ) -> NoReturn:
     """Raise one ConfigValidationError bundling all parser failures, redacting secret originals (ADR 0055)."""
     contexts: tuple[ErrorContext, ...] = tuple(
-        ErrorContext(field_path=failure.path, sources=_sources_for(provenance, failure.path))
-        for failure in failures
+        ErrorContext(field_path=failure.path, sources=_sources_for(provenance, failure.path)) for failure in failures
     )
     touches_secret: bool = any(_touches_secret(failure.path, secrets) for failure in failures)
     original: Exception | None = None if touches_secret else failures[0].error

@@ -93,9 +93,7 @@ class FileSource:
         extra ImportErrors propagate unwrapped.
         """
         content: bytes | None = (
-            self._read_remote(self._location)
-            if self._local_path is None
-            else self._read_local(self._local_path)
+            self._read_remote(self._location) if self._local_path is None else self._read_local(self._local_path)
         )
         if content is None:
             return {}

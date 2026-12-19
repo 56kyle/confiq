@@ -56,9 +56,7 @@ class MutableMemorySource:
         profile: str | None = None,
     ) -> None:
         self._lock: threading.Lock = threading.Lock()
-        self._data: dict[str, Any] = (
-            copy.deepcopy(validate_str_keyed_mapping(data)) if data is not None else {}
-        )
+        self._data: dict[str, Any] = copy.deepcopy(validate_str_keyed_mapping(data)) if data is not None else {}
         self._name: str = name
         self.profile: str | None = profile
 

@@ -31,9 +31,7 @@ class ClickSource:
         is active when *context* is omitted.
         """
         click_module: ModuleType = import_optional("click", extra="click")
-        active_context: CommandContext = (
-            _current_click_context(click_module) if context is None else context
-        )
+        active_context: CommandContext = _current_click_context(click_module) if context is None else context
         self._bindings: tuple[RawBinding, ...] = capture_bindings(active_context)
         self.profile: str | None = profile
 
