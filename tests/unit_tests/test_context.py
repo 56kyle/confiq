@@ -62,3 +62,11 @@ def test_load_ignores_the_active_override() -> None:
 
     assert isinstance(result, SinglePort)
     assert result.port == 1
+
+
+def test_override_defensively_copies_nested_input_mapping() -> None:
+    raw: dict[str, dict[str, str]] = {"database": {"host": "initial"}}
+
+    with override(raw):
+        raw["database"]["host"] = "mutated"
+        assert current_override() == {"database": {"host": "initial"}}

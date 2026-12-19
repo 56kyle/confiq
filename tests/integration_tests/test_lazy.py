@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import copy
+import gc
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -187,14 +188,36 @@ def test_reset_clears_the_cache_and_reverts_to_not_bound() -> None:
 
     with override({"database": {"host": "overridden-host"}}):
         _ = config.database.host
-    assert lazy._state is not None
-    assert lazy._state.override_cache
-
-    lazy.reset()
+        assert lazy._state is not None
+        assert len(lazy._state.override_cache) == 1
+        lazy.reset()
 
     assert lazy._state is None
     with pytest.raises(AttributeError, match=re.escape(_NOT_BOUND_MESSAGE)):
         _ = config.name
+
+
+def test_override_cache_evicts_entries_when_override_exits() -> None:
+    lazy = _bound_lazy()
+    config = lazy.value
+
+    for index in range(5):
+        with override({"database": {"host": f"host-{index}"}}):
+            assert config.database.host == f"host-{index}"
+
+    _ = gc.collect()
+    assert lazy._state is not None
+    assert len(lazy._state.override_cache) == 0
+
+
+def test_override_isolates_from_external_mutation_during_block() -> None:
+    config = _bound_lazy().value
+    raw: dict[str, Any] = {"database": {"host": "first-host"}}
+
+    with override(raw):
+        assert config.database.host == "first-host"
+        raw["database"]["host"] = "mutated-host"
+        assert config.database.host == "first-host"
 
 
 def test_failed_rebind_leaves_prior_bound_state_intact() -> None:

@@ -11,6 +11,7 @@ from typing import Generic
 from typing import NoReturn
 from typing import cast
 from typing import overload
+from weakref import WeakKeyDictionary
 
 from pydantic import TypeAdapter
 from pydantic import ValidationError
@@ -28,7 +29,8 @@ from confiq._types import Plugins
 from confiq._types import T
 from confiq.adapter._kinds import is_typed_dict
 from confiq.adapter._path_table import secret_paths
-from confiq.context import current_override
+from confiq.context import OverrideFrame
+from confiq.context import current_override_frame
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ErrorContext
 from confiq.exceptions import SchemaError
@@ -66,31 +68,22 @@ class _UnboundConfigError(AttributeError):
 
 
 @dataclass(frozen=True)
-class _CachedOverride(Generic[T]):
-    """Validated snapshot memoized against an active overlay mapping's object identity."""
-
-    overlay: Mapping[str, Any]
-    snapshot: T
-
-
-@dataclass(frozen=True)
 class _BoundState(Generic[T]):
-    """Bound config state swapped atomically by bind/reset, with an internal overlay memo cache."""
+    """Bound config state swapped atomically by bind/reset, with a weak per-override memo cache."""
 
     base: T
     adapter: SchemaAdapter[Any]
     secrets: frozenset[str]
     base_mapping: dict[str, Any]
-    override_cache: dict[int, _CachedOverride[T]] = field(default_factory=dict)
+    override_cache: WeakKeyDictionary[OverrideFrame, T] = field(default_factory=WeakKeyDictionary)
 
-    def snapshot_for(self, overlay: Mapping[str, Any]) -> T:
-        """Return the validated base-plus-overlay snapshot, memoized per overlay identity (ADR 0031)."""
-        key: int = id(overlay)
-        cached: _CachedOverride[T] | None = self.override_cache.get(key)
-        if cached is not None and cached.overlay is overlay:
-            return cached.snapshot
-        snapshot: T = self._validate_overlay(overlay)
-        self.override_cache[key] = _CachedOverride(overlay=overlay, snapshot=snapshot)
+    def snapshot_for(self, frame: OverrideFrame) -> T:
+        """Return the validated base-plus-overlay snapshot, memoized per active override frame (ADR 0031)."""
+        cached: T | None = self.override_cache.get(frame)
+        if cached is not None:
+            return cached
+        snapshot: T = self._validate_overlay(frame.data)
+        self.override_cache[frame] = snapshot
         return snapshot
 
     def _validate_overlay(self, overlay: Mapping[str, Any]) -> T:
@@ -233,8 +226,8 @@ class LazyConfig(Generic[T]):
         state: _BoundState[T] | None = self._state
         if state is None:
             raise _UnboundConfigError(_NOT_BOUND_MESSAGE)
-        active_override: Mapping[str, Any] | None = current_override()
-        return state.base if active_override is None else state.snapshot_for(active_override)
+        active_frame: OverrideFrame | None = current_override_frame()
+        return state.base if active_frame is None else state.snapshot_for(active_frame)
 
     def _peek_base(self) -> T | None:
         """Return the bound base or None without raising (for __class__/__repr__ support)."""
