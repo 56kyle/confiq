@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import copy
+import gc
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -26,6 +27,7 @@ from confiq import FileSource
 from confiq import LazyConfig
 from confiq import MemorySource
 from confiq import ResolutionSpec
+from confiq import hookimpl
 from confiq._lazy import _NOT_BOUND_MESSAGE
 from confiq._lazy import _UNSUPPORTED_SCHEMA_MESSAGE
 from confiq._lazy import _UnboundConfigError
@@ -187,14 +189,36 @@ def test_reset_clears_the_cache_and_reverts_to_not_bound() -> None:
 
     with override({"database": {"host": "overridden-host"}}):
         _ = config.database.host
-    assert lazy._state is not None
-    assert lazy._state.override_cache
-
-    lazy.reset()
+        assert lazy._state is not None
+        assert len(lazy._state.override_cache) == 1
+        lazy.reset()
 
     assert lazy._state is None
     with pytest.raises(AttributeError, match=re.escape(_NOT_BOUND_MESSAGE)):
         _ = config.name
+
+
+def test_override_cache_evicts_entries_when_override_exits() -> None:
+    lazy = _bound_lazy()
+    config = lazy.value
+
+    for index in range(5):
+        with override({"database": {"host": f"host-{index}"}}):
+            assert config.database.host == f"host-{index}"
+
+    _ = gc.collect()
+    assert lazy._state is not None
+    assert len(lazy._state.override_cache) == 0
+
+
+def test_override_isolates_from_external_mutation_during_block() -> None:
+    config = _bound_lazy().value
+    raw: dict[str, Any] = {"database": {"host": "first-host"}}
+
+    with override(raw):
+        assert config.database.host == "first-host"
+        raw["database"]["host"] = "mutated-host"
+        assert config.database.host == "first-host"
 
 
 def test_failed_rebind_leaves_prior_bound_state_intact() -> None:
@@ -446,3 +470,35 @@ def test_repr_reflects_unbound_and_bound_state() -> None:
     assert repr(lazy.value) == "<LazyConfig value: unbound>"
     lazy.bind()
     assert repr(lazy.value) == "<LazyConfig value: bound to AppConfig>"
+
+
+class _CustomNonPydanticSchema:
+    def __init__(self, host: str) -> None:
+        self.host: str = host
+
+
+class _CustomSchemaAdapter:
+    def field_metadata(self) -> dict[str, tuple[object, ...]]:
+        return {"host": ()}
+
+    def validate(self, data: Mapping[str, Any]) -> _CustomNonPydanticSchema:
+        return _CustomNonPydanticSchema(host=str(data["host"]))
+
+
+class _CustomSchemaPlugin:
+    @hookimpl
+    def confiq_get_schema_adapter(self, schema: type[Any] | None) -> _CustomSchemaAdapter | None:
+        if schema is _CustomNonPydanticSchema:
+            return _CustomSchemaAdapter()
+        return None
+
+
+def test_lazy_config_wraps_non_pydantic_plugin_schema_serialization_failure_in_schema_error() -> None:
+    lazy = LazyConfig(
+        _CustomNonPydanticSchema,
+        [MemorySource({"host": "localhost"})],
+        plugins=(_CustomSchemaPlugin(),),
+    )
+
+    with pytest.raises(SchemaError, match="Pydantic-serializable"):
+        lazy.bind()

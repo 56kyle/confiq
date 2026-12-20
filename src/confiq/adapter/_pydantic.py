@@ -1,4 +1,4 @@
-"""Module defining a pydantic schema adapter for confiq."""
+"""Pydantic BaseModel and Pydantic dataclass schema adapter."""
 
 from __future__ import annotations
 
@@ -19,12 +19,7 @@ if TYPE_CHECKING:
 
 
 class PydanticAdapter(SchemaAdapter[T]):
-    """SchemaAdapter for pydantic BaseModel and pydantic dataclasses (design.md §4.4).
-
-    field_metadata() reads ConfigField from FieldInfo.metadata — the same view the
-    pydantic validator uses, avoiding a second get_type_hints() call. validate() uses
-    a TypeAdapter cached on the instance (§4.5).
-    """
+    """SchemaAdapter for Pydantic BaseModel and Pydantic dataclass schemas (design.md §4.4)."""
 
     def __init__(self, schema: type[T]) -> None:
         self._schema: type[T] = schema
@@ -32,10 +27,10 @@ class PydanticAdapter(SchemaAdapter[T]):
 
     @override
     def field_metadata(self) -> FieldAnnotations:
-        """Returns the schema's dotted-path table read from pydantic field metadata (ADR 0026)."""
+        """Return the schema path table read from Pydantic field metadata (ADR 0026)."""
         return build_path_table(self._schema)
 
     @override
     def validate(self, data: Mapping[str, Any]) -> T:
-        """Validates and coerces the merged mapping into the declared type via TypeAdapter (§4.5)."""
+        """Validate and coerce *data* into the declared Pydantic schema via TypeAdapter."""
         return self._type_adapter.validate_python(data)

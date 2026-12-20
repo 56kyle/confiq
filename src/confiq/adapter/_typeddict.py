@@ -1,4 +1,4 @@
-"""Module defining a TypedDict schema adapter for confiq."""
+"""TypedDict schema adapter."""
 
 from __future__ import annotations
 
@@ -21,15 +21,11 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 
-_MIN_TYPING_TYPEDDICT_VERSION = (3, 12)
+_MIN_TYPING_TYPEDDICT_VERSION: tuple[int, int] = (3, 12)
 
 
 class TypedDictAdapter(SchemaAdapter[T]):
-    """SchemaAdapter for TypedDict types (design.md §4.4).
-
-    field_metadata() reads Annotated metadata via get_type_hints(include_extras=True).
-    validate() returns the validated dict via a TypeAdapter cached on the instance (§4.5).
-    """
+    """SchemaAdapter for TypedDict schemas (design.md §4.4)."""
 
     def __init__(self, schema: type[T]) -> None:
         self._schema: type[T] = schema
@@ -37,20 +33,21 @@ class TypedDictAdapter(SchemaAdapter[T]):
 
     @override
     def field_metadata(self) -> FieldAnnotations:
-        """Returns the schema's dotted-path table read via get_type_hints (ADR 0026)."""
+        """Return the schema path table read via get_type_hints (ADR 0026)."""
         return build_path_table(self._schema)
 
     @override
     def validate(self, data: Mapping[str, Any]) -> T:
-        """Validates and coerces the merged mapping into the declared dict type via TypeAdapter (§4.5)."""
+        """Validate and coerce *data* into the declared TypedDict via TypeAdapter."""
         return self._type_adapter.validate_python(data)
 
 
 def _build_type_adapter(schema: type[T]) -> TypeAdapter[T]:
+    """Construct a Pydantic TypeAdapter for a TypedDict, wrapping unsupported 3.10/3.11 typing.TypedDict errors."""
     try:
         return TypeAdapter(schema)
     except PydanticUserError as error:
-        schema_name = getattr(schema, "__name__", repr(schema))
+        schema_name: str = getattr(schema, "__name__", repr(schema))
         if sys.version_info < _MIN_TYPING_TYPEDDICT_VERSION:
             raise SchemaError(
                 f"could not adapt TypedDict schema {schema_name}: use "

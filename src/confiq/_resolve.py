@@ -1,35 +1,36 @@
-"""Module defining the primary config resolution logic for the confiq package."""
+"""Primary color-agnostic configuration resolution pipeline (ADR 0035, 0049)."""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import TypeVar
-from typing import cast
 
 from pydantic import ValidationError
 
+from confiq._bind import ContributedEntry
+from confiq._bind import bind_sources
+from confiq._bind import validate_source_aliases
+from confiq._explain import ResolutionOutcome
 from confiq._explain import build_explanation
 from confiq._field import ConfigField
 from confiq._hookspecs import make_plugin_manager
 from confiq._hookspecs import resolve_schema_adapter
-from confiq._merge import FetchedEntry
 from confiq._merge import merge_sources
-from confiq.adapter._path_table import leaf_paths
+from confiq._paths import insert_mapping_path
+from confiq._paths import read_mapping_path
+from confiq._paths import validate_str_keyed_mapping
 from confiq.adapter._path_table import secret_paths
-from confiq.exceptions import AmbiguousBindingError
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
 from confiq.exceptions import ErrorContext
-from confiq.exceptions import IntermediateBindTargetError
 from confiq.exceptions import MissingConfigError
-from confiq.exceptions import UnknownBindTargetError
-from confiq.exceptions import join_loc
-from confiq.source._source import AliasedSource
+from confiq.exceptions import SchemaError
+from confiq.exceptions import SourceError
+from confiq.exceptions import join_error_location
 from confiq.source._source import AsyncSource
 from confiq.source._source import BindingSource
 from confiq.source._source import Source
@@ -37,18 +38,25 @@ from confiq.source._source import SyncSource
 
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable
+    from collections.abc import Callable
+    from collections.abc import Mapping
     from collections.abc import Sequence
     from typing import NoReturn
 
+    import pluggy
+    from pydantic_core import ErrorDetails
+
     from confiq._explain import Explanation
+    from confiq._merge import FetchedEntry
     from confiq._merge import ResolvedSnapshot
+    from confiq._paths import LookupHit
     from confiq._schemaless import SchemalessConfig
     from confiq._types import FieldAnnotations
+    from confiq._types import Plugins
     from confiq._types import Provenance
     from confiq._types import T
     from confiq.adapter._schema_adapter import SchemaAdapter
-    from confiq.source._source import RawBinding
-    from confiq.source._source import SyncCapable
 
 
 _SourceT = TypeVar("_SourceT", bound=Source)
@@ -56,43 +64,31 @@ _EMPTY_SECRETS: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
-class ContributedEntry:
-    """A source paired with its fetched output, the fetch->bind boundary (design.md §6.5, ADR 0049).
+class _FieldParser:
+    """Dotted leaf path paired with its configured string parser callable."""
 
-    data is the fetched config-path mapping for a normal source; None for a BindingSource,
-    whose config-path contribution the bind step computes from its raw bindings. Binding needs
-    the producing source, not just its name, so this widens the old fetch->merge unit rather
-    than collapsing to a FetchedEntry at fetch time.
-    """
-
-    source: Source
-    data: Mapping[str, Any] | None
+    path: str
+    parser: Callable[[str], object]
 
 
 @dataclass(frozen=True)
-class _ResolutionOutcome:
-    """Validated value paired with the metadata and snapshot retained at the resolver seam (ADR 0043, 0056)."""
+class _ParserFailure:
+    """Single leaf path paired with the exception raised by its ConfigField parser."""
 
-    value: object
-    snapshot: ResolvedSnapshot
-    metadata: FieldAnnotations
-    secrets: frozenset[str]
+    path: str
+    error: Exception
 
 
 def resolve(
     schema: type[T] | None,
-    sources: Sequence[SyncCapable],
+    sources: Sequence[Source],
     *,
     profile: str | None = None,
-    plugins: tuple[object, ...] = (),
+    plugins: Plugins = (),
 ) -> T | SchemalessConfig:
-    """Execute the sync resolver (design.md §6.2, ADR 0049).
-
-    Steps: profile filter -> fetch -> adapter -> bind -> merge+provenance -> coerce -> validate -> return.
-    """
-    contributed = _fetch_sync(sources, profile, async_alternative="load_async()")
-    outcome = _resolve_from_fetched(schema, contributed, plugins)
-    return cast("T | SchemalessConfig", outcome.value)
+    """Run the synchronous resolution pipeline and return the validated config (design.md §6.2)."""
+    contributed: list[ContributedEntry] = _fetch_sync(sources, profile, async_alternative="load_async()")
+    return _resolve_from_fetched(schema, contributed, plugins).value
 
 
 async def resolve_async(
@@ -100,30 +96,23 @@ async def resolve_async(
     sources: Sequence[Source],
     *,
     profile: str | None = None,
-    plugins: tuple[object, ...] = (),
+    plugins: Plugins = (),
 ) -> T | SchemalessConfig:
-    """Execute the async resolver, sharing the color-agnostic core with resolve() (ADR 0035).
-
-    Only step 2 (fetch) differs by color: AsyncSources are awaited concurrently via
-    asyncio.gather while sync sources run inline. Steps 3-7 run through _resolve_from_fetched
-    exactly as in resolve(), so the two colors cannot drift (design.md §9.4).
-    """
-    contributed = await _fetch_async(sources, profile)
-    outcome = _resolve_from_fetched(schema, contributed, plugins)
-    return cast("T | SchemalessConfig", outcome.value)
+    """Run the asynchronous resolution pipeline over the shared color-agnostic core (ADR 0035, 0047)."""
+    contributed: list[ContributedEntry] = await _fetch_async(sources, profile)
+    return _resolve_from_fetched(schema, contributed, plugins).value
 
 
 def resolve_with_explanation(
     schema: type[T] | None,
-    sources: Sequence[SyncCapable],
+    sources: Sequence[Source],
     *,
     profile: str | None = None,
-    plugins: tuple[object, ...] = (),
+    plugins: Plugins = (),
 ) -> Explanation[T | SchemalessConfig]:
-    """Execute the sync resolver and project the retained snapshot into an Explanation (ADR 0056)."""
-    contributed = _fetch_sync(sources, profile, async_alternative="explain_async()")
-    outcome = _resolve_from_fetched(schema, contributed, plugins)
-    return _project_explanation(schema, outcome)
+    """Run the synchronous pipeline and project the retained snapshot into an Explanation (ADR 0056)."""
+    contributed: list[ContributedEntry] = _fetch_sync(sources, profile, async_alternative="explain_async()")
+    return build_explanation(_resolve_from_fetched(schema, contributed, plugins))
 
 
 async def resolve_with_explanation_async(
@@ -131,61 +120,39 @@ async def resolve_with_explanation_async(
     sources: Sequence[Source],
     *,
     profile: str | None = None,
-    plugins: tuple[object, ...] = (),
+    plugins: Plugins = (),
 ) -> Explanation[T | SchemalessConfig]:
-    """Execute the async resolver and project the retained snapshot into an Explanation (ADR 0056)."""
-    contributed = await _fetch_async(sources, profile)
-    outcome = _resolve_from_fetched(schema, contributed, plugins)
-    return _project_explanation(schema, outcome)
+    """Run the asynchronous pipeline and project the retained snapshot into an Explanation (ADR 0056)."""
+    contributed: list[ContributedEntry] = await _fetch_async(sources, profile)
+    return build_explanation(_resolve_from_fetched(schema, contributed, plugins))
 
 
 def _fetch_sync(
-    sources: Sequence[SyncCapable],
+    sources: Sequence[Source],
     profile: str | None,
     *,
     async_alternative: str,
 ) -> list[ContributedEntry]:
+    """Reject async-only sources, filter by *profile*, and fetch every remaining source synchronously."""
     assert_no_async_sources(sources, alternative=async_alternative)
-    filtered = _filter_by_profile(sources, profile)
-    return [_contribute_sync(source) for source in filtered]
+    filtered: list[Source] = _filter_by_profile(sources, profile)
+    return [_fetch_one_sync(source) for source in filtered]
 
 
 async def _fetch_async(sources: Sequence[Source], profile: str | None) -> list[ContributedEntry]:
-    """Filter by profile and fetch every source concurrently, preserving list order (§14.2 #3, ADR 0047).
-
-    asyncio.gather is unbounded: concurrency bounding is the source's or client's responsibility
-    (ADR 0047). Order is preserved regardless of which sources are async, so the downstream merge
-    sees the same precedence the caller listed.
-    """
-    filtered = _filter_by_profile(sources, profile)
-    fetches = [_fetch_one_async(source) for source in filtered]
-    return list(await asyncio.gather(*fetches))
+    """Filter by *profile* and gather all source fetches concurrently while preserving list order (ADR 0047)."""
+    filtered: list[Source] = _filter_by_profile(sources, profile)
+    fetches: list[Awaitable[ContributedEntry]] = [_fetch_one_async(source) for source in filtered]
+    results: list[ContributedEntry] = list(await asyncio.gather(*fetches))
+    return results
 
 
-def _project_explanation(
-    schema: type[T] | None,
-    outcome: _ResolutionOutcome,
-) -> Explanation[T | SchemalessConfig]:
-    return build_explanation(
-        schema,
-        cast("T | SchemalessConfig", outcome.value),
-        outcome.metadata,
-        outcome.snapshot,
-        outcome.secrets,
-    )
-
-
-def _contribute_sync(source: Source) -> ContributedEntry:
-    """Pair a sync source with its fetched data; a binding source contributes via the bind step (ADR 0049).
-
-    A BindingSource's config paths depend on the schema, so no data is fetched here - its
-    contribution is computed later from raw_bindings() against the path table. A malformed object
-    that is neither shape is refused by name, mirroring the async fetch path.
-    """
+def _fetch_one_sync(source: Source) -> ContributedEntry:
+    """Fetch one source synchronously, deferring BindingSources to the bind step (ADR 0049)."""
     if isinstance(source, BindingSource):
         return ContributedEntry(source, None)
     if isinstance(source, SyncSource):
-        return ContributedEntry(source, source.fetch())
+        return ContributedEntry(source, _validate_fetched_mapping(source.name, source.fetch()))
     raise ConfiqError(
         f"{source.name}: source implements neither fetch() nor raw bindings; "
         + "implement fetch() or expose it as a binding source.",
@@ -193,160 +160,56 @@ def _contribute_sync(source: Source) -> ContributedEntry:
 
 
 async def _fetch_one_async(source: Source) -> ContributedEntry:
-    """Fetch one source by color: await an AsyncSource, else call a SyncSource inline (ADR 0013).
-
-    Each path prefers its own native fetch when a source implements both: resolve() takes fetch(),
-    resolve_async() takes fetch_async(). A sync fetch runs inline rather than in to_thread:
-    offloading would drop ContextVars, the exact ADR 0013 hazard. A binding source fetches no
-    data (its contribution is bound from raw_bindings() in the shared core), so it is
-    color-invariant and skipped here.
-    """
+    """Fetch one source by color: await AsyncSource, call SyncSource inline, defer BindingSource (ADR 0013)."""
     if isinstance(source, BindingSource):
         return ContributedEntry(source, None)
+    raw_data: object
     if isinstance(source, AsyncSource):
-        data = await source.fetch_async()
+        raw_data = await source.fetch_async()
     elif isinstance(source, SyncSource):
-        data = source.fetch()
+        raw_data = source.fetch()
     else:
         raise ConfiqError(
             f"{source.name}: source implements neither fetch() nor fetch_async(); implement fetch() or fetch_async().",
         )
-    return ContributedEntry(source, data)
+    return ContributedEntry(source, _validate_fetched_mapping(source.name, raw_data))
+
+
+def _validate_fetched_mapping(source_name: str, data: object) -> dict[str, Any]:
+    """Verify a fetched source payload is a str-keyed mapping, wrapping failures in SourceError."""
+    try:
+        return validate_str_keyed_mapping(data)
+    except ValueError as error:
+        raise SourceError(source_name, str(error)) from error
 
 
 def _resolve_from_fetched(
     schema: type[T] | None,
     contributed: list[ContributedEntry],
-    plugins: tuple[object, ...],
-) -> _ResolutionOutcome:
-    """Run the color-agnostic core: adapt, validate aliases, bind, merge, coerce, validate (ADR 0035, 0049).
-
-    The adapter resolves from schema + plugins only, so it moves ahead of merge to expose the
-    path table binding needs. Binding rewrites binding-source contributions into config-path
-    shape before merge, so a CLI-bound leaf collides with a file leaf at the same path and
-    provenance names the binding source naturally. Returns the validated value alongside the
-    raw merged snapshot, metadata, and detected secret paths for explain() (ADR 0043, 0055, 0056).
-    """
-    manager = make_plugin_manager(plugins)
-    adapter = resolve_schema_adapter(manager, schema)
-    metadata = adapter.field_metadata()
-    secrets = secret_paths(schema)
+    plugins: Plugins,
+) -> ResolutionOutcome[T | SchemalessConfig]:
+    """Run the color-agnostic core: adapt, validate aliases, bind, merge, coerce, and validate (ADR 0035, 0049)."""
+    manager: pluggy.PluginManager = make_plugin_manager(plugins)
+    adapter: SchemaAdapter[T | SchemalessConfig] = resolve_schema_adapter(manager, schema)
+    metadata: FieldAnnotations = adapter.field_metadata()
+    secrets: frozenset[str] = secret_paths(schema)
     if schema is not None:
-        _validate_source_aliases(contributed, metadata)
-    bound = _bind_sources(contributed, metadata)
-    snapshot = merge_sources(bound)
-    coerced = _apply_parsers(snapshot.merged, metadata, snapshot.provenance, secrets)
-    value = _validate(adapter, coerced, snapshot.provenance, secrets)
-    return _ResolutionOutcome(value=value, snapshot=snapshot, metadata=metadata, secrets=secrets)
-
-
-def _validate_source_aliases(contributed: Sequence[ContributedEntry], metadata: FieldAnnotations) -> None:
-    """Refuse any aliased source whose declared target is not a leaf in the schema path table (ADR 0048)."""
-    leaves = leaf_paths(metadata)
-    for entry in contributed:
-        if isinstance(entry.source, AliasedSource):
-            _validate_alias_targets(entry.source, leaves, metadata)
-
-
-def _bind_sources(
-    contributed: Sequence[ContributedEntry],
-    metadata: FieldAnnotations,
-) -> list[FetchedEntry]:
-    """Rewrite binding-source contributions into config-path shape before merge (ADR 0049).
-
-    A binding source's raw names are resolved to config paths against the path table so its
-    entry occupies the same leaves as any other source before merge. Non-binding entries keep
-    their already-config-path-shaped data unchanged.
-    """
-    leaves = leaf_paths(metadata)
-    entries: list[FetchedEntry] = []
-    for entry in contributed:
-        source = entry.source
-        if isinstance(source, BindingSource):
-            entries.append(_bind_binding_source(source, leaves, metadata))
-        else:
-            entries.append(FetchedEntry(source.name, entry.data if entry.data is not None else {}))
-    return entries
-
-
-def _validate_alias_targets(
-    source: AliasedSource,
-    leaves: frozenset[str],
-    metadata: FieldAnnotations,
-) -> None:
-    """Refuse an alias whose declared target is not a schema leaf, naming it (ADR 0048)."""
-    for target in source.alias_targets:
-        _ = _require_leaf_path(target, leaves, metadata)
-
-
-def _bind_binding_source(
-    source: BindingSource,
-    leaves: frozenset[str],
-    metadata: FieldAnnotations,
-) -> FetchedEntry:
-    """Resolve each raw binding to a config path and nest its value into a config-path entry (ADR 0027)."""
-    nested: dict[str, Any] = {}
-    for binding in source.raw_bindings():
-        path = _resolve_binding(binding, leaves, metadata)
-        if path is None:
-            continue
-        _insert_path(nested, path.split("."), binding.value)
-    return FetchedEntry(source.name, nested)
-
-
-def _resolve_binding(
-    binding: RawBinding,
-    leaves: frozenset[str],
-    metadata: FieldAnnotations,
-) -> str | None:
-    """Resolve a raw binding to a config path, or None when it does not participate (ADR 0027).
-
-    An explicit ConfigBind wins: a non-None path binds after leaf validation, ConfigBind(None)
-    opts out. With no marker, the name<->path convention matches leaves whose underscore-joined
-    path equals the parameter name - exactly one binds, more than one raises
-    AmbiguousBindingError naming the candidates, none skips (an ordinary flag).
-    """
-    marker = binding.bind
-    if marker is not None:
-        if marker.path is None:
-            return None
-        return _require_leaf_path(marker.path, leaves, metadata)
-    matches = sorted(leaf for leaf in leaves if leaf.replace(".", "_") == binding.name)
-    if len(matches) == 1:
-        return matches[0]
-    if len(matches) > 1:
-        raise AmbiguousBindingError(binding.name, tuple(matches))
-    return None
-
-
-def _require_leaf_path(path: str, leaves: frozenset[str], metadata: FieldAnnotations) -> str:
-    """Return path if it names a leaf in the path table, else raise SchemaError (ADR 0027, 0048).
-
-    Shared by explicit ConfigBind targets and env/dotenv alias targets: a bind target must name a
-    schema leaf. An unknown path and a path landing on an intermediate nested-model node raise
-    distinct SchemaError subtypes so callers can tell them apart without parsing the message.
-    """
-    if path in leaves:
-        return path
-    if path in metadata:
-        raise IntermediateBindTargetError(path)
-    raise UnknownBindTargetError(path)
-
-
-def _insert_path(data: dict[str, Any], segments: Sequence[str], value: object) -> None:
-    """Write value at a dotted path, creating intermediate dicts so merge sees config-path shape."""
-    current = data
-    for segment in segments[:-1]:
-        existing = current.get(segment)
-        if not isinstance(existing, dict):
-            existing = {}
-            current[segment] = existing
-        current = cast("dict[str, Any]", existing)
-    current[segments[-1]] = value
+        validate_source_aliases(contributed, metadata)
+    bound: list[FetchedEntry] = bind_sources(contributed, metadata)
+    snapshot: ResolvedSnapshot = merge_sources(bound)
+    coerced: Mapping[str, Any] = _apply_parsers(snapshot.merged, metadata, snapshot.provenance, secrets)
+    value: T | SchemalessConfig = _validate(adapter, coerced, snapshot.provenance, secrets)
+    return ResolutionOutcome(
+        schema=schema,
+        value=value,
+        metadata=metadata,
+        snapshot=snapshot,
+        secrets=secrets,
+    )
 
 
 def _filter_by_profile(sources: Sequence[_SourceT], profile: str | None) -> list[_SourceT]:
-    """Keep every source when profile is None; else drop only mismatched profiled sources (design.md §6.2 step 1)."""
+    """Keep every source when *profile* is None, else keep only untagged and matching-profile sources."""
     if profile is None:
         return list(sources)
     return [source for source in sources if source.profile is None or source.profile == profile]
@@ -357,105 +220,113 @@ def _apply_parsers(
     metadata: FieldAnnotations,
     provenance: Provenance,
     secrets: frozenset[str] = _EMPTY_SECRETS,
-) -> dict[str, Any]:
-    """Coerce str leaves through their ConfigField parser over a deep copy of the merged view.
-
-    The copy keeps snapshot.merged raw so retained provenance stays faithful (ADR 0043).
-    Non-str and absent leaves pass through untouched.
-
-    Every parser exception is collected and reported together as one ConfigValidationError
-    (ADR 0029), not fail-fast. When any failing path is a secret, the underlying parser
-    exception is withheld so raw secret values cannot leak through error output (ADR 0055).
-    """
+) -> Mapping[str, Any]:
+    """Coerce string leaves via ConfigField parsers on a deep copy, aggregating all failures (ADR 0029, 0045)."""
+    parsers: tuple[_FieldParser, ...] = _collect_parsers(metadata)
+    if not parsers:
+        return merged
     coerced: dict[str, Any] = deepcopy(dict(merged))
-    failures: list[tuple[str, Exception]] = []
-    for path, extras in metadata.items():
-        field = _config_field(extras)
-        if field is None or field.parser is None:
-            continue
-        segments = path.split(".")
-        present, value = _read_path(coerced, segments)
-        if not present or not isinstance(value, str):
+    failures: list[_ParserFailure] = []
+    for entry in parsers:
+        segments: list[str] = entry.path.split(".")
+        hit: LookupHit | None = read_mapping_path(coerced, segments)
+        if hit is None or not isinstance(hit.value, str):
             continue
         try:
-            parsed: object = field.parser(value)  # pyright: ignore[reportAny]  # user parser returns Any
+            parsed: object = entry.parser(hit.value)
         except Exception as error:  # noqa: BLE001  # arbitrary user parser; BaseException still propagates
-            failures.append((path, error))
+            failures.append(_ParserFailure(path=entry.path, error=error))
             continue
-        _write_path(coerced, segments, parsed)
+        insert_mapping_path(coerced, segments, parsed)
     if failures:
         _raise_parser_errors(failures, provenance, secrets)
     return coerced
 
 
+def _collect_parsers(metadata: FieldAnnotations) -> tuple[_FieldParser, ...]:
+    """Extract every field path declaring a ConfigField parser from *metadata*."""
+    collected: list[_FieldParser] = []
+    for path, extras in metadata.items():
+        config_field: ConfigField | None = _find_config_field(extras, path=path)
+        if config_field is not None and config_field.parser is not None:
+            collected.append(_FieldParser(path=path, parser=config_field.parser))
+    return tuple(collected)
+
+
 def _raise_parser_errors(
-    failures: Sequence[tuple[str, Exception]],
+    failures: Sequence[_ParserFailure],
     provenance: Provenance,
     secrets: frozenset[str],
 ) -> NoReturn:
-    """Bundle collected parser exceptions into one ConfigValidationError, redacting secret originals."""
-    contexts = tuple(ErrorContext(field_path=path, sources=_sources_for(provenance, path)) for path, _ in failures)
-    touches_secret = any(_touches_secret(path, secrets) for path, _ in failures)
-    original = None if touches_secret else failures[0][1]
+    """Raise one ConfigValidationError bundling all parser failures, redacting secret originals (ADR 0055)."""
+    contexts: tuple[ErrorContext, ...] = tuple(
+        ErrorContext(field_path=failure.path, sources=_sources_for(provenance, failure.path)) for failure in failures
+    )
+    touches_secret: bool = any(_touches_secret(failure.path, secrets) for failure in failures)
+    original: Exception | None = None if touches_secret else failures[0].error
     raise ConfigValidationError(contexts, original=original)
 
 
 def _validate(
-    adapter: SchemaAdapter[Any],
+    adapter: SchemaAdapter[T],
     coerced: Mapping[str, Any],
     provenance: Provenance,
     secrets: frozenset[str] = _EMPTY_SECRETS,
-) -> object:
-    """Validate through the adapter, translating pydantic failures into confiq errors (ADR 0029).
-
-    An all-missing failure raises MissingConfigError; any other failure raises
-    ConfigValidationError. Both carry one ErrorContext per pydantic error, annotated with the
-    winning source from provenance. When any failure lands on or could expose a secret path,
-    the raw pydantic ValidationError is withheld from chaining and original (ADR 0055).
-    """
+) -> T:
+    """Validate *coerced* through *adapter*, translating Pydantic ValidationError into confiq errors (ADR 0029)."""
     try:
-        return adapter.validate(coerced)  # pyright: ignore[reportAny]  # schema-erased adapter (SchemaAdapter[Any])
+        return adapter.validate(coerced)
     except ValidationError as error:
-        errors = error.errors()
-        contexts = tuple(
-            ErrorContext(
-                field_path=join_loc(detail["loc"]),
-                sources=_sources_for(provenance, join_loc(detail["loc"])),
-            )
-            for detail in errors
-        )
-        may_expose = any(error_may_expose_secret(context.field_path, secrets) for context in contexts)
-        if all(detail["type"] == "missing" for detail in errors):
-            if may_expose:
-                raise MissingConfigError(contexts) from None
-            raise MissingConfigError(contexts) from error
+        _raise_translated_validation_error(error, provenance, secrets)
+
+
+def _raise_translated_validation_error(
+    error: ValidationError,
+    provenance: Provenance,
+    secrets: frozenset[str],
+) -> NoReturn:
+    """Translate a Pydantic ValidationError into MissingConfigError or ConfigValidationError (ADR 0029, 0055)."""
+    details: list[ErrorDetails] = error.errors()
+    contexts: tuple[ErrorContext, ...] = tuple(_error_context_for(detail, provenance) for detail in details)
+    may_expose: bool = any(error_may_expose_secret(context.field_path, secrets) for context in contexts)
+    all_missing: bool = all(detail["type"] == "missing" for detail in details)
+    if all_missing:
         if may_expose:
-            raise ConfigValidationError(contexts, original=None) from None
-        raise ConfigValidationError(contexts, original=error) from error
+            raise MissingConfigError(contexts) from None
+        raise MissingConfigError(contexts) from error
+    if may_expose:
+        raise ConfigValidationError(contexts, original=None) from None
+    raise ConfigValidationError(contexts, original=error) from error
+
+
+def _error_context_for(detail: ErrorDetails, provenance: Provenance) -> ErrorContext:
+    """Build one ErrorContext by joining the Pydantic error location and looking up its provenance."""
+    field_path: str = join_error_location(detail["loc"])
+    return ErrorContext(field_path=field_path, sources=_sources_for(provenance, field_path))
 
 
 def error_may_expose_secret(field_path: str, secrets: frozenset[str]) -> bool:
-    """Report whether a validation error at *field_path* could expose a secret in Pydantic's input_value (ADR 0055).
+    """Report whether a validation error at *field_path* could expose a secret via Pydantic input_value (ADR 0055).
 
-    Covers three shapes: errors on or beneath a secret path, ancestor/model-level errors
-    (including root '' errors) whose input_value is a mapping containing a secret, and
-    missing-field errors whose parent mapping holds a sibling secret.
+    Covers root/top-level errors (whose input_value is the root mapping), errors on or beneath
+    a secret path, ancestor errors containing a secret, and sibling errors inside a parent
+    mapping that holds a secret.
     """
     if not secrets:
         return False
-    if not field_path:
+    if not field_path or "." not in field_path:
         return True
-    parent = field_path.rpartition(".")[0]
+    parent_prefix: str = f"{field_path.rpartition('.')[0]}."
     for secret in secrets:
         if field_path == secret or field_path.startswith(f"{secret}.") or secret.startswith(f"{field_path}."):
             return True
-        if parent == "" or secret.startswith(f"{parent}."):
+        if secret.startswith(parent_prefix):
             return True
     return False
 
 
 def _touches_secret(field_path: str, secrets: frozenset[str]) -> bool:
-    """Report whether a parser failure path names a secret field or lies beneath one (ADR 0055)."""
+    """Report whether a parser failure path names or lies beneath a secret field (ADR 0055)."""
     return any(field_path == secret or field_path.startswith(f"{secret}.") for secret in secrets)
 
 
@@ -465,7 +336,7 @@ def assert_no_async_sources(
     alternative: str = "load_async()",
     action: str = "resolved",
 ) -> None:
-    """Refuse an async-only source in a sync entry point, naming it and its async alternative (design.md §13)."""
+    """Raise ConfiqError naming *alternative* if any source in *sources* is async-only (design.md §13)."""
     for source in sources:
         if isinstance(source, AsyncSource) and not isinstance(source, SyncSource):
             raise ConfiqError(
@@ -474,35 +345,15 @@ def assert_no_async_sources(
             )
 
 
-def _config_field(extras: list[Any]) -> ConfigField | None:
-    """Return the first ConfigField in an Annotated path's extras, or None."""
-    for extra in cast("list[object]", extras):
-        if isinstance(extra, ConfigField):
-            return extra
-    return None
-
-
-def _read_path(data: Mapping[str, Any], segments: Sequence[str]) -> tuple[bool, object]:
-    """Return (present, value) for a dotted path; present is False on any missing segment."""
-    current: object = data
-    for segment in segments:
-        if not isinstance(current, Mapping):
-            return False, None
-        mapping = cast("Mapping[str, object]", current)
-        if segment not in mapping:
-            return False, None
-        current = mapping[segment]
-    return True, current
-
-
-def _write_path(data: dict[str, Any], segments: Sequence[str], value: object) -> None:
-    """Set a dotted path already known to be present via a prior _read_path."""
-    current: dict[str, object] = cast("dict[str, object]", data)
-    for segment in segments[:-1]:
-        current = cast("dict[str, object]", current[segment])
-    current[segments[-1]] = value
+def _find_config_field(extras: Sequence[object], *, path: str) -> ConfigField | None:
+    """Return the sole ConfigField in an Annotated path's *extras*, or None; raise SchemaError on duplicates."""
+    matches: list[ConfigField] = [extra for extra in extras if isinstance(extra, ConfigField)]
+    if len(matches) > 1:
+        raise SchemaError(f"field {path!r} declares multiple ConfigField markers; declare at most one.")
+    return matches[0] if matches else None
 
 
 def _sources_for(provenance: Provenance, field_path: str) -> tuple[str, ...]:
-    origin = provenance.get(field_path)
+    """Return a single-element tuple naming the winning source for *field_path*, or an empty tuple."""
+    origin: str | None = provenance.get(field_path)
     return () if origin is None else (origin,)

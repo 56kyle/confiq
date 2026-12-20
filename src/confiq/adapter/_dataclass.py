@@ -1,4 +1,4 @@
-"""Module defining a stdlib dataclass schema adapter for confiq."""
+"""Standard-library dataclass schema adapter."""
 
 from __future__ import annotations
 
@@ -19,12 +19,7 @@ if TYPE_CHECKING:
 
 
 class DataclassAdapter(SchemaAdapter[T]):
-    """SchemaAdapter for stdlib @dataclass types (design.md §4.4).
-
-    field_metadata() reads Annotated metadata via get_type_hints(include_extras=True).
-    This carries PEP 563 / forward-reference fragility; it is accepted because it is
-    confined to this adapter. validate() uses a TypeAdapter cached on the instance (§4.5).
-    """
+    """SchemaAdapter for stdlib @dataclass schemas (design.md §4.4)."""
 
     def __init__(self, schema: type[T]) -> None:
         self._schema: type[T] = schema
@@ -32,10 +27,10 @@ class DataclassAdapter(SchemaAdapter[T]):
 
     @override
     def field_metadata(self) -> FieldAnnotations:
-        """Returns the schema's dotted-path table read via get_type_hints (ADR 0026)."""
+        """Return the schema path table read via get_type_hints (ADR 0026)."""
         return build_path_table(self._schema)
 
     @override
     def validate(self, data: Mapping[str, Any]) -> T:
-        """Validates and coerces the merged mapping into the declared type via TypeAdapter (§4.5)."""
+        """Validate and coerce *data* into the declared dataclass via TypeAdapter."""
         return self._type_adapter.validate_python(data)

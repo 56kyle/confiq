@@ -79,3 +79,17 @@ def test_resolve_schema_adapter_with_user_plugin_overrides_built_in() -> None:
     adapter = resolve_schema_adapter(manager, PydanticSchema)
 
     assert isinstance(adapter, SchemalessAdapter)
+
+
+class _BrokenPlugin:
+    @hookimpl
+    def confiq_get_schema_adapter(self, schema: type[Any] | None) -> object:
+        _ = schema
+        return "not-an-adapter"
+
+
+def test_resolve_schema_adapter_with_invalid_plugin_return_raises_schema_error() -> None:
+    manager = make_plugin_manager((_BrokenPlugin(),))
+
+    with pytest.raises(SchemaError, match="SchemaAdapter"):
+        _ = resolve_schema_adapter(manager, PydanticSchema)

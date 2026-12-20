@@ -1,4 +1,4 @@
-"""Unit tests pinning the Stage 10a AWS Secrets Manager source (`confiq.source._aws`)."""
+"""Unit tests pinning the AWS Secrets Manager source (`confiq.source._aws`)."""
 
 from __future__ import annotations
 
@@ -107,10 +107,14 @@ def test_aws_secrets_manager_source_fetch_with_sdk_error_raises_source_error(mon
             _ = SecretId
             raise RuntimeError("boom")
 
-    def _fake_client(_self: AwsSecretsManagerSource) -> _FakeClient:
-        return _FakeClient()
+    class _FakeSession:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
 
-    monkeypatch.setattr(AwsSecretsManagerSource, "_client", _fake_client)
+        def client(self, _service: str) -> _FakeClient:
+            return _FakeClient()
+
+    monkeypatch.setattr(boto3.session, "Session", _FakeSession)
 
     with pytest.raises(SourceError) as excinfo:
         AwsSecretsManagerSource("app/config").fetch()
@@ -122,10 +126,10 @@ def test_aws_secrets_manager_source_fetch_with_sdk_error_raises_source_error(mon
 def test_aws_secrets_manager_source_fetch_with_client_build_failure_raises_source_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def _raise(_self: AwsSecretsManagerSource) -> object:
+    def _raise(**_kwargs: object) -> object:
         raise RuntimeError("no region")
 
-    monkeypatch.setattr(AwsSecretsManagerSource, "_client", _raise)
+    monkeypatch.setattr(boto3.session, "Session", _raise)
 
     with pytest.raises(SourceError) as excinfo:
         AwsSecretsManagerSource("app/config").fetch()
@@ -187,3 +191,8 @@ def test_aws_secrets_manager_source_fetch_with_yaml_loader_override_returns_nest
 
 def test_aws_secrets_manager_source_name_includes_secret_id() -> None:
     assert AwsSecretsManagerSource("app/config").name == "aws-secrets:app/config"
+
+
+def test_aws_secrets_manager_source_init_with_empty_secret_id_raises_value_error() -> None:
+    with pytest.raises(ValueError, match="secret_id must not be empty"):
+        _ = AwsSecretsManagerSource("")

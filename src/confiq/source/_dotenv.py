@@ -1,35 +1,30 @@
-"""Module defining a .env file configuration source."""
+"""Dotenv (.env) file configuration source (confiq[dotenv])."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
-from typing import cast
 
 from confiq._imports import import_optional
+from confiq._paths import is_object_mapping
 from confiq.exceptions import SourceError
 from confiq.exceptions import SourceNotFoundError
 from confiq.source._env_mapping import flat_to_nested
+from confiq.source._env_mapping import validate_aliases
 
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from collections.abc import Sequence
+    from types import ModuleType
 
 
-_DELIMITER = "__"
+_DELIMITER: str = "__"
 
 
 class DotenvSource:
-    """Reads a .env file via python-dotenv (confiq[dotenv]).
-
-    A .env file is env-shaped, so its keys nest by the same delimiter convention as EnvSource
-    (KEY__NESTED); an aliases map reads a specifically-named var into a declared config path,
-    winning over the convention at that path (ADR 0048). A missing file yields an empty mapping
-    unless required (ADR 0040); the [dotenv] extra is imported only when the file is present.
-    Values are raw strings; coercion via ConfigField.parser happens in the resolver's step 5.
-    """
+    """Source that reads a .env file via python-dotenv and nests keys by delimiter (ADR 0040, 0048)."""
 
     def __init__(
         self,
@@ -39,35 +34,57 @@ class DotenvSource:
         required: bool = False,
         profile: str | None = None,
     ) -> None:
+        if not str(path).strip():
+            raise ValueError("DotenvSource path must not be empty")
         self._path: Path = Path(path)
         self._aliases: dict[str, str] = dict(aliases or {})
+        validate_aliases(self._aliases)
         self._required: bool = required
         self.profile: str | None = profile
 
     @property
     def name(self) -> str:
+        """Return the source identifier."""
         return f"dotenv:{self._path}"
 
     @property
     def alias_targets(self) -> Sequence[str]:
+        """Return declared dotted config paths targeted by aliases."""
         return tuple(self._aliases)
 
     def fetch(self) -> Mapping[str, Any]:
-        """Read the .env file into a nested mapping, wrapping IO errors in SourceError.
+        """Read and nest the .env file, raising SourceNotFoundError if required and absent.
 
-        Raises SourceNotFoundError when a required file is missing, and lets the missing
-        [dotenv] extra's ImportError propagate.
+        Propagates ImportError when confiq[dotenv] is missing and wraps read/decode errors in SourceError.
         """
         if not self._path.exists():
             if self._required:
                 raise SourceNotFoundError(self.name, f"file not found: {self._path}")
             return {}
-        dotenv = import_optional("dotenv", extra="dotenv")
-        try:
-            values = cast(
-                "dict[str, str | None]",
-                dotenv.dotenv_values(self._path),  # pyright: ignore[reportAny]  # optional-dep module attr is Any
-            )
-        except OSError as error:
-            raise SourceError(self.name, str(error)) from error
+        dotenv_module: ModuleType = import_optional("dotenv", extra="dotenv")
+        values: dict[str, str | None] = self._load_dotenv_values(dotenv_module)
         return flat_to_nested(values, prefix="", delimiter=_DELIMITER, aliases=self._aliases)
+
+    def _load_dotenv_values(self, dotenv_module: ModuleType) -> dict[str, str | None]:
+        """Call python-dotenv's dotenv_values and validate its returned mapping shape."""
+        dotenv_values_fn: object = getattr(dotenv_module, "dotenv_values", None)
+        if not callable(dotenv_values_fn):
+            raise SourceError(self.name, "installed dotenv module does not expose callable dotenv_values()")
+        try:
+            raw_values: object = dotenv_values_fn(self._path)
+        except (OSError, UnicodeDecodeError) as error:
+            raise SourceError(self.name, str(error)) from error
+        if not is_object_mapping(raw_values):
+            raise SourceError(
+                self.name,
+                f"dotenv_values() returned unexpected type {type(raw_values).__name__}",
+            )
+        validated: dict[str, str | None] = {}
+        for key, value in raw_values.items():
+            if not isinstance(key, str) or (value is not None and not isinstance(value, str)):
+                raise SourceError(
+                    self.name,
+                    f"dotenv_values() returned non-string entry ({key!r}: {type(value).__name__})",
+                )
+            validated[key] = value
+        return validated

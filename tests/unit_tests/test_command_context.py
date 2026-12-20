@@ -7,9 +7,11 @@ from typing import Annotated
 import pytest
 
 from confiq._cli import ConfigBind
+from confiq.exceptions import SchemaError
 from confiq.source._command_context import _callback_binds
 from confiq.source._command_context import _config_bind_in
 from confiq.source._command_context import capture_bindings
+from confiq.source._command_context import validate_command_context
 from confiq.source._source import RawBinding
 from tests.helpers import FakeCommandContext
 from tests.helpers import FakeParam
@@ -65,3 +67,31 @@ def test_capture_bindings_skips_defaults_and_unnamed_params_and_attaches_markers
         RawBinding("db_port", "8080", ConfigBind("database.port")),
         RawBinding("host", "cli-host", None),
     )
+
+
+def test__config_bind_in_with_duplicate_markers_raises_schema_error() -> None:
+    duplicate = Annotated[str, ConfigBind("db.host"), ConfigBind("db.port")]
+
+    with pytest.raises(SchemaError, match="multiple ConfigBind"):
+        _ = _config_bind_in(duplicate, parameter_name="db_host")
+
+
+def test__callback_binds_with_duplicate_markers_raises_schema_error() -> None:
+    def _cb(host: Annotated[str, ConfigBind("a"), ConfigBind("b")]) -> None:
+        del host
+
+    with pytest.raises(SchemaError, match="host"):
+        _ = _callback_binds(_cb)
+
+
+@pytest.mark.parametrize(
+    "invalid_context",
+    [
+        pytest.param(None, id="none"),
+        pytest.param("not-a-context", id="string"),
+        pytest.param(object(), id="plain-object"),
+    ],
+)
+def test_validate_command_context_rejects_incompatible_objects(invalid_context: object) -> None:
+    with pytest.raises(RuntimeError, match="CommandContext"):
+        _ = validate_command_context(invalid_context, framework="Click")

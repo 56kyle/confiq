@@ -1,14 +1,16 @@
-"""Module defining a file-based configuration source."""
+"""Local and remote file configuration source (ADR 0040, 0052)."""
 
 from __future__ import annotations
 
 import urllib.parse
+from dataclasses import dataclass
 from pathlib import Path
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 from typing import Any
 
 from confiq._imports import import_optional
+from confiq._paths import validate_str_keyed_mapping
 from confiq.exceptions import SourceError
 from confiq.exceptions import SourceNotFoundError
 from confiq.loader._registry import loader_for_suffix
@@ -16,30 +18,37 @@ from confiq.loader._registry import loader_for_suffix
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from types import ModuleType
 
     from confiq.loader._loader import Loader
 
 
-_REMOTE_BACKENDS: dict[str, tuple[str, str]] = {
-    "s3": ("s3fs", "s3"),
-    "s3a": ("s3fs", "s3"),
-    "gs": ("gcsfs", "gcs"),
-    "gcs": ("gcsfs", "gcs"),
-    "abfs": ("adlfs", "adl"),
-    "abfss": ("adlfs", "adl"),
-    "adl": ("adlfs", "adl"),
-    "az": ("adlfs", "adl"),
+@dataclass(frozen=True)
+class _RemoteBackend:
+    """Optional module name and confiq extra backing a remote URI scheme."""
+
+    module_name: str
+    extra: str
+
+
+_S3_BACKEND: _RemoteBackend = _RemoteBackend(module_name="s3fs", extra="s3")
+_GCS_BACKEND: _RemoteBackend = _RemoteBackend(module_name="gcsfs", extra="gcs")
+_ADL_BACKEND: _RemoteBackend = _RemoteBackend(module_name="adlfs", extra="adl")
+
+_REMOTE_BACKENDS: dict[str, _RemoteBackend] = {
+    "s3": _S3_BACKEND,
+    "s3a": _S3_BACKEND,
+    "gs": _GCS_BACKEND,
+    "gcs": _GCS_BACKEND,
+    "abfs": _ADL_BACKEND,
+    "abfss": _ADL_BACKEND,
+    "adl": _ADL_BACKEND,
+    "az": _ADL_BACKEND,
 }
 
 
 class FileSource:
-    """Reads a local or remote file and parses it via a Loader (design.md §5.3-5.4).
-
-    Local paths use stdlib pathlib; remote URIs (multi-character scheme) delegate
-    to fsspec (confiq[remote]), with cloud backends routed to their extra. If loader
-    is None, a loader is selected by file suffix. A missing file raises
-    SourceNotFoundError when required, else yields an empty mapping (ADR 0040, 0052).
-    """
+    """Source that reads a local file or remote fsspec URI and parses it via a Loader (ADR 0040, 0052)."""
 
     def __init__(
         self,
@@ -50,11 +59,16 @@ class FileSource:
         profile: str | None = None,
         storage_options: Mapping[str, Any] | None = None,
     ) -> None:
-        self._location: str = str(path)
+        location: str = str(path)
+        if not location.strip():
+            raise ValueError("FileSource path must not be empty")
+        self._location: str = location
         self._loader: Loader | None = loader
         self._required: bool = required
         self.profile: str | None = profile
-        self._storage_options: Mapping[str, object] | None = storage_options
+        self._storage_options: Mapping[str, object] | None = (
+            dict(storage_options) if storage_options is not None else None
+        )
         if self._is_remote(self._location):
             self._local_path: Path | None = None
             self._suffix: str = self._remote_suffix(self._location)
@@ -69,36 +83,30 @@ class FileSource:
 
     @property
     def name(self) -> str:
+        """Return the source identifier."""
         return f"file:{self._location}"
 
     def fetch(self) -> Mapping[str, Any]:
-        """Read and parse the file, wrapping malformed content in SourceError.
+        """Read and decode the file, wrapping I/O and parse failures in SourceError.
 
-        Raises SourceNotFoundError when a required file is missing, SourceError for an
-        unknown suffix or wrapped IO/decode failure, and lets a missing loader or
-        remote-backend extra's ImportError propagate.
+        Raises SourceNotFoundError when a required file is absent, and lets missing optional
+        extra ImportErrors propagate unwrapped.
         """
-        if self._local_path is None:
-            content = self._read_remote(self._location)
-            if content is None:
-                return {}
-            return self._decode(content)
-        try:
-            content = self._read_local(self._local_path)
-        except FileNotFoundError as error:
-            if self._required:
-                raise SourceNotFoundError(self.name, f"file not found: {self._local_path}") from error
+        content: bytes | None = (
+            self._read_remote(self._location) if self._local_path is None else self._read_local(self._local_path)
+        )
+        if content is None:
             return {}
-        except OSError as error:
-            raise SourceError(self.name, str(error)) from error
         return self._decode(content)
 
     def _decode(self, content: bytes) -> Mapping[str, Any]:
-        loader = self._loader if self._loader is not None else loader_for_suffix(self._suffix)
+        """Select a loader and parse *content*, wrapping decoder errors in SourceError."""
+        loader: Loader | None = self._loader if self._loader is not None else loader_for_suffix(self._suffix)
         if loader is None:
             raise SourceError(self.name, f"no loader for suffix {self._suffix!r}")
         try:
-            return loader.parse(content)
+            parsed: object = loader.parse(content)
+            return validate_str_keyed_mapping(parsed)
         except ImportError:
             raise
         except Exception as error:
@@ -106,34 +114,37 @@ class FileSource:
 
     @staticmethod
     def _is_remote(path: str | Path) -> bool:
-        """True for a multi-character URI scheme; a single-letter drive is local."""
-        scheme = urllib.parse.urlsplit(str(path)).scheme
+        """Report whether *path* carries a multi-character URI scheme (single-letter drives are local)."""
+        scheme: str = urllib.parse.urlsplit(str(path)).scheme
         return len(scheme) > 1
 
     @staticmethod
     def _remote_suffix(uri: str) -> str:
-        """Loader suffix from the URI path, immune to Windows Path mangling and query strings."""
-        return PurePosixPath(urllib.parse.urlsplit(uri).path).suffix
+        """Extract the file suffix from a remote URI path without query strings or Windows mangling."""
+        uri_path: str = urllib.parse.urlsplit(uri).path
+        return PurePosixPath(uri_path).suffix
 
-    @staticmethod
-    def _read_local(path: Path) -> bytes:
-        return path.read_bytes()
+    def _read_local(self, path: Path) -> bytes | None:
+        """Read raw bytes from a local filesystem path, returning None for an absent optional file."""
+        try:
+            return path.read_bytes()
+        except FileNotFoundError as error:
+            if self._required:
+                raise SourceNotFoundError(self.name, f"file not found: {path}") from error
+            return None
+        except OSError as error:
+            raise SourceError(self.name, str(error)) from error
 
     def _read_remote(self, uri: str) -> bytes | None:
-        """Read remote bytes via fsspec; None means a missing optional object (ADR 0052).
-
-        Routes known cloud schemes through their extra so a missing backend raises the
-        confiq-branded ImportError before fsspec is touched. Raises SourceNotFoundError for
-        a missing required object and wraps operational failures in SourceError.
-        """
-        scheme = urllib.parse.urlsplit(uri).scheme
-        backend = _REMOTE_BACKENDS.get(scheme)
+        """Read raw bytes from a remote URI via fsspec, returning None for an absent optional object (ADR 0052)."""
+        scheme: str = urllib.parse.urlsplit(uri).scheme
+        backend: _RemoteBackend | None = _REMOTE_BACKENDS.get(scheme)
         if backend is not None:
-            module_name, extra = backend
-            _ = import_optional(module_name, extra=extra)
-        fsspec = import_optional("fsspec", extra="remote")
+            _ = import_optional(backend.module_name, extra=backend.extra)
+        fsspec_module: ModuleType = import_optional("fsspec", extra="remote")
+        options: Mapping[str, object] = self._storage_options or {}
         try:
-            with fsspec.open(uri, "rb", **(self._storage_options or {})) as handle:  # pyright: ignore[reportAny]  # optional-dep module attr is Any
+            with fsspec_module.open(uri, "rb", **options) as handle:  # pyright: ignore[reportAny]  # optional-dep module attr is Any
                 return handle.read()  # pyright: ignore[reportAny]  # optional-dep handle is Any
         except FileNotFoundError as error:
             if self._required:

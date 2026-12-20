@@ -1,4 +1,4 @@
-"""Unit tests pinning the Stage 2 schema path-table builder (`confiq.adapter._path_table`)."""
+"""Unit tests pinning the schema path-table builder (`confiq.adapter._path_table`)."""
 
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ from pydantic import SecretBytes
 from pydantic import SecretStr
 
 from confiq._field import ConfigField
+from confiq.adapter._path_table import NestedSchema
+from confiq.adapter._path_table import _unwrap_field_type
 from confiq.adapter._path_table import build_path_table
 from confiq.adapter._path_table import is_secret_value
 from confiq.adapter._path_table import iter_nested_schemas
@@ -81,7 +83,7 @@ ALL_KINDS = [
 ]
 
 
-def _config_fields(extras: list[object]) -> list[ConfigField]:
+def _config_fields(extras: tuple[object, ...]) -> list[ConfigField]:
     return [extra for extra in extras if isinstance(extra, ConfigField)]
 
 
@@ -116,6 +118,7 @@ def test_build_path_table_leaf_is_recoverable_by_prefix() -> None:
 def test_build_path_table_captures_config_field_extra(schema: type[object]) -> None:
     table = build_path_table(schema)
 
+    assert isinstance(table["token"], tuple)
     assert _config_fields(table["token"]) == [_TOKEN_FIELD]
 
 
@@ -296,13 +299,21 @@ def test_is_secret_value_with_axis(value: object, expected: bool) -> None:
 @pytest.mark.parametrize(
     ("schema", "expected"),
     [
-        pytest.param(CrossFamilyRoot, [("mid", CrossFamilyMid), ("mid.leaf", CrossFamilyLeaf)], id="cross-family"),
-        pytest.param(PydanticSettings, [("database", PydanticEndpoint)], id="stops-at-collections-and-unions"),
+        pytest.param(
+            CrossFamilyRoot,
+            [NestedSchema("mid", CrossFamilyMid), NestedSchema("mid.leaf", CrossFamilyLeaf)],
+            id="cross-family",
+        ),
+        pytest.param(
+            PydanticSettings,
+            [NestedSchema("database", PydanticEndpoint)],
+            id="stops-at-collections-and-unions",
+        ),
     ],
 )
 def test_iter_nested_schemas_with_schema(
     schema: type[object],
-    expected: list[tuple[str, type[object]]],
+    expected: list[NestedSchema],
 ) -> None:
     assert list(iter_nested_schemas(schema)) == expected
 
@@ -333,10 +344,26 @@ def test_build_path_table_with_diamond_schema_expands_both_branches() -> None:
 
     assert set(table) == {"primary", "primary.host", "replica", "replica.host"}
     assert list(iter_nested_schemas(_DiamondSettings)) == [
-        ("primary", _SharedEndpoint),
-        ("replica", _SharedEndpoint),
+        NestedSchema("primary", _SharedEndpoint),
+        NestedSchema("replica", _SharedEndpoint),
     ]
 
 
 def test_iter_nested_schemas_with_non_schema_type_yields_nothing() -> None:
     assert list(iter_nested_schemas(int)) == []
+
+
+def test__unwrap_field_type_with_bare_not_required_returns_without_index_error() -> None:
+    unwrapped = _unwrap_field_type(typing_extensions.NotRequired)
+
+    assert unwrapped.field_type is typing_extensions.NotRequired
+    assert unwrapped.extras == ()
+
+
+def test__unwrap_field_type_preserves_inner_to_outer_annotated_extras_order() -> None:
+    nested = Annotated[Annotated[int, "inner"], "outer"]
+
+    unwrapped = _unwrap_field_type(nested)
+
+    assert unwrapped.field_type is int
+    assert unwrapped.extras == ("inner", "outer")

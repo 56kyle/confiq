@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import pytest
 
 from confiq.source._env import EnvSource
-
-
-if TYPE_CHECKING:
-    import pytest
+from confiq.source._env_mapping import EMPTY_DELIMITER_MESSAGE
 
 
 def test_env_source_fetch_nests_prefixed_vars_and_lowercases_segments(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -77,3 +74,13 @@ def test_env_source_name_includes_prefix() -> None:
 
 def test_env_source_exposes_profile() -> None:
     assert EnvSource("APP", profile="test").profile == "test"
+
+
+def test_env_source_init_with_empty_delimiter_raises_value_error() -> None:
+    with pytest.raises(ValueError, match=EMPTY_DELIMITER_MESSAGE):
+        _ = EnvSource("APP", delimiter="")
+
+
+def test_env_source_init_with_malformed_alias_target_raises_value_error() -> None:
+    with pytest.raises(ValueError, match="alias target path"):
+        _ = EnvSource("APP", aliases={"db..host": "DB_HOST"})

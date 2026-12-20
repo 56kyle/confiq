@@ -1,4 +1,4 @@
-"""Subpackage defining configuration sources used throughout the confiq package."""
+"""Built-in configuration sources and source protocols."""
 
 from __future__ import annotations
 

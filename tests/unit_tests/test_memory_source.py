@@ -5,6 +5,8 @@ from __future__ import annotations
 import threading
 from typing import Any
 
+import pytest
+
 from confiq import MemorySource
 from confiq import MutableMemorySource
 
@@ -174,3 +176,16 @@ def test_mutable_memory_source_concurrent_mutations_and_fetches_yield_consistent
     assert not writer_thread.is_alive()
     assert not reader_thread.is_alive()
     assert errors == []
+
+
+def test_memory_sources_reject_non_str_keys() -> None:
+    bad_data: Any = {1: "bad"}
+    with pytest.raises(ValueError, match="mapping keys must be str"):
+        _ = MemorySource(bad_data)
+    with pytest.raises(ValueError, match="mapping keys must be str"):
+        _ = MutableMemorySource(bad_data)
+    source = MutableMemorySource()
+    with pytest.raises(ValueError, match="mapping keys must be str"):
+        source.replace(bad_data)
+    with pytest.raises(ValueError, match="mapping keys must be str"):
+        source.update(bad_data)

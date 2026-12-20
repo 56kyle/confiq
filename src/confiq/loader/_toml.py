@@ -1,4 +1,4 @@
-"""Module defining a TOML loader for configuration data."""
+"""TOML configuration loader using stdlib tomllib (3.11+) or tomli (3.10)."""
 
 from __future__ import annotations
 
@@ -16,29 +16,26 @@ if TYPE_CHECKING:
 
 
 class TomlLoader:
-    """Parses TOML bytes using stdlib tomllib (Python 3.11+) or tomli (confiq[toml]).
-
-    On Python < 3.11, raises ImportError with install instructions if tomli
-    is absent.
-    """
+    """TOML bytes loader using stdlib tomllib on Python 3.11+ or tomli (confiq[toml]) on 3.10."""
 
     suffixes: frozenset[str] = frozenset({".toml"})
 
     def parse(self, raw: bytes) -> Mapping[str, Any]:
-        """Parse TOML bytes, treating empty input as an empty mapping.
+        """Parse TOML bytes, returning an empty mapping for blank input.
 
-        Lets the decoder's error surface for the source to wrap; refuses a
-        non-mapping top level.
+        Raises ImportError on Python 3.10 when tomli is absent, propagates decoder errors for
+        malformed TOML, and raises ValueError for non-mapping top levels.
         """
         text: str = raw.decode("utf-8")
         if not text.strip():
             return {}
-        module = _load_toml_module()
-        return ensure_mapping(module.loads(text))  # pyright: ignore[reportAny]  # optional-dep module attr is Any
+        toml_module: ModuleType = _load_toml_module()
+        decoded: object = toml_module.loads(text)  # pyright: ignore[reportAny]  # dynamic module attr is Any
+        return ensure_mapping(decoded)
 
 
 def _load_toml_module() -> ModuleType:
-    """Return stdlib tomllib (Python 3.11+) or tomli (confiq[toml] on Python 3.10)."""
+    """Import stdlib tomllib when available, else fall back to optional tomli (confiq[toml])."""
     try:
         return importlib.import_module("tomllib")
     except ModuleNotFoundError:

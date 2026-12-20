@@ -122,6 +122,21 @@ def test_yaml_loader_parse_with_non_mapping_top_level_raises(raw: bytes) -> None
 
 
 @pytest.mark.parametrize(
+    "raw",
+    [
+        pytest.param(b"on: true\n", id="yaml-1.1-bool-key"),
+        pytest.param(b"1: hello\n", id="int-key"),
+        pytest.param(b"db:\n  1: hello\n", id="nested-int-key"),
+    ],
+)
+def test_yaml_loader_parse_with_non_str_keys_raises_value_error(raw: bytes) -> None:
+    pytest.importorskip("yaml")
+
+    with pytest.raises(ValueError, match="mapping keys must be str"):
+        YamlLoader().parse(raw)
+
+
+@pytest.mark.parametrize(
     ("suffix", "expected_type"),
     [
         pytest.param(".json", JsonLoader, id=".json"),

@@ -80,10 +80,10 @@ def main(host: str | None, port: int | None) -> None:
 
 ## Resolution Specs and Observability
 
-Bundle a schema, source list, profile, and plugins into an immutable `ResolutionSpec` to reuse across `load()`, `explain()`, `spec_with()`, and `ConfigHandle`:
+Bundle a schema, source list, profile, and plugins into an immutable `ResolutionSpec` to reuse across `load()`, `explain()`, and `ConfigHandle`:
 
 ```python
-from confiq import EnvSource, FileSource, ResolutionSpec, explain, load, spec_with
+from confiq import EnvSource, FileSource, ResolutionSpec, explain, load
 
 spec = ResolutionSpec(
     Settings,
@@ -94,7 +94,7 @@ settings = load(spec)
 report = explain(spec)
 print(report)
 
-test_spec = spec_with(spec, {"port": 9000})
+test_spec = spec.with_overrides({"port": 9000})
 ```
 
 ## Async Loading and Live Reload

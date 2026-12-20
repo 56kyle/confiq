@@ -1,4 +1,4 @@
-"""Module defining protocols for configuration sources."""
+"""Protocols and binding structures for configuration sources."""
 
 from __future__ import annotations
 
@@ -23,34 +23,37 @@ class Source(Protocol):
     """Read-only base protocol for all configuration sources."""
 
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """Return a human-readable identifier for provenance and error reporting."""
+        ...
 
     @property
-    def profile(self) -> str | None: ...
+    def profile(self) -> str | None:
+        """Return the profile tag restricting this source, or None to always participate."""
+        ...
 
 
 @runtime_checkable
 class SyncSource(Source, Protocol):
-    """A configuration source that delivers data synchronously."""
+    """Configuration source that delivers data synchronously."""
 
-    def fetch(self) -> Mapping[str, Any]: ...
+    def fetch(self) -> Mapping[str, Any]:
+        """Fetch and return config-path-shaped data synchronously."""
+        ...
 
 
 @runtime_checkable
 class AsyncSource(Source, Protocol):
-    """A configuration source that delivers data asynchronously."""
+    """Configuration source that delivers data asynchronously."""
 
-    async def fetch_async(self) -> Mapping[str, Any]: ...
+    async def fetch_async(self) -> Mapping[str, Any]:
+        """Fetch and return config-path-shaped data asynchronously."""
+        ...
 
 
 @dataclass(frozen=True)
 class RawBinding:
-    """A raw CLI parameter awaiting path resolution: external name, value, marker (design.md §6.5, ADR 0049).
-
-    bind is the explicit binding marker. ConfigBind(path) forces a config path,
-    ConfigBind(None) opts the parameter out, and None means no marker at all — the resolver
-    then applies the name↔path convention against the schema path table (ADR 0027).
-    """
+    """Raw CLI parameter paired with its value and optional ConfigBind marker (ADR 0027, 0049)."""
 
     name: str
     value: object
@@ -59,30 +62,22 @@ class RawBinding:
 
 @runtime_checkable
 class BindingSource(Source, Protocol):
-    """A source contributing raw external names + binding markers, resolved by the resolver (ADR 0027, 0049).
+    """Source that yields raw external names and binding markers for schema-side path mapping (ADR 0049)."""
 
-    A normal source emits config-path data merged directly. A binding source instead surfaces
-    raw parameter names whose config paths depend on the schema, so the resolver — which holds
-    the path table — maps them during resolution. The resolver detects this capability
-    structurally; normal sources do not implement it and are unaffected.
-    """
-
-    def raw_bindings(self) -> Sequence[RawBinding]: ...
+    def raw_bindings(self) -> Sequence[RawBinding]:
+        """Return captured raw bindings awaiting resolver-side path mapping."""
+        ...
 
 
 @runtime_checkable
 class AliasedSource(Source, Protocol):
-    """A source whose fetch() writes user-declared alias targets the resolver must validate (ADR 0048).
-
-    Env/dotenv aliases translate source-side (schema-blind), but their declared config-path targets
-    are validated resolver-side against the path table so a typo'd target fails loudly rather than
-    dropping under pydantic extra="ignore". alias_targets exposes those config paths for that check.
-    """
+    """Source exposing user-declared alias target paths for upfront schema validation (ADR 0048)."""
 
     @property
-    def alias_targets(self) -> Sequence[str]: ...
+    def alias_targets(self) -> Sequence[str]:
+        """Return dotted config paths targeted by source aliases."""
+        ...
 
 
-# Sources the sync entry points admit: a fetch() source or a binding source, both resolved
-# synchronously; excludes AsyncSource, so load()/resolve() still statically reject it (ADR 0049).
+# Sources admitted by sync entry points: fetch() or binding sources, excluding async-only sources (ADR 0049).
 SyncCapable: TypeAlias = SyncSource | BindingSource

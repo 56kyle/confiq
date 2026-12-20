@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
+import pytest
+
 from confiq import MemorySource
 from confiq import load
 from confiq.context import async_override
@@ -62,3 +64,18 @@ def test_load_ignores_the_active_override() -> None:
 
     assert isinstance(result, SinglePort)
     assert result.port == 1
+
+
+def test_override_defensively_copies_nested_input_mapping() -> None:
+    raw: dict[str, dict[str, str]] = {"database": {"host": "initial"}}
+
+    with override(raw):
+        raw["database"]["host"] = "mutated"
+        assert current_override() == {"database": {"host": "initial"}}
+
+
+def test_override_rejects_non_str_keys() -> None:
+    bad_data: object = {1: "bad"}
+
+    with pytest.raises(ValueError, match="mapping keys must be str"), override(bad_data):  # pyright: ignore[reportArgumentType]  # exercising runtime guard
+        pass  # pragma: no cover

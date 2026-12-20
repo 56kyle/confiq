@@ -1,4 +1,4 @@
-"""Subpackage defining schema adapters used throughout the confiq package."""
+"""Built-in schema adapters and the SchemaAdapter protocol."""
 
 from __future__ import annotations
 
