@@ -1,3 +1,35 @@
+## v0.3.0 (2026-12-19)
+
+### BREAKING CHANGE
+
+- Removes top-level confiq.spec_with(); use spec.with_overrides(overrides) instead (source name changed to 'overrides').
+- FieldAnnotations now maps paths to immutable tuple[object, ...] instead of list[Any].
+
+### Feat
+
+- **load**: replace spec_with with ResolutionSpec.with_overrides
+
+### Fix
+
+- **explain**: guard unset dataclass fields in _read_segment
+- **core**: validate adapter plugins, fetched payloads, and guards
+- **cli**: validate CommandContext and reject duplicate ConfigBind
+- **sources**: validate source inputs, boundaries, and env segments
+- **paths**: validate str-keyed mappings and add TypeGuard helpers
+- **explain**: fix secret-dict provenance and unify ResolutionOutcome
+- **sources**: wrap dotenv decode errors and reject empty delimiter
+- **adapter**: reject dataclass instances in is_stdlib_dataclass
+- **lazy**: prevent override cache leak with weak OverrideFrame
+- **schemaless**: defensively deep-copy input mappings on construction
+
+### Refactor
+
+- **cli**: flatten argparse and command-context binding helpers
+- **adapter**: add ancestor_paths and flatten type unwrapping
+- **core**: freeze FieldAnnotations and split pipeline
+- **sources**: harden loader and source boundaries and typing
+- **paths**: extract shared dotted-path mapping helpers
+
 ## v0.2.0 (2026-12-18)
 
 ### Feat
