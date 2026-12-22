@@ -132,8 +132,20 @@ def test_convenience_entry_points_reject_none_schema_naming_caller(
     ],
 )
 def test_resolution_spec_rejects_invalid_plugins_with_type_error(bad_plugins: object) -> None:
-    with pytest.raises(TypeError, match=r"ResolutionSpec\(\) expected a sequence of plugins"):
+    with pytest.raises(TypeError, match=r"expected a sequence of plugins"):
         _ = ResolutionSpec(SinglePort, [MemorySource({"port": 1})], plugins=bad_plugins)  # pyright: ignore[reportArgumentType]  # exercising runtime plugins guard
+
+
+@pytest.mark.parametrize(
+    "bad_profile",
+    [
+        pytest.param(123, id="int"),
+        pytest.param(["prod"], id="list"),
+    ],
+)
+def test_resolution_spec_rejects_non_str_profile_with_type_error(bad_profile: object) -> None:
+    with pytest.raises(TypeError, match=r"expected profile to be str or None"):
+        _ = ResolutionSpec(SinglePort, [MemorySource({"port": 1})], profile=bad_profile)  # pyright: ignore[reportArgumentType]  # exercising runtime profile guard
 
 
 def test_resolution_spec_rejects_non_type_schema() -> None:

@@ -52,12 +52,13 @@ class ResolutionSpec(Generic[T]):
     plugins: Plugins = ()
 
     def __post_init__(self) -> None:
-        """Validate schema, sources, and plugins, storing collections as immutable tuples."""
+        """Validate schema, sources, profile, and plugins, storing collections as immutable tuples."""
         require_schema_type(
             self.schema,
             caller="ResolutionSpec()",
             schemaless_hint=_SPEC_SCHEMALESS_HINT,
         )
+        _require_profile(self.profile)
         object.__setattr__(self, "sources", require_source_sequence(self.sources))
         object.__setattr__(self, "plugins", _coerce_plugins(self.plugins))
 
@@ -147,16 +148,24 @@ def require_resolution_spec(spec: object, *, caller: str) -> None:
 
 def require_schema_type(schema: object, *, caller: str, schemaless_hint: str | None = None) -> None:
     """Raise TypeError if *schema* is not a type, optionally appending *schemaless_hint* for None."""
-    if schema is None and schemaless_hint is not None:
-        raise TypeError(f"{caller} expected a schema type, got None; {schemaless_hint}.")
+    if schema is None:
+        if schemaless_hint is not None:
+            raise TypeError(f"{caller} expected a schema type, got None; {schemaless_hint}.")
+        raise TypeError(f"{caller} expected a schema type, got None.")
     if not isinstance(schema, type):
         raise TypeError(f"{caller} expected a schema type, got {type(schema).__name__}.")
+
+
+def _require_profile(profile: object) -> None:
+    """Raise TypeError if *profile* is neither None nor a str."""
+    if profile is not None and not isinstance(profile, str):
+        raise TypeError(f"expected profile to be str or None, got {type(profile).__name__}.")
 
 
 def _coerce_plugins(plugins: object) -> tuple[object, ...]:
     """Verify *plugins* is a non-string iterable and return it as an immutable tuple."""
     if isinstance(plugins, (str, bytes)) or not isinstance(plugins, Iterable):
-        raise TypeError(f"ResolutionSpec() expected a sequence of plugins, got {type(plugins).__name__}.")
+        raise TypeError(f"expected a sequence of plugins, got {type(plugins).__name__}.")
     return tuple(plugins)
 
 
@@ -169,7 +178,8 @@ def load(
 ) -> T:
     """Resolve configuration synchronously from *schema* and *sources* (design.md §7.2, ADR 0061, 0062).
 
-    Pass ``SchemalessConfig`` as *schema* for untyped resolution. Raises ConfiqError if any
+    Pass ``SchemalessConfig`` as *schema* for untyped resolution. Raises TypeError for a
+    non-type *schema*, invalid *sources*, *profile*, or *plugins*, and ConfiqError if any
     source is async-only; propagates MissingConfigError and ConfigValidationError on
     validation failure. For a prebuilt ResolutionSpec, call ``spec.load()``.
     """
@@ -190,7 +200,8 @@ async def load_async(
 ) -> T:
     """Resolve configuration asynchronously from *schema* and *sources* (design.md §7.3, ADR 0061, 0062).
 
-    Pass ``SchemalessConfig`` as *schema* for untyped resolution. Gathers AsyncSources
+    Pass ``SchemalessConfig`` as *schema* for untyped resolution. Raises TypeError for a
+    non-type *schema* or invalid *sources*, *profile*, or *plugins*. Gathers AsyncSources
     concurrently on the running loop and executes sync sources inline. For a prebuilt
     ResolutionSpec, call ``await spec.load_async()``.
     """
@@ -207,7 +218,8 @@ def explain(
 ) -> Explanation[T]:
     """Resolve configuration synchronously and return a frozen Explanation[T] (ADR 0056, 0061, 0062).
 
-    Pass ``SchemalessConfig`` as *schema* for untyped resolution. Raises ConfiqError if any
+    Pass ``SchemalessConfig`` as *schema* for untyped resolution. Raises TypeError for a
+    non-type *schema*, invalid *sources*, *profile*, or *plugins*, and ConfiqError if any
     source is async-only; propagates MissingConfigError and ConfigValidationError on
     validation failure. For a prebuilt ResolutionSpec, call ``spec.explain()``.
     """
@@ -228,7 +240,8 @@ async def explain_async(
 ) -> Explanation[T]:
     """Resolve configuration asynchronously and return a frozen Explanation[T] (ADR 0056, 0061, 0062).
 
-    Pass ``SchemalessConfig`` as *schema* for untyped resolution. For a prebuilt
+    Pass ``SchemalessConfig`` as *schema* for untyped resolution. Raises TypeError for a
+    non-type *schema* or invalid *sources*, *profile*, or *plugins*. For a prebuilt
     ResolutionSpec, call ``await spec.explain_async()``.
     """
     require_schema_type(schema, caller="explain_async()", schemaless_hint=_ENTRY_SCHEMALESS_HINT)

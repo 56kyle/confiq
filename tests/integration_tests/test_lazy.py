@@ -124,7 +124,7 @@ def test_constructor_refuses_schemaless_config_upfront() -> None:
     ("bad_schema", "expected_type_name"),
     [
         pytest.param(ResolutionSpec(AppConfig, [MemorySource(_BASE_DATA)]), "ResolutionSpec", id="spec-instance"),
-        pytest.param(None, "NoneType", id="none"),
+        pytest.param(None, "None", id="none"),
     ],
 )
 def test_constructor_refuses_non_type_schema_upfront(bad_schema: object, expected_type_name: str) -> None:
