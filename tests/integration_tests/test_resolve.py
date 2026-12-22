@@ -17,9 +17,7 @@ from confiq._field import ConfigField
 from confiq._resolve import resolve
 from confiq._schemaless import SchemalessConfig
 from confiq.exceptions import ConfigValidationError
-from confiq.exceptions import ConfiqError
 from confiq.exceptions import MissingConfigError
-from tests.helpers import AsyncMemorySource
 from tests.helpers import DbConfig
 from tests.helpers import SinglePort
 
@@ -254,15 +252,6 @@ def test_resolve_with_env_alias_populates_field_from_named_var(monkeypatch: pyte
 
     assert isinstance(result, EnvAliasSchema)
     assert result.url == "postgres://x"
-
-
-def test_resolve_with_async_only_source_refuses_pointing_to_load_async() -> None:
-    with pytest.raises(ConfiqError) as exc_info:
-        resolve(SinglePort, [AsyncMemorySource(name="vault")])  # pyright: ignore[reportArgumentType]  # async-only source deliberately violates the SyncSource contract to exercise the guard
-
-    message = str(exc_info.value)
-    assert "vault" in message
-    assert "load_async" in message
 
 
 def test_resolve_with_raising_parser_folds_into_validation_error_naming_source() -> None:

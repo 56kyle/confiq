@@ -57,6 +57,7 @@ if TYPE_CHECKING:
     from confiq._types import Provenance
     from confiq._types import T
     from confiq.adapter._schema_adapter import SchemaAdapter
+    from confiq.source._source import SyncCapable
 
 
 _SourceT = TypeVar("_SourceT", bound=Source)
@@ -81,14 +82,13 @@ class _ParserFailure:
 
 def resolve(
     schema: type[T] | None,
-    sources: Sequence[Source],
+    sources: Sequence[SyncCapable],
     *,
     profile: str | None = None,
     plugins: Plugins = (),
-    async_alternative: str = "load_async()",
 ) -> T | SchemalessConfig:
     """Run the synchronous resolution pipeline and return the validated config (design.md §6.2)."""
-    contributed: list[ContributedEntry] = _fetch_sync(sources, profile, async_alternative=async_alternative)
+    contributed: list[ContributedEntry] = _fetch_sync(sources, profile)
     return _resolve_from_fetched(schema, contributed, plugins).value
 
 
@@ -106,14 +106,13 @@ async def resolve_async(
 
 def resolve_with_explanation(
     schema: type[T] | None,
-    sources: Sequence[Source],
+    sources: Sequence[SyncCapable],
     *,
     profile: str | None = None,
     plugins: Plugins = (),
-    async_alternative: str = "explain_async()",
 ) -> Explanation[T | SchemalessConfig]:
     """Run the synchronous pipeline and project the retained snapshot into an Explanation (ADR 0056)."""
-    contributed: list[ContributedEntry] = _fetch_sync(sources, profile, async_alternative=async_alternative)
+    contributed: list[ContributedEntry] = _fetch_sync(sources, profile)
     return build_explanation(_resolve_from_fetched(schema, contributed, plugins))
 
 
@@ -130,14 +129,11 @@ async def resolve_with_explanation_async(
 
 
 def _fetch_sync(
-    sources: Sequence[Source],
+    sources: Sequence[SyncCapable],
     profile: str | None,
-    *,
-    async_alternative: str,
 ) -> list[ContributedEntry]:
-    """Reject async-only sources, filter by *profile*, and fetch every remaining source synchronously."""
-    assert_no_async_sources(sources, alternative=async_alternative)
-    filtered: list[Source] = _filter_by_profile(sources, profile)
+    """Filter sync-capable *sources* by *profile* and fetch every remaining source synchronously."""
+    filtered: list[SyncCapable] = _filter_by_profile(sources, profile)
     return [_fetch_one_sync(source) for source in filtered]
 
 
@@ -149,16 +145,11 @@ async def _fetch_async(sources: Sequence[Source], profile: str | None) -> list[C
     return results
 
 
-def _fetch_one_sync(source: Source) -> ContributedEntry:
-    """Fetch one source synchronously, deferring BindingSources to the bind step (ADR 0049)."""
+def _fetch_one_sync(source: SyncCapable) -> ContributedEntry:
+    """Fetch one sync-capable source, deferring BindingSources to the bind step (ADR 0049)."""
     if isinstance(source, BindingSource):
         return ContributedEntry(source, None)
-    if isinstance(source, SyncSource):
-        return ContributedEntry(source, _validate_fetched_mapping(source.name, source.fetch()))
-    raise ConfiqError(
-        f"{source.name}: source implements neither fetch() nor raw bindings; "
-        + "implement fetch() or expose it as a binding source.",
-    )
+    return ContributedEntry(source, _validate_fetched_mapping(source.name, source.fetch()))
 
 
 async def _fetch_one_async(source: Source) -> ContributedEntry:
@@ -332,19 +323,28 @@ def _touches_secret(field_path: str, secrets: frozenset[str]) -> bool:
     return any(field_path == secret or field_path.startswith(f"{secret}.") for secret in secrets)
 
 
-def assert_no_async_sources(
+def require_sync_sources(
     sources: Sequence[Source],
     *,
-    alternative: str = "load_async()",
+    alternative: str,
     action: str = "resolved",
-) -> None:
-    """Raise ConfiqError naming *alternative* if any source in *sources* is async-only (design.md §13)."""
+) -> tuple[SyncCapable, ...]:
+    """Narrow *sources* to SyncCapable, rejecting async-only or non-sync sources upfront (design.md §13)."""
+    sync_sources: list[SyncCapable] = []
     for source in sources:
-        if isinstance(source, AsyncSource) and not isinstance(source, SyncSource):
+        if isinstance(source, (BindingSource, SyncSource)):
+            sync_sources.append(source)
+        elif isinstance(source, AsyncSource):
             raise ConfiqError(
                 f"{source.name}: source is async-only and cannot be {action} synchronously; "
                 + f"call {alternative} instead.",
             )
+        else:
+            raise ConfiqError(
+                f"{source.name}: source implements neither fetch() nor raw bindings; "
+                + "implement fetch() or expose it as a binding source.",
+            )
+    return tuple(sync_sources)
 
 
 def _find_config_field(extras: Sequence[object], *, path: str) -> ConfigField | None:

@@ -10,6 +10,7 @@ from typing import Generic
 from typing import cast
 from typing import overload
 
+from confiq._resolve import require_sync_sources
 from confiq._resolve import resolve
 from confiq._resolve import resolve_async
 from confiq._resolve import resolve_with_explanation
@@ -70,15 +71,18 @@ class ResolutionSpec(Generic[T]):
         Raises ConfiqError if any source is async-only; propagates MissingConfigError and
         ConfigValidationError on validation failure.
         """
+        sync_sources: tuple[SyncCapable, ...] = require_sync_sources(
+            self.sources,
+            alternative="spec.load_async()",
+        )
         # ResolutionSpec.schemaless() pairs schema=None with T=SchemalessConfig.
         return cast(
             "T",
             resolve(
                 self.schema,
-                self.sources,
+                sync_sources,
                 profile=self.profile,
                 plugins=self.plugins,
-                async_alternative="spec.load_async()",
             ),
         )
 
@@ -100,15 +104,18 @@ class ResolutionSpec(Generic[T]):
 
     def explain(self) -> Explanation[T]:
         """Resolve this spec synchronously and return a frozen Explanation[T] (ADR 0056, 0061)."""
+        sync_sources: tuple[SyncCapable, ...] = require_sync_sources(
+            self.sources,
+            alternative="spec.explain_async()",
+        )
         # ResolutionSpec.schemaless() pairs schema=None with T=SchemalessConfig.
         return cast(
             "Explanation[T]",
             resolve_with_explanation(
                 self.schema,
-                self.sources,
+                sync_sources,
                 profile=self.profile,
                 plugins=self.plugins,
-                async_alternative="spec.explain_async()",
             ),
         )
 
@@ -188,19 +195,17 @@ def load(
     ConfigValidationError on validation failure. For a prebuilt ResolutionSpec, call
     ``spec.load()``.
     """
+    sync_sources: tuple[SyncCapable, ...] = require_sync_sources(
+        sources,
+        alternative="load_async()",
+    )
     spec: ResolutionSpec[T] | ResolutionSpec[SchemalessConfig] = _build_spec(
         schema,
-        sources,
+        sync_sources,
         profile,
         plugins,
     )
-    return resolve(
-        spec.schema,
-        spec.sources,
-        profile=spec.profile,
-        plugins=spec.plugins,
-        async_alternative="load_async()",
-    )
+    return spec.load()
 
 
 @overload
@@ -262,24 +267,22 @@ def explain(
     *,
     profile: str | None = None,
     plugins: Plugins = (),
-) -> Explanation[T | SchemalessConfig]:
+) -> Explanation[T] | Explanation[SchemalessConfig]:
     """Resolve configuration synchronously and return a frozen Explanation[T] (ADR 0056, 0061).
 
     For a prebuilt ResolutionSpec, call ``spec.explain()``.
     """
+    sync_sources: tuple[SyncCapable, ...] = require_sync_sources(
+        sources,
+        alternative="explain_async()",
+    )
     spec: ResolutionSpec[T] | ResolutionSpec[SchemalessConfig] = _build_spec(
         schema,
-        sources,
+        sync_sources,
         profile,
         plugins,
     )
-    return resolve_with_explanation(
-        spec.schema,
-        spec.sources,
-        profile=spec.profile,
-        plugins=spec.plugins,
-        async_alternative="explain_async()",
-    )
+    return spec.explain()
 
 
 @overload

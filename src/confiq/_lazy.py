@@ -24,8 +24,8 @@ from confiq._load import require_resolution_spec
 from confiq._merge import FetchedEntry
 from confiq._merge import merge_sources
 from confiq._paths import validate_str_keyed_mapping
-from confiq._resolve import assert_no_async_sources
 from confiq._resolve import error_may_expose_secret
+from confiq._resolve import require_sync_sources
 from confiq._types import Plugins
 from confiq._types import T
 from confiq.adapter._kinds import is_typed_dict
@@ -198,7 +198,7 @@ class LazyConfig(Generic[T]):
         """
         require_resolution_spec(spec, caller="LazyConfig.bind_spec()")
         schema: type[T] = _require_matching_schema(spec.schema, self._schema)
-        assert_no_async_sources(
+        _ = require_sync_sources(
             spec.sources,
             alternative="bind_value(await spec.load_async())",
             action="bound",
