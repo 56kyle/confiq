@@ -14,6 +14,7 @@ from confiq._field import ConfigField
 from confiq._resolve import _apply_parsers
 from confiq._resolve import _filter_by_profile
 from confiq._resolve import error_may_expose_secret
+from confiq._resolve import require_source_sequence
 from confiq._resolve import require_sync_sources
 from confiq._resolve import resolve
 from confiq._resolve import resolve_async
@@ -161,6 +162,25 @@ def test_require_sync_sources_with_dual_source_returns_it() -> None:
 def test_require_sync_sources_with_unfetchable_source_raises_confiq_error() -> None:
     with pytest.raises(ConfiqError, match=r"bare:source.*neither fetch\(\) nor raw bindings"):
         _ = require_sync_sources([_UnfetchableSource()], alternative="load_async()")
+
+
+@pytest.mark.parametrize(
+    "bad_sources",
+    [
+        pytest.param("config.toml", id="bare-str"),
+        pytest.param(b"config.toml", id="bare-bytes"),
+        pytest.param(MemorySource({}), id="bare-source"),
+        pytest.param(["config.toml"], id="str-element"),
+        pytest.param([{"port": 8080}], id="dict-element"),
+    ],
+)
+def test_require_source_sequence_and_sync_sources_reject_invalid_inputs_with_type_error(
+    bad_sources: object,
+) -> None:
+    with pytest.raises(TypeError):
+        _ = require_source_sequence(bad_sources)
+    with pytest.raises(TypeError):
+        _ = require_sync_sources(bad_sources, alternative="load_async()")  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
 
 
 def test__apply_parsers_with_duplicate_config_fields_raises_schema_error() -> None:

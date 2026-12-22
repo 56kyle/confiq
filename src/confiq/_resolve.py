@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -138,8 +139,9 @@ def _fetch_sync(
 
 
 async def _fetch_async(sources: Sequence[Source], profile: str | None) -> list[ContributedEntry]:
-    """Filter by *profile* and gather all source fetches concurrently while preserving list order (ADR 0047)."""
-    filtered: list[Source] = _filter_by_profile(sources, profile)
+    """Verify sources, filter by *profile*, and gather fetches concurrently in list order (ADR 0047)."""
+    validated: tuple[Source, ...] = require_source_sequence(sources)
+    filtered: list[Source] = _filter_by_profile(validated, profile)
     fetches: list[Awaitable[ContributedEntry]] = [_fetch_one_async(source) for source in filtered]
     results: list[ContributedEntry] = list(await asyncio.gather(*fetches))
     return results
@@ -163,7 +165,8 @@ async def _fetch_one_async(source: Source) -> ContributedEntry:
         raw_data = source.fetch()
     else:
         raise ConfiqError(
-            f"{source.name}: source implements neither fetch() nor fetch_async(); implement fetch() or fetch_async().",
+            f"{source.name}: source implements neither fetch(), fetch_async(), nor raw bindings; "
+            + "implement fetch(), fetch_async(), or expose it as a binding source.",
         )
     return ContributedEntry(source, _validate_fetched_mapping(source.name, raw_data))
 
@@ -323,15 +326,28 @@ def _touches_secret(field_path: str, secrets: frozenset[str]) -> bool:
     return any(field_path == secret or field_path.startswith(f"{secret}.") for secret in secrets)
 
 
+def require_source_sequence(sources: object) -> tuple[Source, ...]:
+    """Verify *sources* is a non-string iterable of Source instances and return them as a tuple."""
+    if isinstance(sources, (str, bytes)) or not isinstance(sources, Iterable):
+        raise TypeError(f"expected a sequence of Source instances, got {type(sources).__name__}.")
+    validated: list[Source] = []
+    for entry in sources:
+        if not isinstance(entry, Source):
+            raise TypeError(f"expected a Source in sources, got {type(entry).__name__}.")
+        validated.append(entry)
+    return tuple(validated)
+
+
 def require_sync_sources(
     sources: Sequence[Source],
     *,
     alternative: str,
     action: str = "resolved",
 ) -> tuple[SyncCapable, ...]:
-    """Narrow *sources* to SyncCapable, rejecting async-only or non-sync sources upfront (design.md §13)."""
+    """Narrow *sources* to SyncCapable, rejecting non-Source, async-only, or unfetchable entries upfront (design.md §13)."""
+    validated: tuple[Source, ...] = require_source_sequence(sources)
     sync_sources: list[SyncCapable] = []
-    for source in sources:
+    for source in validated:
         if isinstance(source, (BindingSource, SyncSource)):
             sync_sources.append(source)
         elif isinstance(source, AsyncSource):
