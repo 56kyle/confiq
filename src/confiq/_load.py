@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import enum
 from dataclasses import dataclass
 from dataclasses import replace
 from typing import TYPE_CHECKING
@@ -30,6 +31,15 @@ if TYPE_CHECKING:
 
 
 _OVERRIDES_SOURCE_NAME: str = "overrides"
+
+
+class Unset(enum.Enum):
+    """Sentinel type distinguishing an omitted argument from explicit None."""
+
+    UNSET = enum.auto()
+
+
+UNSET: Unset = Unset.UNSET
 
 
 @dataclass(frozen=True)
@@ -79,6 +89,8 @@ class ResolutionSpec(Generic[T]):
 @overload
 def load(spec: ResolutionSpec[T], /) -> T: ...
 @overload
+def load(*, spec: ResolutionSpec[T]) -> T: ...
+@overload
 def load(
     schema: type[T],
     sources: Sequence[SyncCapable],
@@ -95,9 +107,10 @@ def load(
     plugins: Plugins = (),
 ) -> SchemalessConfig: ...
 def load(
-    schema: type[T] | ResolutionSpec[T] | None,
+    schema: type[T] | ResolutionSpec[T] | None | Unset = UNSET,
     sources: Sequence[SyncCapable] | None = None,
     *,
+    spec: ResolutionSpec[T] | None = None,
     profile: str | None = None,
     plugins: Plugins = (),
 ) -> T | SchemalessConfig:
@@ -106,40 +119,70 @@ def load(
     Raises ConfiqError if any source is async-only; propagates MissingConfigError and
     ConfigValidationError on validation failure.
     """
-    spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins)
+    resolved_spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins, spec=spec)
     return resolve(
-        spec.schema,
-        spec.sources,
-        profile=spec.profile,
-        plugins=spec.plugins,
+        resolved_spec.schema,
+        resolved_spec.sources,
+        profile=resolved_spec.profile,
+        plugins=resolved_spec.plugins,
     )
 
 
 def spec_from_args(
-    schema: type[T] | ResolutionSpec[T] | None,
+    schema: type[T] | ResolutionSpec[T] | None | Unset,
     sources: Sequence[Source] | None,
     profile: str | None,
     plugins: Plugins,
+    *,
+    spec: ResolutionSpec[T] | None = None,
 ) -> ResolutionSpec[T]:
     """Normalize spec-form or convenience-form arguments into a ResolutionSpec.
 
     Shared by load(), load_async(), explain(), explain_async(), and LazyConfig.__init__.
-    Raises TypeError when extra arguments accompany a ResolutionSpec or when sources is omitted.
+    Accepts positional ``(spec,)``, keyword ``(spec=...)``, or convenience ``(schema, sources, ...)``.
+    Raises TypeError on missing, conflicting, or extra arguments.
     """
+    if spec is not None:
+        if not isinstance(schema, Unset):
+            raise TypeError("pass either spec or schema/sources, not both.")
+        _require_resolution_spec(spec)
+        return _require_spec_alone(spec, sources, profile, plugins)
     if isinstance(schema, ResolutionSpec):
-        if sources is not None or profile is not None or plugins != ():
-            raise TypeError(
-                "the spec form takes the spec alone; pass sources/profile/plugins through "
-                + "the ResolutionSpec, or use the convenience form (schema, sources, ...).",
-            )
-        return schema
+        return _require_spec_alone(schema, sources, profile, plugins)
+    if isinstance(schema, Unset):
+        raise TypeError(
+            "expected a ResolutionSpec or (schema, sources); pass schema=None for schemaless resolution.",
+        )
     if sources is None:
         raise TypeError("the convenience form requires sources.")
     return ResolutionSpec(schema, sources, profile, plugins)
 
 
+def _require_resolution_spec(value: object) -> None:
+    """Refuse a non-ResolutionSpec passed via the keyword spec= parameter at runtime."""
+    if not isinstance(value, ResolutionSpec):
+        raise TypeError(f"spec must be a ResolutionSpec, got {type(value).__name__}.")
+
+
+def _require_spec_alone(
+    spec: ResolutionSpec[T],
+    sources: Sequence[Source] | None,
+    profile: str | None,
+    plugins: Plugins,
+) -> ResolutionSpec[T]:
+    """Refuse extra convenience-form arguments alongside a ResolutionSpec."""
+    if sources is not None or profile is not None or plugins != ():
+        raise TypeError(
+            "the spec form takes the spec alone; pass sources/profile/plugins through "
+            + "the ResolutionSpec, or use the convenience form (schema, sources, ...).",
+        )
+    return spec
+
+
 @overload
 async def load_async(spec: ResolutionSpec[T], /) -> T: ...
+@overload
+async def load_async(*, spec: ResolutionSpec[T]) -> T: ...
 @overload
 async def load_async(
     schema: type[T],
@@ -157,9 +200,10 @@ async def load_async(
     plugins: Plugins = (),
 ) -> SchemalessConfig: ...
 async def load_async(
-    schema: type[T] | ResolutionSpec[T] | None,
+    schema: type[T] | ResolutionSpec[T] | None | Unset = UNSET,
     sources: Sequence[Source] | None = None,
     *,
+    spec: ResolutionSpec[T] | None = None,
     profile: str | None = None,
     plugins: Plugins = (),
 ) -> T | SchemalessConfig:
@@ -167,18 +211,20 @@ async def load_async(
 
     Gathers AsyncSources concurrently on the running loop and executes sync sources inline.
     """
-    spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins)
+    resolved_spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins, spec=spec)
     return await resolve_async(
-        spec.schema,
-        spec.sources,
-        profile=spec.profile,
-        plugins=spec.plugins,
+        resolved_spec.schema,
+        resolved_spec.sources,
+        profile=resolved_spec.profile,
+        plugins=resolved_spec.plugins,
     )
 
 
 @overload
 def explain(spec: ResolutionSpec[T], /) -> Explanation[T]: ...
 @overload
+def explain(*, spec: ResolutionSpec[T]) -> Explanation[T]: ...
+@overload
 def explain(
     schema: type[T],
     sources: Sequence[SyncCapable],
@@ -195,25 +241,28 @@ def explain(
     plugins: Plugins = (),
 ) -> Explanation[SchemalessConfig]: ...
 def explain(
-    schema: type[T] | ResolutionSpec[T] | None,
+    schema: type[T] | ResolutionSpec[T] | None | Unset = UNSET,
     sources: Sequence[SyncCapable] | None = None,
     *,
+    spec: ResolutionSpec[T] | None = None,
     profile: str | None = None,
     plugins: Plugins = (),
 ) -> Explanation[T | SchemalessConfig]:
     """Resolve configuration synchronously and return a frozen Explanation[T] with provenance (ADR 0056)."""
-    spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins)
+    resolved_spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins, spec=spec)
     return resolve_with_explanation(
-        spec.schema,
-        spec.sources,
-        profile=spec.profile,
-        plugins=spec.plugins,
+        resolved_spec.schema,
+        resolved_spec.sources,
+        profile=resolved_spec.profile,
+        plugins=resolved_spec.plugins,
     )
 
 
 @overload
 async def explain_async(spec: ResolutionSpec[T], /) -> Explanation[T]: ...
 @overload
+async def explain_async(*, spec: ResolutionSpec[T]) -> Explanation[T]: ...
+@overload
 async def explain_async(
     schema: type[T],
     sources: Sequence[Source],
@@ -230,17 +279,18 @@ async def explain_async(
     plugins: Plugins = (),
 ) -> Explanation[SchemalessConfig]: ...
 async def explain_async(
-    schema: type[T] | ResolutionSpec[T] | None,
+    schema: type[T] | ResolutionSpec[T] | None | Unset = UNSET,
     sources: Sequence[Source] | None = None,
     *,
+    spec: ResolutionSpec[T] | None = None,
     profile: str | None = None,
     plugins: Plugins = (),
 ) -> Explanation[T | SchemalessConfig]:
     """Resolve configuration asynchronously and return a frozen Explanation[T] with provenance (ADR 0056)."""
-    spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins)
+    resolved_spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins, spec=spec)
     return await resolve_with_explanation_async(
-        spec.schema,
-        spec.sources,
-        profile=spec.profile,
-        plugins=spec.plugins,
+        resolved_spec.schema,
+        resolved_spec.sources,
+        profile=resolved_spec.profile,
+        plugins=resolved_spec.plugins,
     )

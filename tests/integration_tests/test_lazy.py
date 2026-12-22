@@ -75,12 +75,16 @@ def test_value_returns_a_stable_proxy_that_does_not_raise_before_bind() -> None:
 
 def test_constructor_accepts_resolution_spec_directly() -> None:
     spec = ResolutionSpec(AppConfig, [MemorySource(_BASE_DATA)])
-    lazy = LazyConfig(spec)
+    positional: LazyConfig[AppConfig] = LazyConfig(spec)
+    keyword: LazyConfig[AppConfig] = LazyConfig(spec=spec)
 
-    lazy.bind()
+    positional.bind()
+    keyword.bind()
 
-    assert lazy.value.database.host == "base-host"
-    assert lazy.value.name == "base-name"
+    assert positional.value.database.host == "base-host"
+    assert positional.value.name == "base-name"
+    assert keyword.value.database.host == "base-host"
+    assert keyword.value.name == "base-name"
 
 
 def test_constructor_refuses_schemaless_spec_upfront() -> None:

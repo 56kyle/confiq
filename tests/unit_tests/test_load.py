@@ -7,14 +7,19 @@ the integration suite.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import FrozenInstanceError
 from typing import TYPE_CHECKING
 
 import pytest
 
+from confiq import Explanation
 from confiq import MemorySource
 from confiq import ResolutionSpec
+from confiq import explain
+from confiq import explain_async
 from confiq import load
+from confiq import load_async
 from confiq._load import _OVERRIDES_SOURCE_NAME
 from confiq.exceptions import ConfiqError
 from tests.helpers import AsyncMemorySource
@@ -149,10 +154,24 @@ def test_resolution_spec_with_sources_empty_returns_self() -> None:
 def test_load_with_spec_form_routes_through_resolve() -> None:
     spec = ResolutionSpec(SinglePort, (MemorySource({"port": 8080}),))
 
-    result = load(spec)
+    result: SinglePort = load(spec)
 
     assert isinstance(result, SinglePort)
     assert result.port == 8080
+
+
+def test_load_and_explain_accept_keyword_spec_across_sync_and_async() -> None:
+    spec = ResolutionSpec(SinglePort, (MemorySource({"port": 8080}),))
+
+    sync_result: SinglePort = load(spec=spec)
+    async_result: SinglePort = asyncio.run(load_async(spec=spec))
+    sync_explanation: Explanation[SinglePort] = explain(spec=spec)
+    async_explanation: Explanation[SinglePort] = asyncio.run(explain_async(spec=spec))
+
+    assert sync_result == SinglePort(port=8080)
+    assert async_result == SinglePort(port=8080)
+    assert sync_explanation.value == SinglePort(port=8080)
+    assert async_explanation.value == SinglePort(port=8080)
 
 
 def test_load_with_convenience_positional_sources_routes_through_resolve() -> None:
@@ -172,9 +191,16 @@ def test_load_with_convenience_keyword_sources_routes_through_resolve() -> None:
 @pytest.mark.parametrize(
     "misuse",
     [
-        pytest.param(lambda spec: load(spec, sources=[MemorySource({"port": 2})]), id="sources"),
-        pytest.param(lambda spec: load(spec, profile="prod"), id="profile"),  # pyright: ignore[reportCallIssue]  # spec form takes the spec alone; guard under test
-        pytest.param(lambda spec: load(spec, plugins=(object(),)), id="plugins"),  # pyright: ignore[reportCallIssue]  # spec form takes the spec alone; guard under test
+        pytest.param(lambda spec: load(spec, sources=[MemorySource({"port": 2})]), id="positional-sources"),
+        pytest.param(lambda spec: load(spec, profile="prod"), id="positional-profile"),  # pyright: ignore[reportCallIssue]  # spec form takes the spec alone; guard under test
+        pytest.param(lambda spec: load(spec, plugins=(object(),)), id="positional-plugins"),  # pyright: ignore[reportCallIssue]  # spec form takes the spec alone; guard under test
+        pytest.param(lambda spec: load(spec=spec, sources=[MemorySource({"port": 2})]), id="keyword-sources"),  # pyright: ignore[reportCallIssue]  # spec form takes the spec alone; guard under test
+        pytest.param(lambda spec: load(spec=spec, profile="prod"), id="keyword-profile"),  # pyright: ignore[reportCallIssue]  # spec form takes the spec alone; guard under test
+        pytest.param(lambda spec: load(spec=spec, plugins=(object(),)), id="keyword-plugins"),  # pyright: ignore[reportCallIssue]  # spec form takes the spec alone; guard under test
+        pytest.param(lambda spec: load(spec, spec=spec), id="both-positional-and-keyword-spec"),  # pyright: ignore[reportCallIssue]  # cannot pass spec twice; guard under test
+        pytest.param(lambda spec: load(SinglePort, [MemorySource({"port": 2})], spec=spec), id="both-schema-and-spec"),  # pyright: ignore[reportCallIssue]  # cannot mix forms; guard under test
+        pytest.param(lambda _spec: load(), id="missing-all-args"),  # pyright: ignore[reportCallIssue]  # requires spec or schema/sources; guard under test
+        pytest.param(lambda _spec: load(spec="not-a-spec"), id="non-spec-keyword"),  # pyright: ignore[reportArgumentType]  # runtime guard under test
     ],
 )
 def test_load_with_spec_and_extra_argument_raises_type_error(

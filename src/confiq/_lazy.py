@@ -20,7 +20,9 @@ from typing_extensions import override
 
 from confiq._hookspecs import make_plugin_manager
 from confiq._hookspecs import resolve_schema_adapter
+from confiq._load import UNSET
 from confiq._load import ResolutionSpec
+from confiq._load import Unset
 from confiq._load import load
 from confiq._load import spec_from_args
 from confiq._merge import FetchedEntry
@@ -138,6 +140,8 @@ class LazyConfig(Generic[T]):
     @overload
     def __init__(self, spec: ResolutionSpec[T], /) -> None: ...
     @overload
+    def __init__(self, *, spec: ResolutionSpec[T]) -> None: ...
+    @overload
     def __init__(
         self,
         schema: type[T],
@@ -148,15 +152,16 @@ class LazyConfig(Generic[T]):
     ) -> None: ...
     def __init__(
         self,
-        schema: type[T] | ResolutionSpec[T],
+        schema: type[T] | ResolutionSpec[T] | Unset = UNSET,
         sources: Sequence[SyncCapable] | None = None,
         *,
+        spec: ResolutionSpec[T] | None = None,
         profile: str | None = None,
         plugins: Plugins = (),
     ) -> None:
-        spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins)
-        self._schema: type[T] = _require_attribute_schema(spec.schema)
-        self._spec: ResolutionSpec[T] = spec
+        resolved_spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins, spec=spec)
+        self._schema: type[T] = _require_attribute_schema(resolved_spec.schema)
+        self._spec: ResolutionSpec[T] = resolved_spec
         self._state: _BoundState[T] | None = None
         self._proxy: _LazyProxy[T] = _LazyProxy(self._resolve_active_target, self._peek_base)
 
