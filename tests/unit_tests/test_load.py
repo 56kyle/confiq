@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import FrozenInstanceError
+from dataclasses import replace
 
 import pytest
 
@@ -83,6 +84,50 @@ def test_resolution_spec_schemaless_carries_profile_and_plugins() -> None:
 
     assert spec.profile == "prod"
     assert spec.plugins == (plugin,)
+
+
+def test_resolution_spec_rejects_none_schema_pointing_to_schemaless() -> None:
+    with pytest.raises(TypeError, match=r"ResolutionSpec\(\).*ResolutionSpec\.schemaless\(\)"):
+        _ = ResolutionSpec(None, [MemorySource({"port": 1})])  # pyright: ignore[reportArgumentType]  # exercising Option A runtime guard
+
+
+def test_resolution_spec_rejects_non_type_schema() -> None:
+    with pytest.raises(TypeError, match=r"ResolutionSpec\(\) expected a schema type, got SinglePort"):
+        _ = ResolutionSpec(SinglePort(port=1), [MemorySource({"port": 1})])  # pyright: ignore[reportArgumentType]  # exercising runtime schema-type guard
+
+
+@pytest.mark.parametrize(
+    "bad_sources",
+    [
+        pytest.param("config.toml", id="bare-str"),
+        pytest.param(b"config.toml", id="bare-bytes"),
+        pytest.param(MemorySource({"port": 1}), id="single-source-not-sequence"),
+        pytest.param(["config.toml"], id="str-element"),
+        pytest.param([{"port": 1}], id="dict-element"),
+    ],
+)
+def test_resolution_spec_rejects_invalid_sources_with_type_error(bad_sources: object) -> None:
+    with pytest.raises(TypeError):
+        _ = ResolutionSpec(SinglePort, bad_sources)  # pyright: ignore[reportArgumentType]  # exercising runtime sources guard
+
+
+def test_resolution_spec_schemaless_with_sources_and_with_overrides_preserve_schemaless() -> None:
+    base = ResolutionSpec.schemaless([MemorySource({"port": 1})])
+
+    extended = base.with_sources(MemorySource({"host": "db"}))
+    overridden = extended.with_overrides({"port": 2})
+
+    assert extended.schema is None
+    assert overridden.schema is None
+    assert overridden.load()["port"] == 2
+    assert overridden.load()["host"] == "db"
+
+
+def test_dataclasses_replace_on_schemaless_spec_raises_type_error_pointing_to_schemaless() -> None:
+    spec = ResolutionSpec.schemaless([MemorySource({"port": 1})])
+
+    with pytest.raises(TypeError, match=r"ResolutionSpec\.schemaless\(\)"):
+        _ = replace(spec, profile="prod")
 
 
 def test_resolution_spec_with_overrides_returns_a_new_spec_leaving_original_unchanged() -> None:

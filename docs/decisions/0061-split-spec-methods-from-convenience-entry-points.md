@@ -63,7 +63,9 @@ Supporting both shapes on 5 entry points created signature and diagnostic comple
 
 Chosen option: **Option C**.
 
-1. **`ResolutionSpec[T]` (`_load.py`)** gains four execution methods:
+1. **`ResolutionSpec[T]` (`_load.py`)** enforces a non-`None` schema type in `__init__`
+   (`ResolutionSpec.schemaless()` is the sole schemaless constructor, backing the `schema is None`
+   ⇔ `T is SchemalessConfig` invariant) and gains four execution methods:
    - `spec.load() -> T`
    - `await spec.load_async() -> T`
    - `spec.explain() -> Explanation[T]`
@@ -96,5 +98,9 @@ Chosen option: **Option C**.
 **Negative:**
 - `ResolutionSpec` now carries boundary I/O methods alongside its pure `with_sources()` /
   `with_overrides()` methods (same trade-off as `pathlib.Path`).
+- Enforcing a non-`None` schema type in `ResolutionSpec.__init__` means `dataclasses.replace()`
+  raises `TypeError` on schemaless specs (because `replace()` invokes `__init__`). Callers compose
+  schemaless specs with `with_sources()`, `with_overrides()`, or `ResolutionSpec.schemaless()`.
 - Breaking pre-1.0 change for callers using `load(spec)`, `load_async(spec)`, `explain(spec)`,
-  `explain_async(spec)`, or `LazyConfig(spec)`. Acceptable pre-1.0 with no external users.
+  `explain_async(spec)`, `LazyConfig(spec)`, or `ResolutionSpec(None, ...)`. Acceptable pre-1.0
+  with no external users.

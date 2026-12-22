@@ -45,8 +45,9 @@ class ConfigHandle(Generic[T]):
     def __init__(self, spec: ResolutionSpec[T]) -> None:
         """Construct a handle from *spec* synchronously (ADR 0018, 0057).
 
-        Raises ImportError without ``confiq[reload]``, SchemaError for unfrozen schemas,
-        and ConfiqError for async-only sources (use ConfigHandle.create_async()).
+        Raises ImportError without ``confiq[reload]``, TypeError for non-ResolutionSpec
+        inputs, SchemaError for unfrozen schemas, and ConfiqError for async-only sources
+        (use ConfigHandle.create_async()).
         """
         blinker: ModuleType = import_optional("blinker", extra="reload")
         require_resolution_spec(spec, caller="ConfigHandle()")
@@ -64,8 +65,9 @@ class ConfigHandle(Generic[T]):
         """Construct a handle from *spec* asynchronously via spec.load_async() (ADR 0057, 0061).
 
         Required for specs containing AsyncSources and preferred for non-blocking
-        initialization inside an active event loop. Runs the same upfront blinker
-        and recursive frozen-schema checks as __init__ before performing any I/O.
+        initialization inside an active event loop. Runs the same upfront blinker,
+        ResolutionSpec, and recursive frozen-schema checks as __init__ before performing
+        any I/O.
         """
         blinker: ModuleType = import_optional("blinker", extra="reload")
         require_resolution_spec(spec, caller="ConfigHandle.create_async()")

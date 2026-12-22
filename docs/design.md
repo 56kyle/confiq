@@ -491,12 +491,14 @@ Everything that determines a load — the schema, the ordered sources, the selec
 and any plugins — is bundled into one immutable value:
 
 ```python
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class ResolutionSpec(Generic[T]):
-    schema: type[T] | None                       # None selects schemaless resolution
+    schema: type[T] | None                       # None only via ResolutionSpec.schemaless()
     sources: Sequence[Source]
     profile: str | None = None
     plugins: Plugins = ()                        # custom sources / adapters / transforms
+    def __init__(self, schema: type[T], sources: Sequence[Source],
+                 profile: str | None = None, plugins: Plugins = ()) -> None: ...
     def with_sources(self, *extra_sources: Source) -> ResolutionSpec[T]: ...  # append sources at highest precedence (ADR 0059)
     def with_overrides(self, overrides: Mapping[str, Any]) -> ResolutionSpec[T]: ...  # append a highest-precedence MemorySource of overrides (ADR 0060)
     def load(self) -> T: ...                     # sync resolution (ADR 0061)
@@ -509,6 +511,12 @@ class ResolutionSpec(Generic[T]):
                    profile: str | None = None,
                    plugins: Plugins = ()) -> ResolutionSpec[SchemalessConfig]: ...
 ```
+
+`ResolutionSpec.__init__` requires a non-`None` schema type and rejects `None` with a `TypeError`
+pointing to `ResolutionSpec.schemaless()`. This enforces the invariant that `schema is None` only
+occurs on `ResolutionSpec[SchemalessConfig]`. Compose derived specs with `with_sources()` and
+`with_overrides()` rather than `dataclasses.replace()` (which calls `__init__` and therefore rejects
+schemaless specs).
 
 `spec.load()` / `spec.load_async()`, `load()` (§7.2), `LazyConfig.from_spec(spec)` (§8.4), and
 `ConfigHandle(spec)` (§8.2) all run through `ResolutionSpec`, so they cannot drift: a handle is

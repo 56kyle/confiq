@@ -21,6 +21,7 @@ from confiq._hookspecs import make_plugin_manager
 from confiq._hookspecs import resolve_schema_adapter
 from confiq._load import ResolutionSpec
 from confiq._load import require_resolution_spec
+from confiq._load import require_schema_type
 from confiq._merge import FetchedEntry
 from confiq._merge import merge_sources
 from confiq._paths import validate_str_keyed_mapping
@@ -144,8 +145,8 @@ class LazyConfig(Generic[T]):
     ) -> None:
         """Create an unbound LazyConfig from *schema* and *sources* (ADR 0059, 0061).
 
-        Refuses schemaless and TypedDict schemas upfront with SchemaError. For a prebuilt
-        ResolutionSpec, call ``LazyConfig.from_spec(spec)``.
+        Refuses non-type schemas upfront with TypeError and schemaless or TypedDict schemas
+        with SchemaError. For a prebuilt ResolutionSpec, call ``LazyConfig.from_spec(spec)``.
         """
         validated_schema: type[T] = _require_attribute_schema(schema)
         self._init_from_spec(ResolutionSpec(validated_schema, sources, profile, plugins), validated_schema)
@@ -255,16 +256,12 @@ class LazyConfig(Generic[T]):
 
 def _require_attribute_schema(schema: type[T] | None) -> type[T]:
     """Refuse schemaless, non-type, and TypedDict schemas on LazyConfig, whose proxy forwards attribute access."""
-    if schema is None or is_typed_dict(schema):
+    if schema is None:
         raise SchemaError(_UNSUPPORTED_SCHEMA_MESSAGE)
-    _require_schema_type(schema)
+    require_schema_type(schema, caller="LazyConfig")
+    if is_typed_dict(schema):
+        raise SchemaError(_UNSUPPORTED_SCHEMA_MESSAGE)
     return schema
-
-
-def _require_schema_type(value: object) -> None:
-    """Raise TypeError when a runtime caller passes a non-type object as a LazyConfig schema."""
-    if not isinstance(value, type):
-        raise TypeError(f"LazyConfig expected a schema type, got {type(value).__name__}.")
 
 
 def _require_matching_schema(spec_schema: type[T] | None, expected: type[T]) -> type[T]:

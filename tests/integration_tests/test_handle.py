@@ -191,8 +191,12 @@ def test_reload_refuses_when_a_live_async_subscriber_is_registered() -> None:
     ],
 )
 def test_construction_refuses_a_non_frozen_schema(schema: type[Any] | None) -> None:
+    sources = [MutableMemorySource({"port": 1})]
+    spec: ResolutionSpec[Any] = (
+        ResolutionSpec.schemaless(sources) if schema is None else ResolutionSpec(schema, sources)
+    )
     with pytest.raises(SchemaError):
-        ConfigHandle(ResolutionSpec(schema, [MutableMemorySource({"port": 1})]))
+        ConfigHandle(spec)
 
 
 def test_construction_accepts_a_frozen_model() -> None:
