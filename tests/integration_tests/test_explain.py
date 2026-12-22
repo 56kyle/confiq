@@ -234,7 +234,7 @@ def test_explain_schemaless_with_env_aliases_returns_merged_entries(monkeypatch:
     base = MemorySource({"database": {"url": "postgres://local"}}, name="file:base.toml")
     env = EnvSource("APP", aliases={"database.url": "DATABASE_URL"})
 
-    result = explain(None, [base, env])
+    result = explain(SchemalessConfig, [base, env])
 
     assert isinstance(result.value, SchemalessConfig)
     assert result.value["database"]["url"] == "postgres://prod"
@@ -289,7 +289,7 @@ def test_explain_async_schemaless_resolves_async_sources() -> None:
     low = MemorySource({"database": {"url": "postgres://local"}}, name="file:base.toml")
     high = AsyncMemorySource({"database": {"url": "postgres://prod"}}, name="vault")
 
-    convenience = asyncio.run(explain_async(None, [low, high]))
+    convenience = asyncio.run(explain_async(SchemalessConfig, [low, high]))
     via_spec = asyncio.run(ResolutionSpec.schemaless([low, high]).explain_async())
 
     assert isinstance(convenience.value, SchemalessConfig)

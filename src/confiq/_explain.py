@@ -18,6 +18,7 @@ from confiq._paths import ancestor_paths
 from confiq._paths import is_object_dict
 from confiq._paths import is_object_mapping
 from confiq._paths import read_mapping_path
+from confiq._schemaless import SchemalessConfig
 from confiq.adapter._path_table import is_secret_value
 from confiq.adapter._path_table import leaf_paths
 
@@ -64,7 +65,7 @@ class Explanation(Generic[_T_co]):
 class ResolutionOutcome(Generic[_T_co]):
     """Validated value paired with its schema, metadata, merged snapshot, and secret paths (ADR 0043, 0056)."""
 
-    schema: type[object] | None
+    schema: type[_T_co]
     value: _T_co
     metadata: FieldAnnotations
     snapshot: ResolvedSnapshot
@@ -87,7 +88,7 @@ def build_explanation(outcome: ResolutionOutcome[_T_co]) -> Explanation[_T_co]:
     fields with deeper provenance entries are suppressed, while secret mappings stay collapsed
     and masked as one entry. For schemaless resolution, emits every leaf in the merged snapshot.
     """
-    if outcome.schema is None:
+    if outcome.schema is SchemalessConfig:
         schemaless_entries: tuple[FieldOrigin, ...] = tuple(
             _schemaless_entry(path, source, outcome.snapshot)
             for path, source in sorted(outcome.snapshot.provenance.items())

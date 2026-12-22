@@ -165,7 +165,7 @@ def test_build_explanation_for_schemaless_projects_snapshot_leaves() -> None:
 
     explanation = build_explanation(
         ResolutionOutcome(
-            schema=None,
+            schema=SchemalessConfig,
             value=value,
             metadata={},
             snapshot=snapshot,

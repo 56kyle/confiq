@@ -137,8 +137,8 @@ def test_resolve_applies_parser_coercion_before_validation() -> None:
     assert result.port == 8080
 
 
-def test_resolve_with_none_schema_returns_schemaless_config() -> None:
-    result = resolve(None, [MemorySource({"service": {"port": 5432}})])
+def test_resolve_with_schemaless_config_returns_schemaless_config() -> None:
+    result = resolve(SchemalessConfig, [MemorySource({"service": {"port": 5432}})])
 
     assert isinstance(result, SchemalessConfig)
     assert result["service"]["port"] == 5432
@@ -239,7 +239,7 @@ def test_resolve_with_missing_sibling_on_secret_model_suppresses_validation_caus
 def test_resolve_schemaless_with_env_aliases_skips_target_validation(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgres://x")
 
-    result = resolve(None, [EnvSource("APP", aliases={"database.url": "DATABASE_URL"})])
+    result = resolve(SchemalessConfig, [EnvSource("APP", aliases={"database.url": "DATABASE_URL"})])
 
     assert isinstance(result, SchemalessConfig)
     assert result["database"]["url"] == "postgres://x"

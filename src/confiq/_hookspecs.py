@@ -5,10 +5,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import cast
-from typing import overload
 
 import pluggy
 
+from confiq._schemaless import SchemalessConfig
 from confiq.adapter._dataclass import DataclassAdapter
 from confiq.adapter._kinds import is_pydantic_schema
 from confiq.adapter._kinds import is_stdlib_dataclass
@@ -21,7 +21,6 @@ from confiq.exceptions import SchemaError
 
 
 if TYPE_CHECKING:
-    from confiq._schemaless import SchemalessConfig
     from confiq._types import Plugins
     from confiq._types import T
 
@@ -36,19 +35,19 @@ class ConfiqSpec:
     @hookspec(firstresult=True)
     def confiq_get_schema_adapter(
         self,
-        schema: type[Any] | None,  # pyright: ignore[reportUnusedParameter]  # pluggy matches hookspec parameter names by exact signature
+        schema: type[Any],  # pyright: ignore[reportUnusedParameter]  # pluggy matches hookspec parameter names by exact signature
     ) -> SchemaAdapter[Any] | None:
         """Return a SchemaAdapter claiming *schema*, or None to decline (ADR 0030)."""
         ...
 
 
 class _BuiltinAdapters:
-    """Built-in adapter resolution with positive, mutually-exclusive detection (ADR 0030)."""
+    """Built-in adapter resolution with positive, mutually-exclusive detection (ADR 0030, 0062)."""
 
     @hookimpl
-    def confiq_get_schema_adapter(self, schema: type[Any] | None) -> SchemaAdapter[Any] | None:
+    def confiq_get_schema_adapter(self, schema: type[Any]) -> SchemaAdapter[Any] | None:
         """Claim a built-in schema kind, or return None for an unclaimed schema."""
-        if schema is None:
+        if schema is SchemalessConfig:
             return SchemalessAdapter()
         if is_pydantic_schema(schema):
             return PydanticAdapter(schema)
@@ -73,20 +72,11 @@ def make_plugin_manager(extra_plugins: Plugins = ()) -> pluggy.PluginManager:
     return manager
 
 
-@overload
-def resolve_schema_adapter(manager: pluggy.PluginManager, schema: type[T]) -> SchemaAdapter[T]: ...
-@overload
-def resolve_schema_adapter(manager: pluggy.PluginManager, schema: None) -> SchemaAdapter[SchemalessConfig]: ...
-@overload
 def resolve_schema_adapter(
     manager: pluggy.PluginManager,
-    schema: type[T] | None,
-) -> SchemaAdapter[T | SchemalessConfig]: ...
-def resolve_schema_adapter(
-    manager: pluggy.PluginManager,
-    schema: type[T] | None,
-) -> SchemaAdapter[T | SchemalessConfig]:
-    """Run the resolution hook, verifying a valid SchemaAdapter claims *schema* (ADR 0030)."""
+    schema: type[T],
+) -> SchemaAdapter[T]:
+    """Run the resolution hook, verifying a valid SchemaAdapter claims *schema* (ADR 0030, 0062)."""
     raw_adapter: object = cast("object", manager.hook.confiq_get_schema_adapter(schema=schema))
     if raw_adapter is None:
         raise SchemaError(f"no schema adapter claims schema type {schema!r}")
@@ -95,4 +85,4 @@ def resolve_schema_adapter(
             f"schema adapter plugin returned invalid object of type {type(raw_adapter).__name__} "
             + f"for schema {schema!r}; expected a SchemaAdapter.",
         )
-    return cast("SchemaAdapter[T | SchemalessConfig]", raw_adapter)
+    return cast("SchemaAdapter[T]", raw_adapter)

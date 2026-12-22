@@ -36,8 +36,8 @@ def test_load_with_multiple_sources_lets_highest_precedence_win() -> None:
     assert result.port == 2
 
 
-def test_load_with_none_schema_returns_schemaless_config_with_nested_subscript() -> None:
-    result = load(None, [MemorySource({"a": {"b": 5}})])
+def test_load_with_schemaless_config_returns_schemaless_config_with_nested_subscript() -> None:
+    result = load(SchemalessConfig, [MemorySource({"a": {"b": 5}})])
 
     assert isinstance(result, SchemalessConfig)
     assert result["a"]["b"] == 5

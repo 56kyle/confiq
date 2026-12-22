@@ -117,7 +117,7 @@ def test_resolve_async_with_sync_source_runs_inline_and_resolves() -> None:
 
 
 def test_resolve_async_gathers_sources_concurrently() -> None:
-    async def _drive() -> DbConfig | SchemalessConfig:
+    async def _drive() -> DbConfig:
         first_started = asyncio.Event()
         second_started = asyncio.Event()
         sources = [
@@ -229,4 +229,4 @@ def test_resolve_async_with_binding_source_binds_cli_arguments() -> None:
 )
 def test_resolve_async_rejects_invalid_sources_with_type_error(bad_sources: object) -> None:
     with pytest.raises(TypeError):
-        _ = asyncio.run(resolve_async(None, bad_sources))  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
+        _ = asyncio.run(resolve_async(SchemalessConfig, bad_sources))  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard

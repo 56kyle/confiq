@@ -133,7 +133,7 @@ See the [usage guide] for schemas, CLI sources, custom parsers, `LazyConfig`, an
 
 - [Design Specification][design specification] — full architecture, contracts, and non-goals
 - [Implementation Plan][implementation plan] — completed stages and remaining roadmap
-- [Architecture Decision Records][adrs] — rationale for design decisions (`0001`–`0061`)
+- [Architecture Decision Records][adrs] — rationale for design decisions (`0001`–`0062`)
 - [Usage Guide][usage guide] — practical overview of the public API
 
 ## Contributing

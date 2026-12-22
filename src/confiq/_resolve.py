@@ -24,6 +24,7 @@ from confiq._merge import merge_sources
 from confiq._paths import insert_mapping_path
 from confiq._paths import read_mapping_path
 from confiq._paths import validate_str_keyed_mapping
+from confiq._schemaless import SchemalessConfig
 from confiq.adapter._path_table import secret_paths
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
@@ -52,7 +53,6 @@ if TYPE_CHECKING:
     from confiq._merge import FetchedEntry
     from confiq._merge import ResolvedSnapshot
     from confiq._paths import LookupHit
-    from confiq._schemaless import SchemalessConfig
     from confiq._types import FieldAnnotations
     from confiq._types import Plugins
     from confiq._types import Provenance
@@ -82,48 +82,48 @@ class _ParserFailure:
 
 
 def resolve(
-    schema: type[T] | None,
+    schema: type[T],
     sources: Sequence[SyncCapable],
     *,
     profile: str | None = None,
     plugins: Plugins = (),
-) -> T | SchemalessConfig:
+) -> T:
     """Run the synchronous resolution pipeline and return the validated config (design.md §6.2)."""
     contributed: list[ContributedEntry] = _fetch_sync(sources, profile)
     return _resolve_from_fetched(schema, contributed, plugins).value
 
 
 async def resolve_async(
-    schema: type[T] | None,
+    schema: type[T],
     sources: Sequence[Source],
     *,
     profile: str | None = None,
     plugins: Plugins = (),
-) -> T | SchemalessConfig:
+) -> T:
     """Run the asynchronous resolution pipeline over the shared color-agnostic core (ADR 0035, 0047)."""
     contributed: list[ContributedEntry] = await _fetch_async(sources, profile)
     return _resolve_from_fetched(schema, contributed, plugins).value
 
 
 def resolve_with_explanation(
-    schema: type[T] | None,
+    schema: type[T],
     sources: Sequence[SyncCapable],
     *,
     profile: str | None = None,
     plugins: Plugins = (),
-) -> Explanation[T | SchemalessConfig]:
+) -> Explanation[T]:
     """Run the synchronous pipeline and project the retained snapshot into an Explanation (ADR 0056)."""
     contributed: list[ContributedEntry] = _fetch_sync(sources, profile)
     return build_explanation(_resolve_from_fetched(schema, contributed, plugins))
 
 
 async def resolve_with_explanation_async(
-    schema: type[T] | None,
+    schema: type[T],
     sources: Sequence[Source],
     *,
     profile: str | None = None,
     plugins: Plugins = (),
-) -> Explanation[T | SchemalessConfig]:
+) -> Explanation[T]:
     """Run the asynchronous pipeline and project the retained snapshot into an Explanation (ADR 0056)."""
     contributed: list[ContributedEntry] = await _fetch_async(sources, profile)
     return build_explanation(_resolve_from_fetched(schema, contributed, plugins))
@@ -180,21 +180,21 @@ def _validate_fetched_mapping(source_name: str, data: object) -> dict[str, Any]:
 
 
 def _resolve_from_fetched(
-    schema: type[T] | None,
+    schema: type[T],
     contributed: list[ContributedEntry],
     plugins: Plugins,
-) -> ResolutionOutcome[T | SchemalessConfig]:
+) -> ResolutionOutcome[T]:
     """Run the color-agnostic core: adapt, validate aliases, bind, merge, coerce, and validate (ADR 0035, 0049)."""
     manager: pluggy.PluginManager = make_plugin_manager(plugins)
-    adapter: SchemaAdapter[T | SchemalessConfig] = resolve_schema_adapter(manager, schema)
+    adapter: SchemaAdapter[T] = resolve_schema_adapter(manager, schema)
     metadata: FieldAnnotations = adapter.field_metadata()
     secrets: frozenset[str] = secret_paths(schema)
-    if schema is not None:
+    if schema is not SchemalessConfig:
         validate_source_aliases(contributed, metadata)
     bound: list[FetchedEntry] = bind_sources(contributed, metadata)
     snapshot: ResolvedSnapshot = merge_sources(bound)
     coerced: Mapping[str, Any] = _apply_parsers(snapshot.merged, metadata, snapshot.provenance, secrets)
-    value: T | SchemalessConfig = _validate(adapter, coerced, snapshot.provenance, secrets)
+    value: T = _validate(adapter, coerced, snapshot.provenance, secrets)
     return ResolutionOutcome(
         schema=schema,
         value=value,

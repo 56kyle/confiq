@@ -27,6 +27,7 @@ from confiq._merge import merge_sources
 from confiq._paths import validate_str_keyed_mapping
 from confiq._resolve import error_may_expose_secret
 from confiq._resolve import require_sync_sources
+from confiq._schemaless import SchemalessConfig
 from confiq._types import Plugins
 from confiq._types import T
 from confiq.adapter._kinds import is_typed_dict
@@ -148,8 +149,8 @@ class LazyConfig(Generic[T]):
         Refuses non-type schemas upfront with TypeError and schemaless or TypedDict schemas
         with SchemaError. For a prebuilt ResolutionSpec, call ``LazyConfig.from_spec(spec)``.
         """
-        validated_schema: type[T] = _require_attribute_schema(schema)
-        self._init_from_spec(ResolutionSpec(validated_schema, sources, profile, plugins), validated_schema)
+        _require_attribute_schema(schema)
+        self._init_from_spec(ResolutionSpec(schema, sources, profile, plugins))
 
     @classmethod
     def from_spec(cls, spec: ResolutionSpec[T]) -> LazyConfig[T]:
@@ -159,14 +160,13 @@ class LazyConfig(Generic[T]):
         specs upfront with SchemaError.
         """
         require_resolution_spec(spec, caller="LazyConfig.from_spec()")
-        validated_schema: type[T] = _require_attribute_schema(spec.schema)
+        _require_attribute_schema(spec.schema)
         instance: LazyConfig[T] = cls.__new__(cls)
-        instance._init_from_spec(spec, validated_schema)
+        instance._init_from_spec(spec)
         return instance
 
-    def _init_from_spec(self, spec: ResolutionSpec[T], schema: type[T]) -> None:
+    def _init_from_spec(self, spec: ResolutionSpec[T]) -> None:
         """Initialize handle state identically for both __init__ and from_spec."""
-        self._schema: type[T] = schema
         self._spec: ResolutionSpec[T] = spec
         self._state: _BoundState[T] | None = None
         self._proxy: _LazyProxy[T] = _LazyProxy(self._resolve_active_target, self._peek_base)
@@ -198,14 +198,14 @@ class LazyConfig(Generic[T]):
         runs before state assignment, so a failed bind leaves prior state intact.
         """
         require_resolution_spec(spec, caller="LazyConfig.bind_spec()")
-        schema: type[T] = _require_matching_schema(spec.schema, self._schema)
+        _require_matching_schema(spec.schema, self._spec.schema)
         _ = require_sync_sources(
             spec.sources,
             alternative="bind_value(await spec.load_async())",
             action="bound",
         )
         base: T = spec.load()
-        self._state = _build_bound_state(base, schema, spec.plugins)
+        self._state = _build_bound_state(base, self._spec.schema, spec.plugins)
 
     def bind_value(self, value: T) -> None:
         """Bind the handle directly to an already-constructed config *value* with no I/O (ADR 0059).
@@ -213,11 +213,12 @@ class LazyConfig(Generic[T]):
         Uses the configured schema and plugins so context.override() overlays continue to
         merge, validate, and redact secrets identically to a loaded base.
         """
-        if not isinstance(value, self._schema):
+        schema: type[T] = self._spec.schema
+        if not isinstance(value, schema):
             raise TypeError(
-                f"LazyConfig expected a {self._schema.__name__} instance, got {type(value).__name__}.",
+                f"LazyConfig expected a {schema.__name__} instance, got {type(value).__name__}.",
             )
-        self._state = _build_bound_state(value, self._schema, self._spec.plugins)
+        self._state = _build_bound_state(value, schema, self._spec.plugins)
 
     @contextmanager
     def bound_to(self, target: T | ResolutionSpec[T]) -> Generator[None, None, None]:
@@ -254,24 +255,20 @@ class LazyConfig(Generic[T]):
         return None if self._state is None else self._state.base
 
 
-def _require_attribute_schema(schema: type[T] | None) -> type[T]:
+def _require_attribute_schema(schema: type[object]) -> None:
     """Refuse schemaless, non-type, and TypedDict schemas on LazyConfig, whose proxy forwards attribute access."""
-    if schema is None:
-        raise SchemaError(_UNSUPPORTED_SCHEMA_MESSAGE)
     require_schema_type(schema, caller="LazyConfig")
-    if is_typed_dict(schema):
+    if schema is SchemalessConfig or is_typed_dict(schema):
         raise SchemaError(_UNSUPPORTED_SCHEMA_MESSAGE)
-    return schema
 
 
-def _require_matching_schema(spec_schema: type[T] | None, expected: type[T]) -> type[T]:
+def _require_matching_schema(spec_schema: type[object], expected: type[object]) -> None:
     """Verify *spec_schema* is supported and matches the LazyConfig handle's configured schema."""
-    validated: type[T] = _require_attribute_schema(spec_schema)
-    if validated is not expected:
+    _require_attribute_schema(spec_schema)
+    if spec_schema is not expected:
         raise SchemaError(
-            f"LazyConfig expected a ResolutionSpec for {expected.__name__}, got {validated.__name__}.",
+            f"LazyConfig expected a ResolutionSpec for {expected.__name__}, got {spec_schema.__name__}.",
         )
-    return validated
 
 
 def _build_bound_state(base: T, schema: type[T], plugins: Plugins) -> _BoundState[T]:

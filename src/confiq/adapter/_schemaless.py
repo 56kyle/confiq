@@ -1,4 +1,4 @@
-"""Schemaless adapter selected when schema is None."""
+"""Schemaless adapter selected for SchemalessConfig (ADR 0062)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 class SchemalessAdapter(SchemaAdapter[SchemalessConfig]):
-    """SchemaAdapter for untyped resolution when schema=None (design.md §7.4)."""
+    """SchemaAdapter for untyped resolution with SchemalessConfig (design.md §7.4, ADR 0062)."""
 
     @override
     def field_metadata(self) -> FieldAnnotations:

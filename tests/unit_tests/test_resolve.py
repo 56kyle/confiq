@@ -10,6 +10,7 @@ import pytest
 
 from confiq import ArgparseSource
 from confiq import MemorySource
+from confiq import SchemalessConfig
 from confiq._field import ConfigField
 from confiq._resolve import _apply_parsers
 from confiq._resolve import _filter_by_profile
@@ -228,9 +229,9 @@ class _BrokenAsyncSource:
 )
 def test_resolve_rejects_broken_sync_and_async_source_payloads_with_source_error(payload: object) -> None:
     with pytest.raises(SourceError) as sync_exc:
-        _ = resolve(None, [_BrokenSyncSource(payload)])
+        _ = resolve(SchemalessConfig, [_BrokenSyncSource(payload)])
     assert sync_exc.value.source_name == "broken:sync"
 
     with pytest.raises(SourceError) as async_exc:
-        _ = asyncio.run(resolve_async(None, [_BrokenAsyncSource(payload)]))
+        _ = asyncio.run(resolve_async(SchemalessConfig, [_BrokenAsyncSource(payload)]))
     assert async_exc.value.source_name == "broken:async"

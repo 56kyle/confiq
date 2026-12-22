@@ -24,6 +24,7 @@ from typing_extensions import TypedDict
 from confiq import ConfigHandle
 from confiq import MutableMemorySource
 from confiq import ResolutionSpec
+from confiq import SchemalessConfig
 from confiq._handle import _ASYNC_SUBSCRIBER_MESSAGE
 from confiq._locks import _REENTRY_MESSAGE
 from confiq.exceptions import ConfiqError
@@ -181,7 +182,7 @@ def test_reload_refuses_when_a_live_async_subscriber_is_registered() -> None:
 
 @pytest.mark.parametrize(
     "schema",
-    [MutablePort, MutablePortDataclass, MutablePortPydanticDataclass, PortTypedDict, None],
+    [MutablePort, MutablePortDataclass, MutablePortPydanticDataclass, PortTypedDict, SchemalessConfig],
     ids=[
         "non-frozen-model",
         "non-frozen-dataclass",
@@ -190,13 +191,9 @@ def test_reload_refuses_when_a_live_async_subscriber_is_registered() -> None:
         "schemaless",
     ],
 )
-def test_construction_refuses_a_non_frozen_schema(schema: type[Any] | None) -> None:
-    sources = [MutableMemorySource({"port": 1})]
-    spec: ResolutionSpec[Any] = (
-        ResolutionSpec.schemaless(sources) if schema is None else ResolutionSpec(schema, sources)
-    )
+def test_construction_refuses_a_non_frozen_schema(schema: type[Any]) -> None:
     with pytest.raises(SchemaError):
-        ConfigHandle(spec)
+        ConfigHandle(ResolutionSpec(schema, [MutableMemorySource({"port": 1})]))
 
 
 def test_construction_accepts_a_frozen_model() -> None:

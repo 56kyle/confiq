@@ -69,14 +69,14 @@ def is_secret_value(value: object) -> bool:
     return isinstance(value, _SECRET_TYPES)
 
 
-def secret_paths(schema: type[object] | None) -> frozenset[str]:
+def secret_paths(schema: type[object]) -> frozenset[str]:
     """Return dotted paths whose field annotations use a Pydantic Secret type (ADR 0055).
 
     Detects SecretStr, SecretBytes, and Secret[T], including inside Optional, Union,
     Annotated, Required, and NotRequired wrappers. Returns an empty set for schemaless
     or non-built-in plugin schemas.
     """
-    if schema is None or not is_supported_nested_kind(schema):
+    if not is_supported_nested_kind(schema):
         return frozenset()
     return frozenset(field.path for field in _iter_schema_fields(schema) if _is_secret_type(field.field_type))
 

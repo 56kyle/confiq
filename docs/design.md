@@ -151,7 +151,7 @@ each step away trades one named guarantee for one named convenience, visibly.
 
 ### 4.1 Accepted schema types
 
-`BaseModel`, pydantic dataclass, stdlib dataclass, `TypedDict`, and schemaless (`schema=None`).
+`BaseModel`, pydantic dataclass, stdlib dataclass, `TypedDict`, and schemaless (`SchemalessConfig`).
 No `confiq` base class is required. An existing dataclass or `TypedDict` is accepted without
 rewriting it as a pydantic model.
 
@@ -242,7 +242,7 @@ universal path. pydantic is therefore a genuine, mandatory core dependency.
 The default is fully typed with no `Any` on reads. The typed-open middle ground — a typed
 core plus a permissive extra section — is available via `ConfigDict(extra="allow")` on
 pydantic schemas (extras land in `__pydantic_extra__`) and via an explicit
-`extra: dict[str, Any]` field on dataclasses and `TypedDict`s. Schemaless mode (§7.3) is the
+`extra: dict[str, Any]` field on dataclasses and `TypedDict`s. Schemaless mode (§7.4) is the
 full opt-out.
 
 ---
@@ -346,7 +346,7 @@ path to the external var name that fills it — `aliases={"database.url": "DATAB
 This is the source-side home for externally-fixed var names (`DATABASE_URL`, `PORT`) that do not
 fit an app's prefix; a field never declares its own var name (ADR 0048). Alias _targets_ are
 validated against the schema path table when a schema is present (§6.2 step 4), so a typo fails
-loudly; in schemaless mode (`schema=None`), there is no path table so target validation is skipped.
+loudly; in schemaless mode (`SchemalessConfig`), there is no path table so target validation is skipped.
 (Structured sources — `FileSource`, `MemorySource` — already speak config paths and take no aliases.)
 
 ### 5.5 `required`: source presence
@@ -406,7 +406,7 @@ specification. Higher-index sources win on collision.
 
 ### 6.2 The resolver algorithm
 
-Given a `ResolutionSpec` (schema — possibly `None` — sources, profile, plugins):
+Given a `ResolutionSpec` (`schema`, `sources`, `profile`, `plugins`):
 
 1. **Profile filter.** If `profile` is given, drop any source whose `profile` is set and
    does not equal it.
@@ -419,15 +419,15 @@ Given a `ResolutionSpec` (schema — possibly `None` — sources, profile, plugi
    surfaces _raw parameter names + binding markers_ via `raw_bindings()` — its config paths
    depend on the schema, so no data is produced here (ADR 0027, 0032).
 3. **Adapter.** Resolve the `SchemaAdapter` for the schema type via the pluggy hook
-   (`schema=None` selects the schemaless adapter). This moves ahead of merge because the
+   (`SchemalessConfig` selects `SchemalessAdapter`, ADR 0062). This moves ahead of merge because the
    next step needs the path table, and the adapter depends only on `schema` + `plugins`
    (ADR 0049).
 4. **Bind.** Read `field_metadata` (the path table). Rewrite each binding source's raw names
    into config-path shape: an explicit `ConfigBind` marker wins; otherwise the name↔path
    convention (§10.2) binds against the leaf paths (ambiguity → `SchemaError`, no match →
    non-participating). Validate any source-side `aliases` _targets_ against the path table
-   here too when a schema is present (a bad target → `SchemaError`; skipped when `schema=None`
-   so schemaless debugging accepts production sources). A bound entry becomes config-path-shaped
+   here too when a typed schema is present (a bad target → `SchemaError`; skipped for
+   `SchemalessConfig` so schemaless debugging accepts production sources). A bound entry becomes config-path-shaped
    like any other before merge, so its leaves collide correctly and provenance names the
    binding source (ADR 0049, 0027, 0048, 0058).
 5. **Merge.** Deep-merge the resulting entries low → high: later wins, uniformly. Lists
@@ -491,14 +491,12 @@ Everything that determines a load — the schema, the ordered sources, the selec
 and any plugins — is bundled into one immutable value:
 
 ```python
-@dataclass(frozen=True, init=False)
+@dataclass(frozen=True)
 class ResolutionSpec(Generic[T]):
-    schema: type[T] | None                       # None only via ResolutionSpec.schemaless()
+    schema: type[T]                              # SchemalessConfig for schemaless resolution (ADR 0062)
     sources: Sequence[Source]
     profile: str | None = None
     plugins: Plugins = ()                        # custom sources / adapters / transforms
-    def __init__(self, schema: type[T], sources: Sequence[Source],
-                 profile: str | None = None, plugins: Plugins = ()) -> None: ...
     def with_sources(self, *extra_sources: Source) -> ResolutionSpec[T]: ...  # append sources at highest precedence (ADR 0059)
     def with_overrides(self, overrides: Mapping[str, Any]) -> ResolutionSpec[T]: ...  # append a highest-precedence MemorySource of overrides (ADR 0060)
     def load(self) -> T: ...                     # sync resolution (ADR 0061)
@@ -506,17 +504,16 @@ class ResolutionSpec(Generic[T]):
     def explain(self) -> Explanation[T]: ...     # sync resolution with provenance (ADR 0056, 0061)
     async def explain_async(self) -> Explanation[T]: ...  # async resolution with provenance (ADR 0056, 0061)
 
-    @classmethod
-    def schemaless(cls, sources: Sequence[Source], *,
+    @staticmethod
+    def schemaless(sources: Sequence[Source], *,
                    profile: str | None = None,
                    plugins: Plugins = ()) -> ResolutionSpec[SchemalessConfig]: ...
 ```
 
-`ResolutionSpec.__init__` requires a non-`None` schema type and rejects `None` with a `TypeError`
-pointing to `ResolutionSpec.schemaless()`. This enforces the invariant that `schema is None` only
-occurs on `ResolutionSpec[SchemalessConfig]`. Compose derived specs with `with_sources()` and
-`with_overrides()` rather than `dataclasses.replace()` (which calls `__init__` and therefore rejects
-schemaless specs).
+`ResolutionSpec` is a standard frozen dataclass whose `schema` is always a `type[T]` (passing
+`None` raises `TypeError` pointing to `SchemalessConfig` and `ResolutionSpec.schemaless()`, ADR
+0062). Both `ResolutionSpec(SchemalessConfig, sources)` and `ResolutionSpec.schemaless(sources)`
+produce a `ResolutionSpec[SchemalessConfig]`, and `dataclasses.replace()` works on every spec.
 
 `spec.load()` / `spec.load_async()`, `load()` (§7.2), `LazyConfig.from_spec(spec)` (§8.4), and
 `ConfigHandle(spec)` (§8.2) all run through `ResolutionSpec`, so they cannot drift: a handle is
@@ -527,19 +524,17 @@ handle's reloads for free, because the spec persists.
 ### 7.2 `load` (synchronous)
 
 ```python
-@overload
 def load(schema: type[T], sources: Sequence[SyncCapable], *,   # SyncCapable = SyncSource | BindingSource
          profile: str | None = None, plugins: Plugins = ()) -> T: ...
-@overload
-def load(schema: None, sources: Sequence[SyncCapable], *,      # schema=None → SchemalessConfig
-         profile: str | None = None, plugins: Plugins = ()) -> SchemalessConfig: ...
 ```
 
 The sync convenience entry points accept `Sequence[SyncCapable]` (`SyncSource | BindingSource`)
 rather than `Sequence[SyncSource]`, so the eager-snapshot CLI sources (which are `BindingSource`s,
 not `SyncSource`s) type-check into `load()` while an `AsyncSource` stays a static type error.
-For prebuilt or composed specs, call `spec.load()`, `spec.with_overrides(overrides).load()`, or
-`ResolutionSpec.schemaless(sources, ...).load()` (ADR 0060, 0061).
+Pass `SchemalessConfig` for untyped resolution (`load(SchemalessConfig, sources)`), or call
+`spec.load()`, `spec.with_overrides(overrides).load()`, or
+`ResolutionSpec.schemaless(sources, ...).load()` for prebuilt or composed specs (ADR 0060, 0061,
+0062).
 
 `load()` builds a `ResolutionSpec` internally; both `load(schema, sources, ...)` and `spec.load()`
 run the same resolver (§6.2). Sync loading accepts only synchronous sources. Handed an
@@ -550,39 +545,32 @@ event-loop and `ContextVar`-propagation hazards.
 ### 7.3 `load_async`
 
 ```python
-@overload
 async def load_async(schema: type[T], sources: Sequence[Source], *,
                      profile: str | None = None, plugins: Plugins = ()) -> T: ...
-@overload
-async def load_async(schema: None, sources: Sequence[Source], *,
-                     profile: str | None = None, plugins: Plugins = ()) -> SchemalessConfig: ...
 ```
 
 Drives `AsyncSource`s natively (gathered on the running loop) and sync sources inline. For a
-prebuilt spec, call `await spec.load_async()` (ADR 0061).
+prebuilt spec, call `await spec.load_async()` (ADR 0061, 0062).
 
 ### 7.4 Schemaless
 
-`ResolutionSpec.schemaless(sources).load()` (or `load(None, sources)`) returns a `SchemalessConfig` — a
-read-only `Mapping` supporting `config["a"]["b"]` subscript access. No types, no validation,
-no nesting guarantees beyond the merged structure.
+`load(SchemalessConfig, sources)` (or `ResolutionSpec.schemaless(sources).load()`) returns a
+`SchemalessConfig` — a read-only `Mapping` supporting `config["a"]["b"]` subscript access (ADR
+0062). No types, no validation, no nesting guarantees beyond the merged structure.
 
 ### 7.5 `explain` and `explain_async`
 
 Success-path resolution observability mirrors `load()` and `load_async()` (convenience functions
-plus `spec.explain()` / `await spec.explain_async()`, including `schema=None` schemaless), running
-as thin shells over the same color-agnostic `_resolve_from_fetched` seam (ADR 0043, 0056, 0061):
+plus `spec.explain()` / `await spec.explain_async()`, including `SchemalessConfig`), running
+as thin shells over the same color-agnostic `_resolve_from_fetched` seam (ADR 0043, 0056, 0061,
+0062):
 
 ```python
-@overload
 def explain(schema: type[T], sources: Sequence[SyncCapable], *,
             profile: str | None = None, plugins: Plugins = ()) -> Explanation[T]: ...
-@overload
-def explain(schema: None, sources: Sequence[SyncCapable], *,
-            profile: str | None = None, plugins: Plugins = ()) -> Explanation[SchemalessConfig]: ...
 ```
 
-`explain_async()` carries the matching overloads accepting `Sequence[Source]`.
+`explain_async()` carries the matching signature accepting `Sequence[Source]`.
 
 Both return a frozen `Explanation[T]` holding the validated `value: T` alongside sorted
 `entries: tuple[FieldOrigin, ...]` — one per resolved leaf, recording its `path`, masked
@@ -590,8 +578,8 @@ Both return a frozen `Explanation[T]` holding the validated `value: T` alongside
 sources in cascade order, and `is_secret`. Any field annotated with a Pydantic `Secret*` type is
 automatically masked (`"**********"`) in `FieldOrigin.value` and `str(explanation)` (ADR 0055,
 0056). Validation matches `load()` (invalid config raises `ConfigValidationError` /
-`MissingConfigError` with provenance; `explain(None, sources)` provides the untyped debugging
-view).
+`MissingConfigError` with provenance; `explain(SchemalessConfig, sources)` provides the untyped
+debugging view).
 
 ---
 
@@ -739,8 +727,8 @@ host = config.database.host                 # type-checked at use sites; CLI-awa
 ```
 
 `LazyConfig` accepts `(schema, sources, *, profile, plugins)` directly (no `build_spec` wrapper
-function required) or `LazyConfig.from_spec(spec)` for a prebuilt spec, and refuses `schema=None`
-and `TypedDict` upfront with `SchemaError` (ADR 0059, 0061). Because it is generic in `T`, `value` — and the re-exported `config`
+function required) or `LazyConfig.from_spec(spec)` for a prebuilt spec, and refuses `SchemalessConfig`
+and `TypedDict` upfront with `SchemaError` (ADR 0059, 0061, 0062). Because it is generic in `T`, `value` — and the re-exported `config`
 — is typed as the schema with no manual `cast`. `config_handle.value` returns the same stable proxy
 on every call; you grab it once, import it everywhere, and binding/override changes happen inside it.
 
@@ -1120,8 +1108,9 @@ declined — ADR 0034). All four items are now **resolved** and kept here as a r
 2. **Schemaless mode: keep or remove. — RESOLVED: kept (ADR 0038).** An empty `BaseModel`
    with `extra="allow"` is a different product (it still requires a pydantic model), and
    ADR 0037 already leans on schemaless as a reliable untyped debugging view; the untyped
-   merged-config capability is inherent to the config problem. The `SchemalessAdapter` is
-   trivial and the `T | SchemalessConfig` union stays hidden behind the `load()` overloads.
+   merged-config capability is inherent to the config problem. ADR 0062 later retired the
+   `schema=None` sentinel in favor of passing `SchemalessConfig` directly, eliminating the
+   internal `T | SchemalessConfig` union and all `@overload`s.
 3. **Async source support: a problem-boundary question.** (Reframed by ADR 0035 — the
    prior cost framing is retired; maintenance burden is not an admissible factor.)
    Decided per capability:

@@ -10,6 +10,7 @@ import pytest
 import typing_extensions
 from pydantic import BaseModel
 
+from confiq import SchemalessConfig
 from confiq._hookspecs import hookimpl
 from confiq._hookspecs import make_plugin_manager
 from confiq._hookspecs import resolve_schema_adapter
@@ -47,11 +48,11 @@ class BareClass:
         pytest.param(PydanticSchema, PydanticAdapter, id="pydantic"),
         pytest.param(DataclassSchema, DataclassAdapter, id="stdlib dataclass"),
         pytest.param(TypedDictSchema, TypedDictAdapter, id="TypedDict"),
-        pytest.param(None, SchemalessAdapter, id="schemaless"),
+        pytest.param(SchemalessConfig, SchemalessAdapter, id="schemaless"),
     ],
 )
 def test_resolve_schema_adapter_selects_built_in(
-    schema: type[object] | None,
+    schema: type[object],
     expected_adapter: type[SchemaAdapter[Any]],
 ) -> None:
     adapter = resolve_schema_adapter(make_plugin_manager(), schema)
@@ -67,7 +68,7 @@ def test_resolve_schema_adapter_with_unclaimed_schema_raises_plain_schema_error(
 
 class _OverridingPlugin:
     @hookimpl
-    def confiq_get_schema_adapter(self, schema: type[Any] | None) -> SchemaAdapter[Any] | None:
+    def confiq_get_schema_adapter(self, schema: type[Any]) -> SchemaAdapter[Any] | None:
         if schema is PydanticSchema:
             return SchemalessAdapter()
         return None
@@ -83,7 +84,7 @@ def test_resolve_schema_adapter_with_user_plugin_overrides_built_in() -> None:
 
 class _BrokenPlugin:
     @hookimpl
-    def confiq_get_schema_adapter(self, schema: type[Any] | None) -> object:
+    def confiq_get_schema_adapter(self, schema: type[Any]) -> object:
         _ = schema
         return "not-an-adapter"
 

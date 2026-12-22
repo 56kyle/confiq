@@ -13,6 +13,7 @@ from confiq._imports import import_optional
 from confiq._load import require_resolution_spec
 from confiq._locks import ReentrancyGuard
 from confiq._resolve import require_sync_sources
+from confiq._schemaless import SchemalessConfig
 from confiq._types import T
 from confiq.adapter._kinds import is_base_model
 from confiq.adapter._path_table import iter_nested_schemas
@@ -168,14 +169,15 @@ class ConfigHandle(Generic[T]):
         return list(self._async_signal.receivers_for(self))
 
 
-def _require_frozen_schema(schema: type[object] | None) -> None:
-    """Refuse a schema whose root or any nested schema struct is mutable (ADR 0051, 0057).
+def _require_frozen_schema(schema: type[object]) -> None:
+    """Refuse a schema whose root or any nested schema struct is mutable (ADR 0051, 0057, 0062).
 
     Validates the root schema and every reachable nested BaseModel, pydantic or stdlib
-    dataclass, and TypedDict (refusing nested TypedDicts). Ordinary collection fields
-    (list, dict, set) remain allowed per Python's shallow-container boundary.
+    dataclass, and TypedDict (refusing schemaless and TypedDicts). Ordinary
+    collection fields (list, dict, set) remain allowed per Python's shallow-container
+    boundary.
     """
-    if schema is None:
+    if schema is SchemalessConfig:
         raise SchemaError(
             "ConfigHandle requires a frozen schema; a schemaless config has no immutable snapshot. "
             + "Use a frozen pydantic model (model_config = ConfigDict(frozen=True)) or a frozen dataclass.",

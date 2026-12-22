@@ -8,8 +8,10 @@ resolver behaviour is pinned in the integration suite.
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import FrozenInstanceError
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -27,11 +29,15 @@ from tests.helpers import AsyncMemorySource
 from tests.helpers import SinglePort
 
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+
 def test_resolution_spec_is_frozen() -> None:
     spec = ResolutionSpec(SinglePort, (MemorySource({"port": 1}),))
 
     with pytest.raises(FrozenInstanceError):
-        spec.schema = None  # pyright: ignore[reportAttributeAccessIssue]  # asserting the frozen guard fires
+        spec.schema = SchemalessConfig  # pyright: ignore[reportAttributeAccessIssue]  # asserting the frozen guard fires
 
 
 def test_resolution_spec_coerces_sources_to_tuple() -> None:
@@ -66,10 +72,19 @@ def test_resolution_spec_coerces_plugins_to_tuple_without_aliasing() -> None:
     assert len(spec.plugins) == 1
 
 
-def test_resolution_spec_schemaless_leaves_schema_none() -> None:
+def test_resolution_spec_schemaless_sets_schema_to_schemaless_config() -> None:
     spec = ResolutionSpec.schemaless([MemorySource({"port": 1})])
 
-    assert spec.schema is None
+    assert spec.schema is SchemalessConfig
+
+
+def test_resolution_spec_direct_schemaless_config_matches_schemaless_factory() -> None:
+    sources = [MemorySource({"a": {"b": 5}})]
+    direct: ResolutionSpec[SchemalessConfig] = ResolutionSpec(SchemalessConfig, sources)
+
+    assert direct == ResolutionSpec.schemaless(sources)
+    assert direct.load()["a"]["b"] == 5
+    assert direct.explain().value["a"]["b"] == 5
 
 
 def test_resolution_spec_schemaless_coerces_sources_to_tuple() -> None:
@@ -87,8 +102,38 @@ def test_resolution_spec_schemaless_carries_profile_and_plugins() -> None:
 
 
 def test_resolution_spec_rejects_none_schema_pointing_to_schemaless() -> None:
-    with pytest.raises(TypeError, match=r"ResolutionSpec\(\).*ResolutionSpec\.schemaless\(\)"):
-        _ = ResolutionSpec(None, [MemorySource({"port": 1})])  # pyright: ignore[reportArgumentType]  # exercising Option A runtime guard
+    with pytest.raises(TypeError, match=r"ResolutionSpec\(\).*SchemalessConfig.*ResolutionSpec\.schemaless\(\)"):
+        _ = ResolutionSpec(None, [MemorySource({"port": 1})])  # pyright: ignore[reportArgumentType]  # exercising runtime guard
+
+
+@pytest.mark.parametrize(
+    ("entry_name", "invoke"),
+    [
+        pytest.param("load()", lambda: load(None, [MemorySource({"port": 1})]), id="load"),  # pyright: ignore[reportArgumentType]  # exercising runtime guard
+        pytest.param("load_async()", lambda: asyncio.run(load_async(None, [MemorySource({"port": 1})])), id="load_async"),  # pyright: ignore[reportArgumentType]  # exercising runtime guard
+        pytest.param("explain()", lambda: explain(None, [MemorySource({"port": 1})]), id="explain"),  # pyright: ignore[reportArgumentType]  # exercising runtime guard
+        pytest.param("explain_async()", lambda: asyncio.run(explain_async(None, [MemorySource({"port": 1})])), id="explain_async"),  # pyright: ignore[reportArgumentType]  # exercising runtime guard
+    ],
+)
+def test_convenience_entry_points_reject_none_schema_naming_caller(
+    entry_name: str,
+    invoke: Callable[[], object],
+) -> None:
+    with pytest.raises(TypeError, match=rf"{re.escape(entry_name)}.*SchemalessConfig"):
+        _ = invoke()
+
+
+@pytest.mark.parametrize(
+    "bad_plugins",
+    [
+        pytest.param("plugin", id="bare-str"),
+        pytest.param(b"plugin", id="bare-bytes"),
+        pytest.param(object(), id="non-iterable"),
+    ],
+)
+def test_resolution_spec_rejects_invalid_plugins_with_type_error(bad_plugins: object) -> None:
+    with pytest.raises(TypeError, match=r"ResolutionSpec\(\) expected a sequence of plugins"):
+        _ = ResolutionSpec(SinglePort, [MemorySource({"port": 1})], plugins=bad_plugins)  # pyright: ignore[reportArgumentType]  # exercising runtime plugins guard
 
 
 def test_resolution_spec_rejects_non_type_schema() -> None:
@@ -117,17 +162,19 @@ def test_resolution_spec_schemaless_with_sources_and_with_overrides_preserve_sch
     extended = base.with_sources(MemorySource({"host": "db"}))
     overridden = extended.with_overrides({"port": 2})
 
-    assert extended.schema is None
-    assert overridden.schema is None
+    assert extended.schema is SchemalessConfig
+    assert overridden.schema is SchemalessConfig
     assert overridden.load()["port"] == 2
     assert overridden.load()["host"] == "db"
 
 
-def test_dataclasses_replace_on_schemaless_spec_raises_type_error_pointing_to_schemaless() -> None:
+def test_dataclasses_replace_works_on_schemaless_spec() -> None:
     spec = ResolutionSpec.schemaless([MemorySource({"port": 1})])
 
-    with pytest.raises(TypeError, match=r"ResolutionSpec\.schemaless\(\)"):
-        _ = replace(spec, profile="prod")
+    replaced = replace(spec, profile="prod")
+
+    assert replaced.schema is SchemalessConfig
+    assert replaced.profile == "prod"
 
 
 def test_resolution_spec_with_overrides_returns_a_new_spec_leaving_original_unchanged() -> None:

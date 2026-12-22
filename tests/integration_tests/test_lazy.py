@@ -27,6 +27,7 @@ from confiq import FileSource
 from confiq import LazyConfig
 from confiq import MemorySource
 from confiq import ResolutionSpec
+from confiq import SchemalessConfig
 from confiq import hookimpl
 from confiq._lazy import _NOT_BOUND_MESSAGE
 from confiq._lazy import _UNSUPPORTED_SCHEMA_MESSAGE
@@ -114,11 +115,21 @@ def test_from_spec_refuses_pydantic_model_class_and_non_spec_inputs() -> None:
         _ = LazyConfig.from_spec("not-a-spec")  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
 
 
-def test_constructor_refuses_non_type_schema_upfront() -> None:
-    spec = ResolutionSpec(AppConfig, [MemorySource(_BASE_DATA)])
+def test_constructor_refuses_schemaless_config_upfront() -> None:
+    with pytest.raises(SchemaError, match=re.escape(_UNSUPPORTED_SCHEMA_MESSAGE)):
+        LazyConfig(SchemalessConfig, [MemorySource(_BASE_DATA)])
 
-    with pytest.raises(TypeError, match="LazyConfig expected a schema type, got ResolutionSpec"):
-        LazyConfig(spec, [MemorySource(_BASE_DATA)])  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
+
+@pytest.mark.parametrize(
+    ("bad_schema", "expected_type_name"),
+    [
+        pytest.param(ResolutionSpec(AppConfig, [MemorySource(_BASE_DATA)]), "ResolutionSpec", id="spec-instance"),
+        pytest.param(None, "NoneType", id="none"),
+    ],
+)
+def test_constructor_refuses_non_type_schema_upfront(bad_schema: object, expected_type_name: str) -> None:
+    with pytest.raises(TypeError, match=f"LazyConfig expected a schema type, got {expected_type_name}"):
+        LazyConfig(bad_schema, [MemorySource(_BASE_DATA)])  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
 
 
 def test_constructor_refuses_typed_dict_schema_upfront() -> None:
@@ -131,7 +142,7 @@ def test_from_spec_preserves_profile_and_plugins() -> None:
 
     class _SpyPlugin:
         @hookimpl
-        def confiq_get_schema_adapter(self, schema: type[Any] | None) -> None:
+        def confiq_get_schema_adapter(self, schema: type[Any]) -> None:
             seen_schemas.append(schema)
 
     spec = ResolutionSpec(
@@ -555,7 +566,7 @@ class _CustomSchemaAdapter:
 
 class _CustomSchemaPlugin:
     @hookimpl
-    def confiq_get_schema_adapter(self, schema: type[Any] | None) -> _CustomSchemaAdapter | None:
+    def confiq_get_schema_adapter(self, schema: type[Any]) -> _CustomSchemaAdapter | None:
         if schema is _CustomNonPydanticSchema:
             return _CustomSchemaAdapter()
         return None

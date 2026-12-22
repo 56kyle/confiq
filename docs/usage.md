@@ -11,7 +11,7 @@ For the full specification, see [design.md](design.md). For the generated API re
 - **Pydantic `BaseModel`** (or Pydantic `@dataclass`) — full validation, defaults, and automatic masking for `SecretStr`, `SecretBytes`, and `Secret[T]`.
 - **Stdlib `@dataclass`** — validated via Pydantic `TypeAdapter`.
 - **`TypedDict`** — validated via Pydantic `TypeAdapter` (use `typing_extensions.TypedDict` on Python < 3.12).
-- **Schemaless (`schema=None`)** — returns a read-only `SchemalessConfig` mapping with nested subscript access.
+- **Schemaless (`SchemalessConfig`)** — returns a read-only `SchemalessConfig` mapping with nested subscript access (or construct specs with `ResolutionSpec.schemaless(...)`).
 
 ## Sources and Precedence
 
