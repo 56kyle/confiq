@@ -34,7 +34,9 @@ from confiq._lazy import _UnboundConfigError
 from confiq.context import async_override
 from confiq.context import override
 from confiq.exceptions import ConfigValidationError
+from confiq.exceptions import ConfiqError
 from confiq.exceptions import SchemaError
+from tests.helpers import AsyncMemorySource
 from tests.helpers import DbConfig
 
 
@@ -73,10 +75,10 @@ def test_value_returns_a_stable_proxy_that_does_not_raise_before_bind() -> None:
     assert first is second
 
 
-def test_constructor_accepts_resolution_spec_directly() -> None:
+def test_from_spec_accepts_resolution_spec_positionally_and_by_keyword() -> None:
     spec = ResolutionSpec(AppConfig, [MemorySource(_BASE_DATA)])
-    positional: LazyConfig[AppConfig] = LazyConfig(spec)
-    keyword: LazyConfig[AppConfig] = LazyConfig(spec=spec)
+    positional: LazyConfig[AppConfig] = LazyConfig.from_spec(spec)
+    keyword: LazyConfig[AppConfig] = LazyConfig.from_spec(spec=spec)
 
     positional.bind()
     keyword.bind()
@@ -87,15 +89,36 @@ def test_constructor_accepts_resolution_spec_directly() -> None:
     assert keyword.value.name == "base-name"
 
 
-def test_constructor_refuses_schemaless_spec_upfront() -> None:
+def test_from_spec_refuses_schemaless_spec_upfront() -> None:
     spec = ResolutionSpec.schemaless([MemorySource(_BASE_DATA)])
 
     with pytest.raises(SchemaError, match=re.escape(_UNSUPPORTED_SCHEMA_MESSAGE)):
-        LazyConfig(spec)
+        _ = LazyConfig.from_spec(spec)
 
 
 class _TypedDictConfig(TypedDict):
     name: str
+
+
+def test_from_spec_refuses_typed_dict_spec_upfront() -> None:
+    spec = ResolutionSpec(_TypedDictConfig, [MemorySource({"name": "x"})])
+
+    with pytest.raises(SchemaError, match=re.escape(_UNSUPPORTED_SCHEMA_MESSAGE)):
+        _ = LazyConfig.from_spec(spec)
+
+
+def test_from_spec_refuses_pydantic_model_class_and_non_spec_inputs() -> None:
+    with pytest.raises(TypeError, match=r"LazyConfig\.from_spec\(\) expected a ResolutionSpec, got class AppConfig"):
+        _ = LazyConfig.from_spec(AppConfig)  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
+    with pytest.raises(TypeError, match=r"LazyConfig\.from_spec\(\) expected a ResolutionSpec, got str"):
+        _ = LazyConfig.from_spec("not-a-spec")  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
+
+
+def test_constructor_refuses_non_type_schema_upfront() -> None:
+    spec = ResolutionSpec(AppConfig, [MemorySource(_BASE_DATA)])
+
+    with pytest.raises(TypeError, match="LazyConfig expected a schema type, got ResolutionSpec"):
+        LazyConfig(spec, [MemorySource(_BASE_DATA)])  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
 
 
 def test_constructor_refuses_typed_dict_schema_upfront() -> None:
@@ -103,7 +126,54 @@ def test_constructor_refuses_typed_dict_schema_upfront() -> None:
         LazyConfig(_TypedDictConfig, [MemorySource({"name": "x"})])
 
 
-def test_constructor_forwards_profile_and_rejects_misuse() -> None:
+def test_from_spec_preserves_profile_and_plugins() -> None:
+    seen_schemas: list[object] = []
+
+    class _SpyPlugin:
+        @hookimpl
+        def confiq_get_schema_adapter(self, schema: type[Any] | None) -> None:
+            seen_schemas.append(schema)
+
+    spec = ResolutionSpec(
+        AppConfig,
+        [
+            MemorySource(_BASE_DATA),
+            MemorySource({"name": "prod-name"}, profile="prod"),
+            MemorySource({"name": "dev-name"}, profile="dev"),
+        ],
+        profile="prod",
+        plugins=(_SpyPlugin(),),
+    )
+    lazy: LazyConfig[AppConfig] = LazyConfig.from_spec(spec)
+
+    lazy.bind()
+
+    assert lazy.value.name == "prod-name"
+    assert AppConfig in seen_schemas
+
+
+def test_bind_and_bind_spec_reject_async_only_spec_pointing_to_bind_value() -> None:
+    async_spec = ResolutionSpec(AppConfig, [AsyncMemorySource(_BASE_DATA, name="vault")])
+    lazy: LazyConfig[AppConfig] = LazyConfig.from_spec(async_spec)
+
+    with pytest.raises(ConfiqError, match=r"vault.*bound synchronously.*bind_value\(await spec\.load_async\(\)\)"):
+        lazy.bind()
+
+    with pytest.raises(ConfiqError, match=r"vault.*bound synchronously.*bind_value\(await spec\.load_async\(\)\)"):
+        lazy.bind_spec(async_spec)
+
+    lazy.bind_value(asyncio.run(async_spec.load_async()))
+    assert lazy.value.database.host == "base-host"
+
+
+def test_bind_spec_refuses_non_resolution_spec_input() -> None:
+    lazy = _make_lazy()
+
+    with pytest.raises(TypeError, match=r"LazyConfig\.bind_spec\(\) expected a ResolutionSpec, got class AppConfig"):
+        lazy.bind_spec(AppConfig)  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
+
+
+def test_constructor_forwards_profile() -> None:
     lazy = LazyConfig(
         AppConfig,
         [
@@ -115,12 +185,6 @@ def test_constructor_forwards_profile_and_rejects_misuse() -> None:
     )
     lazy.bind()
     assert lazy.value.name == "prod-name"
-
-    spec = ResolutionSpec(AppConfig, [MemorySource(_BASE_DATA)])
-    with pytest.raises(TypeError):
-        LazyConfig(spec, [MemorySource(_BASE_DATA)])  # pyright: ignore[reportArgumentType]  # spec form takes spec alone
-    with pytest.raises(TypeError, match="sources"):
-        LazyConfig(AppConfig)  # pyright: ignore[reportArgumentType]  # convenience form requires sources
 
 
 def test_deref_before_bind_raises_the_not_bound_error() -> None:

@@ -2,13 +2,13 @@
 
 ## Current State
 
-`confiq` is implemented through **Stage 10a**, plus the architectural hardening and core testing
-ergonomics pass (ADRs `0055`–`0059`) and a repository-wide code-quality and public API naming pass.
+`confiq` is implemented through **Stage 10a**, plus the architectural hardening, core testing
+ergonomics, and API-clarity passes (ADRs `0055`–`0061`) and a repository-wide code-quality pass.
 
 - **Specification:** [`design.md`](design.md)
-- **ADRs:** [`decisions/`](decisions/) (`0001`–`0059`)
-- **Branch:** `feature/implementation-attempt`
-- **Verification baseline:** `424 passed, 2 skipped` (`pytest --cov=confiq`, **98.26%** branch+statement coverage passing `.coveragerc` `fail_under = 90`), `ruff check src tests` (0 errors), `nox -s typecheck-3.10` (0 errors, 0 warnings), and clean Sphinx docs build (`-E -W`, 0 warnings).
+- **ADRs:** [`decisions/`](decisions/) (`0001`–`0061`)
+- **Branch:** `develop`
+- **Verification baseline:** `pytest --cov=confiq` (branch+statement coverage passing `.coveragerc` `fail_under = 90`), `ruff check src tests` (0 errors), `nox -s typecheck-3.10` / `typecheck-3.14` (0 errors, 0 warnings), and clean Sphinx docs build (`-E -W`, 0 warnings).
 
 ### Core Architectural Invariants
 
@@ -39,7 +39,7 @@ ergonomics pass (ADRs `0055`–`0059`) and a repository-wide code-quality and pu
 
 ### Stage 5 — Public sync API and test primitives — DONE
 
-- `_load.py`: `ResolutionSpec`, `ResolutionSpec.schemaless()`, `ResolutionSpec.with_overrides()`, `ResolutionSpec.with_sources()`, and `load()` positional-or-keyword overloads (ADR `0046`, `0059`).
+- `_load.py`: `ResolutionSpec` (`schemaless()`, `with_overrides()`, `with_sources()`, `load()`, `load_async()`, `explain()`, `explain_async()`) and convenience `load()` / `load_async()` / `explain()` / `explain_async()` entry points (ADR `0046`, `0059`, `0060`, `0061`).
 - `_schemaless.py`: read-only `SchemalessConfig`.
 - `context.py`: `override()`, `async_override()`, and `current_override()` read only by `LazyConfig` (ADR `0028`).
 
@@ -73,7 +73,7 @@ ergonomics pass (ADRs `0055`–`0059`) and a repository-wide code-quality and pu
 - **Resolution observability (ADR `0056`):** added `explain()`, `explain_async()`, `Explanation[T]`, and `FieldOrigin` with shadowed override trails.
 - **Handle async construction and recursive frozen check (ADR `0057`):** added `ConfigHandle.create_async()` and recursive nested-schema frozenness enforcement.
 - **CLI decoupling (ADR `0058`):** decoupled `ClickSource` and `TyperSource` over `_command_context.py` and retired `options_from()`.
-- **Core testing ergonomics (ADR `0059`):** added `ResolutionSpec.with_sources()`, simplified `LazyConfig` to accept a spec or `(schema, sources)` directly with `bind(*extra_sources)` / `bind_spec()` / `bind_value()` / `bound_to()`, added thread-safe `MutableMemorySource`, and deferred `pytest-confiq`.
+- **Core testing ergonomics (ADR `0059`, `0060`, `0061`):** added `ResolutionSpec.with_sources()` / `with_overrides()` and spec execution methods (`spec.load()`, `spec.explain()`, …), split `LazyConfig(schema, sources)` and `LazyConfig.from_spec(spec)` with `bind(*extra_sources)` / `bind_spec()` / `bind_value()` / `bound_to()`, added thread-safe `MutableMemorySource`, and deferred `pytest-confiq`.
 - **Code-quality, public API naming, and test-suite cleanup:** unified schema traversal with cycle protection, refactored `_MergeState` / `_BoundState` / `_resolve.py` / `FileSource`, renamed `PluginList` → `Plugins`, removed `BaseSource`, renamed `ConfigHandle.on_reload(subscriber)`, cleared all Ruff warnings, consolidated duplicated test schemas/doubles into `tests/helpers.py`, and dogfooded `MutableMemorySource` across `test_handle.py`.
 
 ## Remaining Work

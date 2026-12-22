@@ -124,13 +124,15 @@ def test_explain_records_winner_shadowed_trail_defaults_and_masks_secrets() -> N
     assert "<default>" in rendered
 
 
-def test_explain_accepts_resolution_spec_form() -> None:
+def test_resolution_spec_explain_and_explain_async_resolve_spec() -> None:
     spec = ResolutionSpec(_Settings, [MemorySource({"db": {"host": "spec-host"}}, name="mem")])
 
-    result = explain(spec)
+    sync_result = spec.explain()
+    async_result = asyncio.run(spec.explain_async())
 
-    assert result.value.db.host == "spec-host"
-    by_path = {entry.path: entry for entry in result.entries}
+    assert sync_result == async_result
+    assert sync_result.value.db.host == "spec-host"
+    by_path = {entry.path: entry for entry in sync_result.entries}
     assert by_path["db.host"].source == "mem"
     assert by_path["db.port"].source is None
 
@@ -249,11 +251,50 @@ def test_explain_schemaless_with_env_aliases_returns_merged_entries(monkeypatch:
 
 def test_explain_rejects_async_only_source_pointing_to_explain_async() -> None:
     with pytest.raises(ConfiqError) as exc_info:
-        explain(_Db, [AsyncMemorySource({"host": "async-host"}, name="vault")])  # pyright: ignore[reportCallIssue, reportArgumentType]  # exercising sync rejection guard
+        explain(_Db, [AsyncMemorySource({"host": "async-host"}, name="vault")])  # pyright: ignore[reportArgumentType]  # exercising sync rejection guard
 
     message = str(exc_info.value)
     assert "vault" in message
     assert "explain_async()" in message
+    assert "spec.explain_async()" not in message
+
+
+def test_resolution_spec_explain_rejects_async_only_source_pointing_to_spec_explain_async() -> None:
+    spec = ResolutionSpec(_Db, [AsyncMemorySource({"host": "async-host"}, name="vault")])
+
+    with pytest.raises(ConfiqError) as exc_info:
+        _ = spec.explain()
+
+    message = str(exc_info.value)
+    assert "vault" in message
+    assert "spec.explain_async()" in message
+
+
+def test_resolution_spec_explain_async_resolves_mixed_sync_and_async_sources() -> None:
+    low = MemorySource({"db": {"host": "sync-host"}}, name="file:base.toml")
+    high = AsyncMemorySource({"db": {"host": "async-host", "password": "async-secret"}}, name="vault")
+    spec = ResolutionSpec(_Settings, [low, high])
+
+    result = asyncio.run(spec.explain_async())
+
+    assert result.value.db.host == "async-host"
+    by_path = {entry.path: entry for entry in result.entries}
+    assert by_path["db.host"].source == "vault"
+    assert by_path["db.host"].shadowed == ("file:base.toml",)
+    assert by_path["db.password"].value == SECRET_MASK
+    assert "async-secret" not in str(result)
+
+
+def test_explain_async_schemaless_resolves_async_sources() -> None:
+    low = MemorySource({"database": {"url": "postgres://local"}}, name="file:base.toml")
+    high = AsyncMemorySource({"database": {"url": "postgres://prod"}}, name="vault")
+
+    convenience = asyncio.run(explain_async(None, [low, high]))
+    via_spec = asyncio.run(ResolutionSpec.schemaless([low, high]).explain_async())
+
+    assert isinstance(convenience.value, SchemalessConfig)
+    assert convenience.value["database"]["url"] == "postgres://prod"
+    assert convenience == via_spec
 
 
 def test_explain_async_resolves_mixed_sync_and_async_sources() -> None:

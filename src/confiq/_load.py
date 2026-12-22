@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import enum
 from dataclasses import dataclass
 from dataclasses import replace
 from typing import TYPE_CHECKING
@@ -33,21 +32,15 @@ if TYPE_CHECKING:
 _OVERRIDES_SOURCE_NAME: str = "overrides"
 
 
-class Unset(enum.Enum):
-    """Sentinel type distinguishing an omitted argument from explicit None."""
-
-    UNSET = enum.auto()
-
-
-UNSET: Unset = Unset.UNSET
-
-
 @dataclass(frozen=True)
 class ResolutionSpec(Generic[T]):
-    """Immutable bundle of schema, sources, profile, and plugins for resolution (design.md §7.1).
+    """Immutable bundle of schema, sources, profile, and plugins for resolution (design.md §7.1, ADR 0061).
 
-    Coerces ``sources`` to a tuple in ``__post_init__`` so external list mutations cannot
-    alter a frozen spec.
+    Coerces ``sources`` and ``plugins`` to tuples in ``__post_init__`` so external list
+    mutations cannot alter a frozen spec. Construct schemaless specs via
+    ``ResolutionSpec.schemaless()`` so the return type resolves to ``SchemalessConfig``.
+    Call ``load()``, ``load_async()``, ``explain()``, or ``explain_async()`` to execute
+    the spec, or compose new specs with ``with_sources()`` and ``with_overrides()``.
     """
 
     schema: type[T] | None
@@ -71,6 +64,67 @@ class ResolutionSpec(Generic[T]):
         override_source: MemorySource = MemorySource(overrides, name=_OVERRIDES_SOURCE_NAME)
         return self.with_sources(override_source)
 
+    def load(self) -> T:
+        """Resolve this spec synchronously and return the validated config (ADR 0061).
+
+        Raises ConfiqError if any source is async-only; propagates MissingConfigError and
+        ConfigValidationError on validation failure.
+        """
+        # ResolutionSpec.schemaless() pairs schema=None with T=SchemalessConfig.
+        return cast(
+            "T",
+            resolve(
+                self.schema,
+                self.sources,
+                profile=self.profile,
+                plugins=self.plugins,
+                async_alternative="spec.load_async()",
+            ),
+        )
+
+    async def load_async(self) -> T:
+        """Resolve this spec asynchronously and return the validated config (ADR 0061).
+
+        Gathers AsyncSources concurrently on the running loop and executes sync sources inline.
+        """
+        # ResolutionSpec.schemaless() pairs schema=None with T=SchemalessConfig.
+        return cast(
+            "T",
+            await resolve_async(
+                self.schema,
+                self.sources,
+                profile=self.profile,
+                plugins=self.plugins,
+            ),
+        )
+
+    def explain(self) -> Explanation[T]:
+        """Resolve this spec synchronously and return a frozen Explanation[T] (ADR 0056, 0061)."""
+        # ResolutionSpec.schemaless() pairs schema=None with T=SchemalessConfig.
+        return cast(
+            "Explanation[T]",
+            resolve_with_explanation(
+                self.schema,
+                self.sources,
+                profile=self.profile,
+                plugins=self.plugins,
+                async_alternative="spec.explain_async()",
+            ),
+        )
+
+    async def explain_async(self) -> Explanation[T]:
+        """Resolve this spec asynchronously and return a frozen Explanation[T] (ADR 0056, 0061)."""
+        # ResolutionSpec.schemaless() pairs schema=None with T=SchemalessConfig.
+        return cast(
+            "Explanation[T]",
+            await resolve_with_explanation_async(
+                self.schema,
+                self.sources,
+                profile=self.profile,
+                plugins=self.plugins,
+            ),
+        )
+
     @classmethod
     def schemaless(
         cls,
@@ -86,10 +140,25 @@ class ResolutionSpec(Generic[T]):
         )
 
 
-@overload
-def load(spec: ResolutionSpec[T], /) -> T: ...
-@overload
-def load(*, spec: ResolutionSpec[T]) -> T: ...
+def require_resolution_spec(spec: object, *, caller: str) -> None:
+    """Raise TypeError if *spec* is not a ResolutionSpec instance."""
+    if not isinstance(spec, ResolutionSpec):
+        actual: str = f"class {spec.__name__}" if isinstance(spec, type) else type(spec).__name__
+        raise TypeError(f"{caller} expected a ResolutionSpec, got {actual}.")
+
+
+def _build_spec(
+    schema: type[T] | None,
+    sources: Sequence[Source],
+    profile: str | None,
+    plugins: Plugins,
+) -> ResolutionSpec[T] | ResolutionSpec[SchemalessConfig]:
+    """Build a typed or schemaless ResolutionSpec preserving the schema/T pairing invariant."""
+    if schema is None:
+        return ResolutionSpec.schemaless(sources, profile=profile, plugins=plugins)
+    return ResolutionSpec(schema, sources, profile=profile, plugins=plugins)
+
+
 @overload
 def load(
     schema: type[T],
@@ -107,82 +176,33 @@ def load(
     plugins: Plugins = (),
 ) -> SchemalessConfig: ...
 def load(
-    schema: type[T] | ResolutionSpec[T] | None | Unset = UNSET,
-    sources: Sequence[SyncCapable] | None = None,
+    schema: type[T] | None,
+    sources: Sequence[SyncCapable],
     *,
-    spec: ResolutionSpec[T] | None = None,
     profile: str | None = None,
     plugins: Plugins = (),
 ) -> T | SchemalessConfig:
-    """Resolve configuration synchronously from a ResolutionSpec or ``(schema, sources, *, profile, plugins)``.
+    """Resolve configuration synchronously from *schema* and *sources* (design.md §7.2, ADR 0061).
 
     Raises ConfiqError if any source is async-only; propagates MissingConfigError and
-    ConfigValidationError on validation failure.
+    ConfigValidationError on validation failure. For a prebuilt ResolutionSpec, call
+    ``spec.load()``.
     """
-    resolved_spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins, spec=spec)
+    spec: ResolutionSpec[T] | ResolutionSpec[SchemalessConfig] = _build_spec(
+        schema,
+        sources,
+        profile,
+        plugins,
+    )
     return resolve(
-        resolved_spec.schema,
-        resolved_spec.sources,
-        profile=resolved_spec.profile,
-        plugins=resolved_spec.plugins,
+        spec.schema,
+        spec.sources,
+        profile=spec.profile,
+        plugins=spec.plugins,
+        async_alternative="load_async()",
     )
 
 
-def spec_from_args(
-    schema: type[T] | ResolutionSpec[T] | None | Unset,
-    sources: Sequence[Source] | None,
-    profile: str | None,
-    plugins: Plugins,
-    *,
-    spec: ResolutionSpec[T] | None = None,
-) -> ResolutionSpec[T]:
-    """Normalize spec-form or convenience-form arguments into a ResolutionSpec.
-
-    Shared by load(), load_async(), explain(), explain_async(), and LazyConfig.__init__.
-    Accepts positional ``(spec,)``, keyword ``(spec=...)``, or convenience ``(schema, sources, ...)``.
-    Raises TypeError on missing, conflicting, or extra arguments.
-    """
-    if spec is not None:
-        if not isinstance(schema, Unset):
-            raise TypeError("pass either spec or schema/sources, not both.")
-        _require_resolution_spec(spec)
-        return _require_spec_alone(spec, sources, profile, plugins)
-    if isinstance(schema, ResolutionSpec):
-        return _require_spec_alone(schema, sources, profile, plugins)
-    if isinstance(schema, Unset):
-        raise TypeError(
-            "expected a ResolutionSpec or (schema, sources); pass schema=None for schemaless resolution.",
-        )
-    if sources is None:
-        raise TypeError("the convenience form requires sources.")
-    return ResolutionSpec(schema, sources, profile, plugins)
-
-
-def _require_resolution_spec(value: object) -> None:
-    """Refuse a non-ResolutionSpec passed via the keyword spec= parameter at runtime."""
-    if not isinstance(value, ResolutionSpec):
-        raise TypeError(f"spec must be a ResolutionSpec, got {type(value).__name__}.")
-
-
-def _require_spec_alone(
-    spec: ResolutionSpec[T],
-    sources: Sequence[Source] | None,
-    profile: str | None,
-    plugins: Plugins,
-) -> ResolutionSpec[T]:
-    """Refuse extra convenience-form arguments alongside a ResolutionSpec."""
-    if sources is not None or profile is not None or plugins != ():
-        raise TypeError(
-            "the spec form takes the spec alone; pass sources/profile/plugins through "
-            + "the ResolutionSpec, or use the convenience form (schema, sources, ...).",
-        )
-    return spec
-
-
-@overload
-async def load_async(spec: ResolutionSpec[T], /) -> T: ...
-@overload
-async def load_async(*, spec: ResolutionSpec[T]) -> T: ...
 @overload
 async def load_async(
     schema: type[T],
@@ -200,30 +220,26 @@ async def load_async(
     plugins: Plugins = (),
 ) -> SchemalessConfig: ...
 async def load_async(
-    schema: type[T] | ResolutionSpec[T] | None | Unset = UNSET,
-    sources: Sequence[Source] | None = None,
+    schema: type[T] | None,
+    sources: Sequence[Source],
     *,
-    spec: ResolutionSpec[T] | None = None,
     profile: str | None = None,
     plugins: Plugins = (),
 ) -> T | SchemalessConfig:
-    """Resolve configuration asynchronously from a ResolutionSpec or ``(schema, sources, *, profile, plugins)``.
+    """Resolve configuration asynchronously from *schema* and *sources* (design.md §7.3, ADR 0061).
 
     Gathers AsyncSources concurrently on the running loop and executes sync sources inline.
+    For a prebuilt ResolutionSpec, call ``await spec.load_async()``.
     """
-    resolved_spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins, spec=spec)
-    return await resolve_async(
-        resolved_spec.schema,
-        resolved_spec.sources,
-        profile=resolved_spec.profile,
-        plugins=resolved_spec.plugins,
+    spec: ResolutionSpec[T] | ResolutionSpec[SchemalessConfig] = _build_spec(
+        schema,
+        sources,
+        profile,
+        plugins,
     )
+    return await spec.load_async()
 
 
-@overload
-def explain(spec: ResolutionSpec[T], /) -> Explanation[T]: ...
-@overload
-def explain(*, spec: ResolutionSpec[T]) -> Explanation[T]: ...
 @overload
 def explain(
     schema: type[T],
@@ -241,27 +257,31 @@ def explain(
     plugins: Plugins = (),
 ) -> Explanation[SchemalessConfig]: ...
 def explain(
-    schema: type[T] | ResolutionSpec[T] | None | Unset = UNSET,
-    sources: Sequence[SyncCapable] | None = None,
+    schema: type[T] | None,
+    sources: Sequence[SyncCapable],
     *,
-    spec: ResolutionSpec[T] | None = None,
     profile: str | None = None,
     plugins: Plugins = (),
 ) -> Explanation[T | SchemalessConfig]:
-    """Resolve configuration synchronously and return a frozen Explanation[T] with provenance (ADR 0056)."""
-    resolved_spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins, spec=spec)
+    """Resolve configuration synchronously and return a frozen Explanation[T] (ADR 0056, 0061).
+
+    For a prebuilt ResolutionSpec, call ``spec.explain()``.
+    """
+    spec: ResolutionSpec[T] | ResolutionSpec[SchemalessConfig] = _build_spec(
+        schema,
+        sources,
+        profile,
+        plugins,
+    )
     return resolve_with_explanation(
-        resolved_spec.schema,
-        resolved_spec.sources,
-        profile=resolved_spec.profile,
-        plugins=resolved_spec.plugins,
+        spec.schema,
+        spec.sources,
+        profile=spec.profile,
+        plugins=spec.plugins,
+        async_alternative="explain_async()",
     )
 
 
-@overload
-async def explain_async(spec: ResolutionSpec[T], /) -> Explanation[T]: ...
-@overload
-async def explain_async(*, spec: ResolutionSpec[T]) -> Explanation[T]: ...
 @overload
 async def explain_async(
     schema: type[T],
@@ -279,18 +299,20 @@ async def explain_async(
     plugins: Plugins = (),
 ) -> Explanation[SchemalessConfig]: ...
 async def explain_async(
-    schema: type[T] | ResolutionSpec[T] | None | Unset = UNSET,
-    sources: Sequence[Source] | None = None,
+    schema: type[T] | None,
+    sources: Sequence[Source],
     *,
-    spec: ResolutionSpec[T] | None = None,
     profile: str | None = None,
     plugins: Plugins = (),
-) -> Explanation[T | SchemalessConfig]:
-    """Resolve configuration asynchronously and return a frozen Explanation[T] with provenance (ADR 0056)."""
-    resolved_spec: ResolutionSpec[T] = spec_from_args(schema, sources, profile, plugins, spec=spec)
-    return await resolve_with_explanation_async(
-        resolved_spec.schema,
-        resolved_spec.sources,
-        profile=resolved_spec.profile,
-        plugins=resolved_spec.plugins,
+) -> Explanation[T] | Explanation[SchemalessConfig]:
+    """Resolve configuration asynchronously and return a frozen Explanation[T] (ADR 0056, 0061).
+
+    For a prebuilt ResolutionSpec, call ``await spec.explain_async()``.
+    """
+    spec: ResolutionSpec[T] | ResolutionSpec[SchemalessConfig] = _build_spec(
+        schema,
+        sources,
+        profile,
+        plugins,
     )
+    return await spec.explain_async()

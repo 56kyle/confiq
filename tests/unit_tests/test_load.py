@@ -1,21 +1,21 @@
 """Unit tests pinning the loading surface (`confiq._load`).
 
 Covers the ResolutionSpec bundle, ResolutionSpec.with_overrides/with_sources,
-and load()'s dispatch and guards. End-to-end resolver behaviour is pinned in
-the integration suite.
+spec execution methods, and the top-level convenience entry points. End-to-end
+resolver behaviour is pinned in the integration suite.
 """
 
 from __future__ import annotations
 
 import asyncio
 from dataclasses import FrozenInstanceError
-from typing import TYPE_CHECKING
 
 import pytest
 
 from confiq import Explanation
 from confiq import MemorySource
 from confiq import ResolutionSpec
+from confiq import SchemalessConfig
 from confiq import explain
 from confiq import explain_async
 from confiq import load
@@ -24,10 +24,6 @@ from confiq._load import _OVERRIDES_SOURCE_NAME
 from confiq.exceptions import ConfiqError
 from tests.helpers import AsyncMemorySource
 from tests.helpers import SinglePort
-
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 
 def test_resolution_spec_is_frozen() -> None:
@@ -151,76 +147,142 @@ def test_resolution_spec_with_sources_empty_returns_self() -> None:
     assert base.with_sources() is base
 
 
-def test_load_with_spec_form_routes_through_resolve() -> None:
+def test_resolution_spec_load_resolves_synchronously() -> None:
     spec = ResolutionSpec(SinglePort, (MemorySource({"port": 8080}),))
 
-    result: SinglePort = load(spec)
+    result: SinglePort = spec.load()
 
-    assert isinstance(result, SinglePort)
-    assert result.port == 8080
+    assert result == SinglePort(port=8080)
 
 
-def test_load_and_explain_accept_keyword_spec_across_sync_and_async() -> None:
+def test_resolution_spec_load_async_resolves_asynchronously() -> None:
+    spec = ResolutionSpec(SinglePort, (AsyncMemorySource({"port": 8080}),))
+
+    result: SinglePort = asyncio.run(spec.load_async())
+
+    assert result == SinglePort(port=8080)
+
+
+def test_resolution_spec_explain_returns_explanation() -> None:
     spec = ResolutionSpec(SinglePort, (MemorySource({"port": 8080}),))
 
-    sync_result: SinglePort = load(spec=spec)
-    async_result: SinglePort = asyncio.run(load_async(spec=spec))
-    sync_explanation: Explanation[SinglePort] = explain(spec=spec)
-    async_explanation: Explanation[SinglePort] = asyncio.run(explain_async(spec=spec))
+    explanation: Explanation[SinglePort] = spec.explain()
 
-    assert sync_result == SinglePort(port=8080)
-    assert async_result == SinglePort(port=8080)
-    assert sync_explanation.value == SinglePort(port=8080)
-    assert async_explanation.value == SinglePort(port=8080)
+    assert explanation.value == SinglePort(port=8080)
+
+
+def test_resolution_spec_explain_async_returns_explanation() -> None:
+    spec = ResolutionSpec(SinglePort, (AsyncMemorySource({"port": 8080}),))
+
+    explanation: Explanation[SinglePort] = asyncio.run(spec.explain_async())
+
+    assert explanation.value == SinglePort(port=8080)
+
+
+def test_resolution_spec_chains_with_overrides_into_load() -> None:
+    base = ResolutionSpec(SinglePort, (MemorySource({"port": 1}, name="base"),))
+
+    overridden: SinglePort = base.with_overrides({"port": 2}).load()
+
+    assert overridden == SinglePort(port=2)
+
+
+def test_resolution_spec_chains_with_sources_into_load() -> None:
+    base = ResolutionSpec(SinglePort, (MemorySource({"port": 1}, name="base"),))
+
+    extended: SinglePort = base.with_sources(MemorySource({"port": 3}, name="extra")).load()
+
+    assert extended == SinglePort(port=3)
+
+
+def test_resolution_spec_schemaless_load_returns_schemaless_config() -> None:
+    spec = ResolutionSpec.schemaless([MemorySource({"a": {"b": 5}})])
+
+    loaded: SchemalessConfig = spec.load()
+
+    assert isinstance(loaded, SchemalessConfig)
+    assert loaded["a"]["b"] == 5
+
+
+def test_resolution_spec_schemaless_explain_returns_schemaless_explanation() -> None:
+    spec = ResolutionSpec.schemaless([MemorySource({"a": {"b": 5}})])
+
+    explained: Explanation[SchemalessConfig] = spec.explain()
+
+    assert isinstance(explained.value, SchemalessConfig)
+    assert explained.value["a"]["b"] == 5
+
+
+def test_resolution_spec_schemaless_explain_async_returns_schemaless_explanation() -> None:
+    spec = ResolutionSpec.schemaless([AsyncMemorySource({"a": {"b": 5}})])
+
+    explained: Explanation[SchemalessConfig] = asyncio.run(spec.explain_async())
+
+    assert isinstance(explained.value, SchemalessConfig)
+    assert explained.value["a"]["b"] == 5
 
 
 def test_load_with_convenience_positional_sources_routes_through_resolve() -> None:
-    result = load(SinglePort, [MemorySource({"port": 8080})])
+    result: SinglePort = load(SinglePort, [MemorySource({"port": 8080})])
 
     assert isinstance(result, SinglePort)
     assert result.port == 8080
 
 
-def test_load_with_convenience_keyword_sources_routes_through_resolve() -> None:
-    result = load(SinglePort, sources=[MemorySource({"port": 8080})])
+def test_load_with_convenience_keyword_arguments_routes_through_resolve() -> None:
+    result: SinglePort = load(schema=SinglePort, sources=[MemorySource({"port": 8080})])
 
     assert isinstance(result, SinglePort)
     assert result.port == 8080
 
 
-@pytest.mark.parametrize(
-    "misuse",
-    [
-        pytest.param(lambda spec: load(spec, sources=[MemorySource({"port": 2})]), id="positional-sources"),
-        pytest.param(lambda spec: load(spec, profile="prod"), id="positional-profile"),  # pyright: ignore[reportCallIssue]  # spec form takes the spec alone; guard under test
-        pytest.param(lambda spec: load(spec, plugins=(object(),)), id="positional-plugins"),  # pyright: ignore[reportCallIssue]  # spec form takes the spec alone; guard under test
-        pytest.param(lambda spec: load(spec=spec, sources=[MemorySource({"port": 2})]), id="keyword-sources"),  # pyright: ignore[reportCallIssue]  # spec form takes the spec alone; guard under test
-        pytest.param(lambda spec: load(spec=spec, profile="prod"), id="keyword-profile"),  # pyright: ignore[reportCallIssue]  # spec form takes the spec alone; guard under test
-        pytest.param(lambda spec: load(spec=spec, plugins=(object(),)), id="keyword-plugins"),  # pyright: ignore[reportCallIssue]  # spec form takes the spec alone; guard under test
-        pytest.param(lambda spec: load(spec, spec=spec), id="both-positional-and-keyword-spec"),  # pyright: ignore[reportCallIssue]  # cannot pass spec twice; guard under test
-        pytest.param(lambda spec: load(SinglePort, [MemorySource({"port": 2})], spec=spec), id="both-schema-and-spec"),  # pyright: ignore[reportCallIssue]  # cannot mix forms; guard under test
-        pytest.param(lambda _spec: load(), id="missing-all-args"),  # pyright: ignore[reportCallIssue]  # requires spec or schema/sources; guard under test
-        pytest.param(lambda _spec: load(spec="not-a-spec"), id="non-spec-keyword"),  # pyright: ignore[reportArgumentType]  # runtime guard under test
-    ],
-)
-def test_load_with_spec_and_extra_argument_raises_type_error(
-    misuse: Callable[[ResolutionSpec[SinglePort]], object],
-) -> None:
-    spec = ResolutionSpec(SinglePort, (MemorySource({"port": 1}),))
+def test_load_async_convenience_form_routes_through_resolve_async() -> None:
+    result: SinglePort = asyncio.run(load_async(SinglePort, [AsyncMemorySource({"port": 8080})]))
 
-    with pytest.raises(TypeError):
-        misuse(spec)
+    assert result == SinglePort(port=8080)
 
 
-def test_load_with_convenience_form_missing_sources_raises_type_error_naming_sources() -> None:
-    with pytest.raises(TypeError, match="sources"):
-        load(SinglePort)  # pyright: ignore[reportArgumentType]  # convenience form requires sources; guard under test
+def test_explain_convenience_form_routes_through_resolver() -> None:
+    sync_exp: Explanation[SinglePort] = explain(SinglePort, [MemorySource({"port": 8080})])
+
+    assert sync_exp.value == SinglePort(port=8080)
+
+
+def test_explain_async_convenience_form_routes_through_resolver() -> None:
+    async_exp: Explanation[SinglePort] = asyncio.run(
+        explain_async(SinglePort, [AsyncMemorySource({"port": 8080})]),
+    )
+
+    assert async_exp.value == SinglePort(port=8080)
 
 
 def test_load_with_async_only_source_refuses_pointing_to_load_async() -> None:
     with pytest.raises(ConfiqError) as exc_info:
-        load(SinglePort, [AsyncMemorySource(name="vault")])  # pyright: ignore[reportCallIssue, reportArgumentType]  # async-only source deliberately violates SyncSource to exercise the guard
+        load(SinglePort, [AsyncMemorySource(name="vault")])  # pyright: ignore[reportArgumentType]  # async-only source deliberately violates SyncSource to exercise the guard
 
     message = str(exc_info.value)
     assert "vault" in message
-    assert "load_async" in message
+    assert "load_async()" in message
+    assert "spec.load_async()" not in message
+
+
+def test_resolution_spec_load_with_async_only_source_points_to_spec_load_async() -> None:
+    spec = ResolutionSpec(SinglePort, [AsyncMemorySource(name="vault")])
+
+    with pytest.raises(ConfiqError) as exc_info:
+        _ = spec.load()
+
+    message = str(exc_info.value)
+    assert "vault" in message
+    assert "spec.load_async()" in message
+
+
+def test_resolution_spec_explain_with_async_only_source_points_to_spec_explain_async() -> None:
+    spec = ResolutionSpec(SinglePort, [AsyncMemorySource(name="vault")])
+
+    with pytest.raises(ConfiqError) as exc_info:
+        _ = spec.explain()
+
+    message = str(exc_info.value)
+    assert "vault" in message
+    assert "spec.explain_async()" in message

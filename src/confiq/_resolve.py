@@ -85,9 +85,10 @@ def resolve(
     *,
     profile: str | None = None,
     plugins: Plugins = (),
+    async_alternative: str = "load_async()",
 ) -> T | SchemalessConfig:
     """Run the synchronous resolution pipeline and return the validated config (design.md §6.2)."""
-    contributed: list[ContributedEntry] = _fetch_sync(sources, profile, async_alternative="load_async()")
+    contributed: list[ContributedEntry] = _fetch_sync(sources, profile, async_alternative=async_alternative)
     return _resolve_from_fetched(schema, contributed, plugins).value
 
 
@@ -109,9 +110,10 @@ def resolve_with_explanation(
     *,
     profile: str | None = None,
     plugins: Plugins = (),
+    async_alternative: str = "explain_async()",
 ) -> Explanation[T | SchemalessConfig]:
     """Run the synchronous pipeline and project the retained snapshot into an Explanation (ADR 0056)."""
-    contributed: list[ContributedEntry] = _fetch_sync(sources, profile, async_alternative="explain_async()")
+    contributed: list[ContributedEntry] = _fetch_sync(sources, profile, async_alternative=async_alternative)
     return build_explanation(_resolve_from_fetched(schema, contributed, plugins))
 
 

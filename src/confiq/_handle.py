@@ -10,9 +10,7 @@ from typing import Any
 from typing import Generic
 
 from confiq._imports import import_optional
-from confiq._load import ResolutionSpec
-from confiq._load import load
-from confiq._load import load_async
+from confiq._load import require_resolution_spec
 from confiq._locks import ReentrancyGuard
 from confiq._resolve import assert_no_async_sources
 from confiq._types import T
@@ -27,6 +25,8 @@ if TYPE_CHECKING:
     from types import ModuleType
 
     from blinker import Signal
+
+    from confiq._load import ResolutionSpec
 
 
 _ASYNC_SUBSCRIBER_MESSAGE: str = (
@@ -49,26 +49,28 @@ class ConfigHandle(Generic[T]):
         and ConfiqError for async-only sources (use ConfigHandle.create_async()).
         """
         blinker: ModuleType = import_optional("blinker", extra="reload")
+        require_resolution_spec(spec, caller="ConfigHandle()")
         _require_frozen_schema(spec.schema)
         assert_no_async_sources(
             spec.sources,
             alternative="ConfigHandle.create_async()",
             action="constructed",
         )
-        initial: T = load(spec)
+        initial: T = spec.load()
         self._init_state(spec, blinker, initial)
 
     @classmethod
     async def create_async(cls, spec: ResolutionSpec[T]) -> ConfigHandle[T]:
-        """Construct a handle from *spec* asynchronously via load_async() (ADR 0057).
+        """Construct a handle from *spec* asynchronously via spec.load_async() (ADR 0057, 0061).
 
         Required for specs containing AsyncSources and preferred for non-blocking
         initialization inside an active event loop. Runs the same upfront blinker
         and recursive frozen-schema checks as __init__ before performing any I/O.
         """
         blinker: ModuleType = import_optional("blinker", extra="reload")
+        require_resolution_spec(spec, caller="ConfigHandle.create_async()")
         _require_frozen_schema(spec.schema)
-        initial: T = await load_async(spec)
+        initial: T = await spec.load_async()
         return cls._from_loaded(spec, blinker, initial)
 
     @classmethod
@@ -115,7 +117,7 @@ class ConfigHandle(Generic[T]):
             )
             if self._live_async_receivers():
                 raise RuntimeError(_ASYNC_SUBSCRIBER_MESSAGE)
-            updated: T = load(self._spec)
+            updated: T = self._spec.load()
             previous: T = self._swap(updated)
             self._notify_sync(previous, updated)
             return updated
@@ -126,7 +128,7 @@ class ConfigHandle(Generic[T]):
         Sync subscribers still run inline (design.md §9.3).
         """
         with self._guard:
-            updated: T = await load_async(self._spec)
+            updated: T = await self._spec.load_async()
             previous: T = self._swap(updated)
             self._notify_sync(previous, updated)
             pending: list[Awaitable[object]] = [

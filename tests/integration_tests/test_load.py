@@ -17,11 +17,11 @@ from tests.helpers import DbConfig
 from tests.helpers import SinglePort
 
 
-def test_load_convenience_and_spec_forms_produce_identical_instances() -> None:
+def test_load_convenience_and_spec_method_produce_identical_instances() -> None:
     sources = [MemorySource({"host": "localhost", "port": 5432})]
 
     convenience = load(DbConfig, sources)
-    spec_form = load(ResolutionSpec(DbConfig, sources))
+    spec_form = ResolutionSpec(DbConfig, sources).load()
 
     assert convenience == spec_form
 
@@ -44,7 +44,7 @@ def test_load_with_none_schema_returns_schemaless_config_with_nested_subscript()
 
 
 def test_load_with_schemaless_spec_returns_schemaless_config_with_nested_subscript() -> None:
-    result = load(ResolutionSpec.schemaless([MemorySource({"a": {"b": 5}})]))
+    result = ResolutionSpec.schemaless([MemorySource({"a": {"b": 5}})]).load()
 
     assert isinstance(result, SchemalessConfig)
     assert result["a"]["b"] == 5
@@ -73,7 +73,7 @@ def test_load_with_mismatched_profile_excludes_profiled_source() -> None:
 def test_load_with_overrides_splice_lets_override_win_over_base_sources() -> None:
     base = ResolutionSpec(SinglePort, (MemorySource({"port": 1}, name="base"),))
 
-    result = load(base.with_overrides({"port": 2}))
+    result = base.with_overrides({"port": 2}).load()
 
     assert isinstance(result, SinglePort)
     assert result.port == 2

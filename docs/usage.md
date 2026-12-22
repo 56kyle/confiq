@@ -80,26 +80,26 @@ def main(host: str | None, port: int | None) -> None:
 
 ## Resolution Specs and Observability
 
-Bundle a schema, source list, profile, and plugins into an immutable `ResolutionSpec` to reuse across `load()`, `explain()`, and `ConfigHandle`:
+Bundle a schema, source list, profile, and plugins into an immutable `ResolutionSpec` to compose overrides and reuse across `spec.load()`, `spec.explain()`, `ConfigHandle`, and `LazyConfig.from_spec()`:
 
 ```python
-from confiq import EnvSource, FileSource, ResolutionSpec, explain, load
+from confiq import EnvSource, FileSource, ResolutionSpec
 
 spec = ResolutionSpec(
     Settings,
     sources=[FileSource("config.toml", required=False), EnvSource("APP")],
 )
 
-settings = load(spec)
-report = explain(spec)
+settings = spec.load()
+report = spec.explain()
 print(report)
 
-test_spec = spec.with_overrides({"port": 9000})
+test_settings = spec.with_overrides({"port": 9000}).load()
 ```
 
 ## Async Loading and Live Reload
 
-- Use `await load_async(...)` or `await explain_async(...)` whenever the source list includes an `AsyncSource`. Sync entry points reject async-only sources and point to their async counterparts.
+- Use `await load_async(...)` / `await spec.load_async()` or `await explain_async(...)` / `await spec.explain_async()` whenever the source list includes an `AsyncSource`. Sync entry points reject async-only sources and point to their async counterparts.
 - Use `ConfigHandle(spec)` (or `await ConfigHandle.create_async(spec)`) from `confiq[reload]` for runtime reload. `ConfigHandle` requires a recursively frozen schema (`ConfigDict(frozen=True)` or `@dataclass(frozen=True)` on the root and all nested schema structs).
 - Register reload callbacks with `disconnect = handle.on_reload(subscriber)`, where `subscriber(old, new)` receives the previous and new snapshots.
 

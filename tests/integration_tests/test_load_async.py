@@ -1,9 +1,8 @@
-"""Integration tests pinning the assembled Stage 6 async load surface (`confiq._load.load_async`).
+"""Integration tests pinning the async load surface (`confiq._load.load_async` and `ResolutionSpec.load_async`).
 
 These drive load_async() end-to-end through the real async resolver: the sync/async
 no-drift check (ADR 0035), dispatch equivalence across call forms, async-only acceptance,
-mixed-color precedence, schemaless mode, profile threading, the shared _spec_from_args
-guards, and error taxonomy preservation.
+mixed-color precedence, schemaless mode, profile threading, and error taxonomy preservation.
 
 No async test plugin is configured; coroutines are driven with asyncio.run() inside sync
 tests, mirroring tests/unit_tests/test_context.py (ADR 0013, no thread bridge).
@@ -38,10 +37,10 @@ def test_load_async_agrees_with_load_for_all_sync_sources() -> None:
     assert async_result == sync_result
 
 
-def test_load_async_with_spec_form_routes_through_resolve_async() -> None:
+def test_resolution_spec_load_async_routes_through_resolve_async() -> None:
     spec = ResolutionSpec(SinglePort, (AsyncMemorySource({"port": 8080}),))
 
-    result = asyncio.run(load_async(spec))
+    result = asyncio.run(spec.load_async())
 
     assert isinstance(result, SinglePort)
     assert result.port == 8080
@@ -86,10 +85,10 @@ def test_load_async_with_none_schema_returns_schemaless_config_with_nested_subsc
     assert result["a"]["b"] == 5
 
 
-def test_load_async_with_schemaless_spec_returns_schemaless_config_with_nested_subscript() -> None:
+def test_resolution_spec_schemaless_load_async_returns_schemaless_config_with_nested_subscript() -> None:
     spec = ResolutionSpec.schemaless([AsyncMemorySource({"a": {"b": 5}})])
 
-    result = asyncio.run(load_async(spec))
+    result = asyncio.run(spec.load_async())
 
     assert isinstance(result, SchemalessConfig)
     assert result["a"]["b"] == 5
@@ -113,18 +112,6 @@ def test_load_async_with_mismatched_profile_excludes_profiled_async_source() -> 
 
     assert isinstance(result, SinglePort)
     assert result.port == 1
-
-
-def test_load_async_with_spec_and_extra_argument_raises_type_error() -> None:
-    spec = ResolutionSpec(SinglePort, (AsyncMemorySource({"port": 1}),))
-
-    with pytest.raises(TypeError):
-        asyncio.run(load_async(spec, profile="prod"))  # pyright: ignore[reportCallIssue]  # spec form takes the spec alone; shared guard under test
-
-
-def test_load_async_with_convenience_form_missing_sources_raises_type_error_naming_sources() -> None:
-    with pytest.raises(TypeError, match="sources"):
-        asyncio.run(load_async(SinglePort))  # pyright: ignore[reportArgumentType]  # convenience form requires sources; shared guard under test
 
 
 def test_load_async_with_invalid_field_raises_validation_error_naming_field_and_source() -> None:

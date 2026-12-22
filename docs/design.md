@@ -498,10 +498,20 @@ class ResolutionSpec(Generic[T]):
     profile: str | None = None
     plugins: Plugins = ()                        # custom sources / adapters / transforms
     def with_sources(self, *extra_sources: Source) -> ResolutionSpec[T]: ...  # append sources at highest precedence (ADR 0059)
-    def with_overrides(self, overrides: Mapping[str, Any]) -> ResolutionSpec[T]: ...  # append a highest-precedence MemorySource of overrides
+    def with_overrides(self, overrides: Mapping[str, Any]) -> ResolutionSpec[T]: ...  # append a highest-precedence MemorySource of overrides (ADR 0060)
+    def load(self) -> T: ...                     # sync resolution (ADR 0061)
+    async def load_async(self) -> T: ...         # async resolution (ADR 0061)
+    def explain(self) -> Explanation[T]: ...     # sync resolution with provenance (ADR 0056, 0061)
+    async def explain_async(self) -> Explanation[T]: ...  # async resolution with provenance (ADR 0056, 0061)
+
+    @classmethod
+    def schemaless(cls, sources: Sequence[Source], *,
+                   profile: str | None = None,
+                   plugins: Plugins = ()) -> ResolutionSpec[SchemalessConfig]: ...
 ```
 
-`load()` (§7.2) and `ConfigHandle` (§8) both take a spec, so they cannot drift: a handle is
+`spec.load()` / `spec.load_async()`, `load()` (§7.2), `LazyConfig.from_spec(spec)` (§8.4), and
+`ConfigHandle(spec)` (§8.2) all run through `ResolutionSpec`, so they cannot drift: a handle is
 exactly "hold this spec and re-run it." Plugins live here, not on the handle, because they
 describe _how to resolve_, not the reload lifecycle — and they therefore persist across a
 handle's reloads for free, because the spec persists.
@@ -510,8 +520,6 @@ handle's reloads for free, because the spec persists.
 
 ```python
 @overload
-def load(spec: ResolutionSpec[T]) -> T: ...
-@overload
 def load(schema: type[T], sources: Sequence[SyncCapable], *,   # SyncCapable = SyncSource | BindingSource
          profile: str | None = None, plugins: Plugins = ()) -> T: ...
 @overload
@@ -519,46 +527,45 @@ def load(schema: None, sources: Sequence[SyncCapable], *,      # schema=None →
          profile: str | None = None, plugins: Plugins = ()) -> SchemalessConfig: ...
 ```
 
-The sync entry points accept `Sequence[SyncCapable]` (`SyncSource | BindingSource`) rather than
-`Sequence[SyncSource]`, so the eager-snapshot CLI sources (which are `BindingSource`s, not
-`SyncSource`s) type-check into `load()` while an `AsyncSource` stays a static type error.
-`ResolutionSpec.schemaless(sources, ...)` pins `T = SchemalessConfig` for the schemaless spec
-form, and `spec.with_overrides(overrides)` (§11.2) returns a new spec with a highest-precedence
-`MemorySource(overrides)` appended.
+The sync convenience entry points accept `Sequence[SyncCapable]` (`SyncSource | BindingSource`)
+rather than `Sequence[SyncSource]`, so the eager-snapshot CLI sources (which are `BindingSource`s,
+not `SyncSource`s) type-check into `load()` while an `AsyncSource` stays a static type error.
+For prebuilt or composed specs, call `spec.load()`, `spec.with_overrides(overrides).load()`, or
+`ResolutionSpec.schemaless(sources, ...).load()` (ADR 0060, 0061).
 
-The convenience form builds a `ResolutionSpec` internally; both forms run the same resolver
-(§6.2). `load()` accepts only synchronous sources. Handed an `AsyncSource`, it raises a clear
-error directing the caller to `load_async()`. There is no `ThreadPoolExecutor` +
-`asyncio.run()` bridge — that approach is explicitly rejected for its event-loop and
-`ContextVar`-propagation hazards.
+`load()` builds a `ResolutionSpec` internally; both `load(schema, sources, ...)` and `spec.load()`
+run the same resolver (§6.2). Sync loading accepts only synchronous sources. Handed an
+`AsyncSource`, it raises a clear error directing the caller to `load_async()`. There is no
+`ThreadPoolExecutor` + `asyncio.run()` bridge — that approach is explicitly rejected for its
+event-loop and `ContextVar`-propagation hazards.
 
 ### 7.3 `load_async`
 
 ```python
 @overload
-async def load_async(spec: ResolutionSpec[T]) -> T: ...
-@overload
 async def load_async(schema: type[T], sources: Sequence[Source], *,
                      profile: str | None = None, plugins: Plugins = ()) -> T: ...
+@overload
+async def load_async(schema: None, sources: Sequence[Source], *,
+                     profile: str | None = None, plugins: Plugins = ()) -> SchemalessConfig: ...
 ```
 
-Drives `AsyncSource`s natively (gathered on the running loop) and sync sources inline.
+Drives `AsyncSource`s natively (gathered on the running loop) and sync sources inline. For a
+prebuilt spec, call `await spec.load_async()` (ADR 0061).
 
 ### 7.4 Schemaless
 
-A spec with `schema=None` (or `load(None, sources)`) returns a `SchemalessConfig` — a
+`ResolutionSpec.schemaless(sources).load()` (or `load(None, sources)`) returns a `SchemalessConfig` — a
 read-only `Mapping` supporting `config["a"]["b"]` subscript access. No types, no validation,
 no nesting guarantees beyond the merged structure.
 
 ### 7.5 `explain` and `explain_async`
 
-Success-path resolution observability mirrors `load()` and `load_async()` (spec form and
-convenience form, including `schema=None` schemaless), running as thin shells over the same
-color-agnostic `_resolve_from_fetched` seam (ADR 0043, 0056):
+Success-path resolution observability mirrors `load()` and `load_async()` (convenience functions
+plus `spec.explain()` / `await spec.explain_async()`, including `schema=None` schemaless), running
+as thin shells over the same color-agnostic `_resolve_from_fetched` seam (ADR 0043, 0056, 0061):
 
 ```python
-@overload
-def explain(spec: ResolutionSpec[T], /) -> Explanation[T]: ...
 @overload
 def explain(schema: type[T], sources: Sequence[SyncCapable], *,
             profile: str | None = None, plugins: Plugins = ()) -> Explanation[T]: ...
@@ -601,7 +608,7 @@ class ConfigHandle(Generic[T]):
 
     @classmethod
     async def create_async(cls, spec: ResolutionSpec[T]) -> ConfigHandle[T]: ...
-        # async initial load via load_async(); required for specs with AsyncSources (ADR 0057)
+        # async initial load via spec.load_async(); required for specs with AsyncSources (ADR 0057, 0061)
 
     @property
     def current(self) -> T: ...                            # property (§14.1 #1, resolved)
@@ -654,7 +661,7 @@ non-blocking startup inside an event loop, ADR 0057), so it shares the resolutio
   _settings: Settings | None = None
   def init_settings(*, cli: SyncCapable | None = None) -> Settings:
       global _settings
-      _settings = load(settings_spec(cli=cli)); return _settings
+      _settings = settings_spec(cli=cli).load(); return _settings
   def settings() -> Settings:
       if _settings is None: raise RuntimeError("call init_settings() in your entry point")
       return _settings
@@ -676,11 +683,10 @@ so nothing is returned as a tuple:
 
 ```python
 class LazyConfig(Generic[T]):
-    @overload
-    def __init__(self, spec: ResolutionSpec[T], /) -> None: ...
-    @overload
     def __init__(self, schema: type[T], sources: Sequence[SyncCapable], *,
                  profile: str | None = None, plugins: Plugins = ()) -> None: ...
+    @classmethod
+    def from_spec(cls, spec: ResolutionSpec[T]) -> LazyConfig[T]: ...
 
     @property
     def value(self) -> T: ...                                          # the proxy, typed as the schema
@@ -724,9 +730,9 @@ from myapp.config import config
 host = config.database.host                 # type-checked at use sites; CLI-aware after binding
 ```
 
-`LazyConfig` accepts a `ResolutionSpec[T]` or `(schema, sources, *, profile, plugins)` directly
-(mirroring `load()` — no `build_spec` wrapper function required) and refuses `schema=None` and
-`TypedDict` upfront with `SchemaError` (ADR 0059). Because it is generic in `T`, `value` — and the re-exported `config`
+`LazyConfig` accepts `(schema, sources, *, profile, plugins)` directly (no `build_spec` wrapper
+function required) or `LazyConfig.from_spec(spec)` for a prebuilt spec, and refuses `schema=None`
+and `TypedDict` upfront with `SchemaError` (ADR 0059, 0061). Because it is generic in `T`, `value` — and the re-exported `config`
 — is typed as the schema with no manual `cast`. `config_handle.value` returns the same stable proxy
 on every call; you grab it once, import it everywhere, and binding/override changes happen inside it.
 
@@ -1082,7 +1088,9 @@ parameter is gone (§9.3) — so they are no longer open.)
    positional-or-keyword — the signature §7.2 already writes and every example uses; the
    keyword-only-`sources` alternative was declined as needlessly restrictive. `load_async`
    mirrors it. (The skeleton's positional-only `/` was a bug that forbade the
-   `load(Settings, sources=[...])` form the examples rely on.)
+   `load(Settings, sources=[...])` form the examples rely on. ADR 0061 later moved prebuilt-spec
+   execution onto `ResolutionSpec` methods, leaving `load()` / `load_async()` with only this
+   signature.)
 3. **`on_reload(subscriber)` passes `(old, new)` and returns a disconnect callable. — RESOLVED: kept.**
    `old` earns its place — a diffing subscriber ("act only on what changed") needs it, and
    passing it is free since the handle holds it during the swap. The disconnect return suits

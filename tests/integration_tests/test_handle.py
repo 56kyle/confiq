@@ -447,3 +447,16 @@ def test_mutable_memory_source_drives_config_handle_reload_and_subscribers() -> 
         disconnect()
 
     assert transitions == [("db-1", "db-2"), ("db-2", "db-3")]
+
+
+def test_construction_refuses_non_resolution_spec_input() -> None:
+    with pytest.raises(TypeError, match=r"ConfigHandle\(\) expected a ResolutionSpec, got class FrozenPort"):
+        ConfigHandle(FrozenPort)  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
+
+
+def test_create_async_refuses_non_resolution_spec_input() -> None:
+    with pytest.raises(
+        TypeError,
+        match=r"ConfigHandle\.create_async\(\) expected a ResolutionSpec, got class FrozenPort",
+    ):
+        _ = asyncio.run(ConfigHandle.create_async(FrozenPort))  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
