@@ -143,14 +143,45 @@ def test_reload_skips_a_weakly_collected_subscriber() -> None:
             self.sink.append((old, new))
 
     subscriber = _Subscriber(fired)
-    handle.on_reload(subscriber.on_reload)
+    disconnect = handle.on_reload(subscriber.on_reload, weak=True)
     del subscriber
     gc.collect()
 
     source.replace({"port": 2})
     handle.reload()
+    disconnect()
 
     assert fired == []
+
+
+def test_weak_disconnect_stops_a_live_subscriber() -> None:
+    source = MutableMemorySource({"port": 1})
+    handle = _frozen_handle(source)
+    fired: list[tuple[FrozenPort, FrozenPort]] = []
+
+    def subscriber(old: FrozenPort, new: FrozenPort) -> None:
+        fired.append((old, new))
+
+    disconnect = handle.on_reload(subscriber, weak=True)
+    disconnect()
+    source.replace({"port": 2})
+    handle.reload()
+
+    assert fired == []
+
+
+def test_on_reload_holds_strong_reference_by_default_so_lambda_survives_gc() -> None:
+    source = MutableMemorySource({"port": 1})
+    handle = _frozen_handle(source)
+    fired: list[tuple[FrozenPort, FrozenPort]] = []
+
+    _ = handle.on_reload(lambda old, new: fired.append((old, new)))
+    gc.collect()
+
+    source.replace({"port": 2})
+    handle.reload()
+
+    assert fired == [(FrozenPort(port=1), FrozenPort(port=2))]
 
 
 def test_reentrant_sync_subscriber_fast_fails_with_runtime_error() -> None:

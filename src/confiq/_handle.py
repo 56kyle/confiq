@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import inspect
+import weakref
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Generic
@@ -143,14 +144,21 @@ class ConfigHandle(Generic[T]):
     def on_reload(
         self,
         subscriber: Callable[[T, T], object],
+        *,
+        weak: bool = False,
     ) -> Callable[[], None]:
         """Register *subscriber* to receive ``(old, new)`` on reload and return a disconnect callable.
 
-        Uses blinker weak-reference semantics. Coroutine subscribers route to the
-        async signal and run only under reload_async().
+        Holds a strong reference to *subscriber* by default (``weak=False``) so lambdas and
+        local closures stay active until the returned disconnect callable is invoked (ADR 0063).
+        Pass ``weak=True`` for blinker weak-reference semantics (auto-unsubscribing when the
+        subscriber object is garbage-collected, even while the disconnect callable is retained).
+        Coroutine subscribers route to the async signal and run only under ``reload_async()``.
         """
         signal: Signal = self._async_signal if inspect.iscoroutinefunction(subscriber) else self._sync_signal
-        _ = signal.connect(subscriber)
+        _ = signal.connect(subscriber, weak=weak)
+        if weak:
+            return _make_weak_disconnect(signal, subscriber)
         return lambda: signal.disconnect(subscriber)
 
     def _swap(self, updated: T) -> T:
@@ -167,6 +175,23 @@ class ConfigHandle(Generic[T]):
     def _live_async_receivers(self) -> list[Callable[..., Any]]:
         """Return currently live async subscribers (blinker prunes dead weak references)."""
         return list(self._async_signal.receivers_for(self))
+
+
+def _make_weak_disconnect(
+    signal: Signal,
+    subscriber: Callable[..., object],
+) -> Callable[[], None]:
+    """Build a disconnect callable that does not hold a strong reference to *subscriber*."""
+    subscriber_ref: Callable[[], Callable[..., object] | None] = (
+        weakref.WeakMethod(subscriber) if inspect.ismethod(subscriber) else weakref.ref(subscriber)
+    )
+
+    def _disconnect() -> None:
+        target: Callable[..., object] | None = subscriber_ref()
+        if target is not None:
+            signal.disconnect(target)
+
+    return _disconnect
 
 
 def _require_frozen_schema(schema: type[object]) -> None:
