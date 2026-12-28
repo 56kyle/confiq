@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractContextManager
 from contextlib import contextmanager
+from contextvars import ContextVar
+from copy import deepcopy
 from dataclasses import dataclass
 from dataclasses import field
 from typing import TYPE_CHECKING
@@ -24,6 +28,7 @@ from confiq._load import require_resolution_spec
 from confiq._load import require_schema_type
 from confiq._merge import FetchedEntry
 from confiq._merge import merge_sources
+from confiq._paths import expand_dotted_overrides
 from confiq._paths import validate_str_keyed_mapping
 from confiq._resolve import error_may_expose_secret
 from confiq._resolve import require_sync_sources
@@ -32,8 +37,6 @@ from confiq._types import Plugins
 from confiq._types import T
 from confiq.adapter._kinds import is_typed_dict
 from confiq.adapter._path_table import secret_paths
-from confiq.context import OverrideFrame
-from confiq.context import current_override_frame
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ErrorContext
 from confiq.exceptions import SchemaError
@@ -45,6 +48,8 @@ if TYPE_CHECKING:
     from collections.abc import Generator
     from collections.abc import Mapping
     from collections.abc import Sequence
+    from contextvars import Token
+    from types import TracebackType
 
     import pluggy
 
@@ -52,14 +57,81 @@ if TYPE_CHECKING:
     from confiq.source._source import SyncCapable
 
 
-_NOT_BOUND_MESSAGE: str = "LazyConfig is not bound: call bind() before dereferencing config."
+_NOT_BOUND_MESSAGE: str = (
+    "LazyConfig is not bound: call bind(), bind_value(), or bound_to() before dereferencing config."
+)
+_REENTRANT_OVERRIDE_MESSAGE: str = "LazyConfig.override() context manager is not re-entrant."
 _UNSUPPORTED_SCHEMA_MESSAGE: str = (
     "LazyConfig requires a Pydantic model or dataclass schema; "
     "schemaless and TypedDict configs use subscript access rather than attribute forwarding."
 )
 _BASE_SOURCE_NAME: str = "base"
+_OUTER_OVERRIDE_SOURCE_NAME: str = "outer-override"
 _OVERRIDE_SOURCE_NAME: str = "override"
 _PROXY_INTERNAL_ATTRIBUTES: frozenset[str] = frozenset({"_resolve_target", "_peek_base"})
+
+
+@dataclass(frozen=True, eq=False)
+class _OverrideFrame:
+    """Weak-referenceable, identity-hashed frame holding a copied scoped override mapping."""
+
+    data: Mapping[str, Any]
+
+
+class OverrideScope(AbstractContextManager[None], AbstractAsyncContextManager[None]):
+    """Sync and async context manager applying a stacked override frame to one LazyConfig (ADR 0063)."""
+
+    def __init__(
+        self,
+        override_var: ContextVar[_OverrideFrame | None],
+        incoming: Mapping[str, Any],
+    ) -> None:
+        self._override_var: ContextVar[_OverrideFrame | None] = override_var
+        self._incoming: dict[str, Any] = deepcopy(expand_dotted_overrides(incoming))
+        self._token: Token[_OverrideFrame | None] | None = None
+
+    @override
+    def __enter__(self) -> None:
+        if self._token is not None:
+            raise RuntimeError(_REENTRANT_OVERRIDE_MESSAGE)
+        _ = super().__enter__()
+        outer: _OverrideFrame | None = self._override_var.get()
+        merged_data: Mapping[str, Any]
+        if outer is None:
+            merged_data = self._incoming
+        else:
+            merged_data = merge_sources(
+                [
+                    FetchedEntry(_OUTER_OVERRIDE_SOURCE_NAME, outer.data),
+                    FetchedEntry(_OVERRIDE_SOURCE_NAME, self._incoming),
+                ],
+            ).merged
+        frame: _OverrideFrame = _OverrideFrame(data=merged_data)
+        self._token = self._override_var.set(frame)
+
+    @override
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        if self._token is not None:
+            self._override_var.reset(self._token)
+            self._token = None
+
+    @override
+    async def __aenter__(self) -> None:
+        self.__enter__()
+
+    @override
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.__exit__(exc_type, exc_value, traceback)
 
 
 class _UnboundConfigError(AttributeError):
@@ -78,9 +150,9 @@ class _BoundState(Generic[T]):
     adapter: SchemaAdapter[T]
     secrets: frozenset[str]
     base_mapping: dict[str, Any]
-    override_cache: WeakKeyDictionary[OverrideFrame, T] = field(default_factory=WeakKeyDictionary)
+    override_cache: WeakKeyDictionary[_OverrideFrame, T] = field(default_factory=WeakKeyDictionary)
 
-    def snapshot_for(self, frame: OverrideFrame) -> T:
+    def snapshot_for(self, frame: _OverrideFrame) -> T:
         """Return the validated base-plus-overlay snapshot, memoized per active override frame (ADR 0031)."""
         cached: T | None = self.override_cache.get(frame)
         if cached is not None:
@@ -126,14 +198,17 @@ class LazyConfig(Generic[T]):
 
         # tests
         with config_handle.bound_to(Settings(...)):
-            ...
+            with config_handle.override({"database.host": "test-db"}):
+                ...
 
     ``value`` is a stable proxy object: it forwards every attribute to the
-    wrapped config value, checking context.current_override() first so scoped
-    data overlays flow through transparently.
+    wrapped config value, checking any active ``config_handle.override()`` scope
+    first so scoped data overlays flow through transparently.
 
     Lifecycle controls live on the handle, not the proxy, to avoid shadowing
-    schema fields of the same names.
+    schema fields of the same names. ``LazyConfig`` does not auto-load on first
+    attribute access; call ``bind()``, ``bind_value()``, or ``bound_to()`` before
+    reading ``value``.
     """
 
     def __init__(
@@ -169,6 +244,10 @@ class LazyConfig(Generic[T]):
         """Initialize handle state identically for both __init__ and from_spec."""
         self._spec: ResolutionSpec[T] = spec
         self._state: _BoundState[T] | None = None
+        self._override_var: ContextVar[_OverrideFrame | None] = ContextVar(
+            f"_confiq_override_{id(self)}",
+            default=None,
+        )
         self._proxy: _LazyProxy[T] = _LazyProxy(self._resolve_active_target, self._peek_base)
 
     @property
@@ -210,7 +289,7 @@ class LazyConfig(Generic[T]):
     def bind_value(self, value: T) -> None:
         """Bind the handle directly to an already-constructed config *value* with no I/O (ADR 0059).
 
-        Uses the configured schema and plugins so context.override() overlays continue to
+        Uses the configured schema and plugins so override() overlays continue to
         merge, validate, and redact secrets identically to a loaded base.
         """
         schema: type[T] = self._spec.schema
@@ -219,6 +298,21 @@ class LazyConfig(Generic[T]):
                 f"LazyConfig expected a {schema.__name__} instance, got {type(value).__name__}.",
             )
         self._state = _build_bound_state(value, schema, self._spec.plugins)
+
+    def override(self, data: Mapping[str, Any]) -> OverrideScope:
+        """Return a sync/async context manager overlaying *data* on reads through this handle (ADR 0063).
+
+        Accepts nested dicts (``{"db": {"host": "x"}}``) or top-level dotted keys
+        (``{"db.host": "x"}``), leaving keys inside nested mappings untouched so literal dots
+        in mapping fields (such as labels) are preserved (ADR 0064). Raises ValueError eagerly
+        on non-string keys, malformed dotted segments, or conflicting entries.
+
+        Nested ``override()`` blocks merge on top of enclosing overrides for this handle and
+        restore prior state on exit. Each returned ``OverrideScope`` is non-re-entrant (raises
+        RuntimeError if entered while already active), isolated per thread and asyncio task,
+        and never affects ``load()`` or other ``LazyConfig`` handles.
+        """
+        return OverrideScope(self._override_var, data)
 
     @contextmanager
     def bound_to(self, target: T | ResolutionSpec[T]) -> Generator[None, None, None]:
@@ -247,7 +341,7 @@ class LazyConfig(Generic[T]):
         state: _BoundState[T] | None = self._state
         if state is None:
             raise _UnboundConfigError(_NOT_BOUND_MESSAGE)
-        active_frame: OverrideFrame | None = current_override_frame()
+        active_frame: _OverrideFrame | None = self._override_var.get()
         return state.base if active_frame is None else state.snapshot_for(active_frame)
 
     def _peek_base(self) -> T | None:
@@ -279,7 +373,7 @@ def _build_bound_state(base: T, schema: type[T], plugins: Plugins) -> _BoundStat
         dumped: object = cast("object", TypeAdapter(schema).dump_python(base))
     except PydanticSchemaGenerationError as error:
         raise SchemaError(
-            "LazyConfig requires a Pydantic-serializable schema for context.override() overlays; "
+            "LazyConfig requires a Pydantic-serializable schema for override() overlays; "
             + f"{schema.__name__} is not serializable by Pydantic TypeAdapter.",
         ) from error
     try:
@@ -300,7 +394,7 @@ class _LazyProxy(Generic[T]):
     """Internal proxy object returned by LazyConfig.value.
 
     Forwards every attribute access to the wrapped config value after checking
-    context.current_override(). isinstance() works via __class__ forwarding.
+    the handle's active override() scope. isinstance() works via __class__ forwarding.
     The same proxy instance is returned on every LazyConfig.value access so
     ``from myapp.config import config`` stays a stable reference.
     """

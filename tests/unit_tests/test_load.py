@@ -217,6 +217,25 @@ def test_resolution_spec_with_overrides_appended_source_carries_the_overrides() 
     assert appended.fetch() == {"port": 2}
 
 
+def test_resolution_spec_with_overrides_expands_top_level_dotted_keys() -> None:
+    base = ResolutionSpec.schemaless(
+        [MemorySource({"database": {"host": "base", "port": 5432}, "labels": {"a.b": "1"}})],
+    )
+
+    spliced = base.with_overrides({"database.host": "override", "labels": {"c.d": "2"}})
+    loaded = spliced.load()
+
+    assert loaded["database"] == {"host": "override", "port": 5432}
+    assert loaded["labels"] == {"a.b": "1", "c.d": "2"}
+
+
+def test_resolution_spec_with_overrides_rejects_conflicting_dotted_keys() -> None:
+    base = ResolutionSpec(SinglePort, (MemorySource({"port": 1}),))
+
+    with pytest.raises(ValueError, match="conflicting override entries"):
+        _ = base.with_overrides({"database": {"host": "a"}, "database.host": "b"})
+
+
 def test_resolution_spec_with_overrides_preserves_schema_profile_and_plugins() -> None:
     plugin = object()
     base = ResolutionSpec(SinglePort, (MemorySource({"port": 1}),), profile="prod", plugins=(plugin,))
@@ -390,3 +409,31 @@ def test_resolution_spec_explain_with_async_only_source_points_to_spec_explain_a
     message = str(exc_info.value)
     assert "vault" in message
     assert "spec.explain_async()" in message
+
+
+def test_public_namespace_exports_focus_root_and_route_extension_types_to_subpackages() -> None:
+    import confiq
+    import confiq.plugins
+    import confiq.source
+
+    assert {"OverrideScope", "Source", "SyncSource", "AsyncSource"}.issubset(set(confiq.__all__))
+    assert {
+        "context",
+        "hookimpl",
+        "Plugins",
+        "FetchedEntry",
+        "FieldAnnotations",
+        "Provenance",
+        "CommandContext",
+    }.isdisjoint(set(confiq.__all__))
+    assert not hasattr(confiq, "context")
+    assert {
+        "ConfiqSpec",
+        "FetchedEntry",
+        "FieldAnnotations",
+        "Plugins",
+        "Provenance",
+        "SchemaAdapter",
+        "hookimpl",
+    } == set(confiq.plugins.__all__)
+    assert {"AliasedSource", "CommandContext"}.issubset(set(confiq.source.__all__))

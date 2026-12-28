@@ -1,9 +1,10 @@
 """Integration tests pinning the ambient proxy (`confiq.LazyConfig` + `_LazyProxy`).
 
-These drive real bind()/bind_spec()/bind_value()/bound_to() plus the context.override
-snapshot overlay (ADR 0031, 0059): a nested read under an override proves the merge is
-applied through the whole snapshot, not just the first hop. Async override paths run via
-asyncio.run inside sync tests, matching the repo convention (no pytest-asyncio).
+These drive real bind()/bind_spec()/bind_value()/bound_to() plus the per-handle
+LazyConfig.override() snapshot overlay (ADR 0031, 0059, 0063, 0064): a nested read under
+an override proves the merge is applied through the whole snapshot, not just the first hop.
+Async override paths run via asyncio.run inside sync tests, matching the repo convention
+(no pytest-asyncio).
 """
 
 from __future__ import annotations
@@ -13,6 +14,8 @@ import asyncio
 import copy
 import gc
 import re
+from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -26,17 +29,18 @@ from confiq import ArgparseSource
 from confiq import FileSource
 from confiq import LazyConfig
 from confiq import MemorySource
+from confiq import OverrideScope
 from confiq import ResolutionSpec
 from confiq import SchemalessConfig
-from confiq import hookimpl
+from confiq import load
 from confiq._lazy import _NOT_BOUND_MESSAGE
+from confiq._lazy import _REENTRANT_OVERRIDE_MESSAGE
 from confiq._lazy import _UNSUPPORTED_SCHEMA_MESSAGE
 from confiq._lazy import _UnboundConfigError
-from confiq.context import async_override
-from confiq.context import override
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
 from confiq.exceptions import SchemaError
+from confiq.plugins import hookimpl
 from tests.helpers import AsyncMemorySource
 from tests.helpers import DbConfig
 
@@ -216,9 +220,10 @@ def test_nested_read_after_bind_returns_the_base_value() -> None:
 
 
 def test_nested_read_under_override_reflects_the_override_and_merges_siblings() -> None:
-    config = _bound_lazy().value
+    lazy = _bound_lazy()
+    config = lazy.value
 
-    with override({"database": {"host": "overridden-host"}}):
+    with lazy.override({"database": {"host": "overridden-host"}}):
         assert config.database.host == "overridden-host"
         assert config.database.port == 5432
         assert config.name == "base-name"
@@ -237,7 +242,7 @@ def test_override_is_validated_once_per_install(monkeypatch: pytest.MonkeyPatch)
 
     monkeypatch.setattr(lazy._state.adapter, "validate", _counting)
 
-    with override({"database": {"host": "overridden-host"}}):
+    with lazy.override({"database": {"host": "overridden-host"}}):
         _ = config.database.host
         _ = config.name
 
@@ -245,9 +250,10 @@ def test_override_is_validated_once_per_install(monkeypatch: pytest.MonkeyPatch)
 
 
 def test_invalid_override_raises_validation_error_naming_the_override() -> None:
-    config = _bound_lazy().value
+    lazy = _bound_lazy()
+    config = lazy.value
 
-    with override({"database": {"port": "not-a-port"}}), pytest.raises(ConfigValidationError) as exc_info:
+    with lazy.override({"database": {"port": "not-a-port"}}), pytest.raises(ConfigValidationError) as exc_info:
         _ = config.database.port
 
     error = exc_info.value
@@ -266,7 +272,7 @@ def test_reset_clears_the_cache_and_reverts_to_not_bound() -> None:
     lazy = _bound_lazy()
     config = lazy.value
 
-    with override({"database": {"host": "overridden-host"}}):
+    with lazy.override({"database": {"host": "overridden-host"}}):
         _ = config.database.host
         assert lazy._state is not None
         assert len(lazy._state.override_cache) == 1
@@ -282,7 +288,7 @@ def test_override_cache_evicts_entries_when_override_exits() -> None:
     config = lazy.value
 
     for index in range(5):
-        with override({"database": {"host": f"host-{index}"}}):
+        with lazy.override({"database": {"host": f"host-{index}"}}):
             assert config.database.host == f"host-{index}"
 
     _ = gc.collect()
@@ -290,13 +296,15 @@ def test_override_cache_evicts_entries_when_override_exits() -> None:
     assert len(lazy._state.override_cache) == 0
 
 
-def test_override_isolates_from_external_mutation_during_block() -> None:
-    config = _bound_lazy().value
+def test_override_isolates_from_external_mutation_before_first_read() -> None:
+    lazy = _bound_lazy()
+    config = lazy.value
     raw: dict[str, Any] = {"database": {"host": "first-host"}}
 
-    with override(raw):
-        assert config.database.host == "first-host"
-        raw["database"]["host"] = "mutated-host"
+    scope = lazy.override(raw)
+    raw["database"]["host"] = "mutated-before-enter"
+    with scope:
+        raw["database"]["host"] = "mutated-during-block"
         assert config.database.host == "first-host"
 
 
@@ -312,13 +320,15 @@ def test_failed_rebind_leaves_prior_bound_state_intact() -> None:
 
 
 def test_async_override_flows_through_the_proxy_identically() -> None:
-    config = _bound_lazy().value
+    lazy = _bound_lazy()
+    config = lazy.value
 
     async def scenario() -> str:
-        async with async_override({"database": {"host": "async-host"}}):
+        async with lazy.override({"database": {"host": "async-host"}}):
             return config.database.host
 
     assert asyncio.run(scenario()) == "async-host"
+    assert config.database.host == "base-host"
 
 
 def test_probe_on_unbound_proxy_degrades_but_direct_read_still_raises() -> None:
@@ -381,9 +391,10 @@ def test_bind_appends_extra_sources_at_highest_precedence() -> None:
 
 
 def test_deref_while_unbound_even_under_override_raises_not_bound_error() -> None:
-    config = _make_lazy().value
+    lazy = _make_lazy()
+    config = lazy.value
 
-    with override({"name": "overridden"}), pytest.raises(_UnboundConfigError, match=re.escape(_NOT_BOUND_MESSAGE)):
+    with lazy.override({"name": "overridden"}), pytest.raises(_UnboundConfigError, match=re.escape(_NOT_BOUND_MESSAGE)):
         _ = config.name
 
 
@@ -401,7 +412,7 @@ def test_bind_value_bypasses_production_sources_and_supports_overrides() -> None
 
     assert lazy.bound is True
     assert lazy.value.pin.get_secret_value() == 4242
-    with override({"debug": True}):
+    with lazy.override({"debug": True}):
         assert lazy.value.debug is True
         assert lazy.value.api_key.get_secret_value() == "test-secret"
 
@@ -448,7 +459,7 @@ def test_invalid_override_on_secret_field_withholds_raw_original_error() -> None
     lazy.bind()
     bad_input = "not-an-int-value"
 
-    with override({"pin": bad_input}), pytest.raises(ConfigValidationError) as exc_info:
+    with lazy.override({"pin": bad_input}), pytest.raises(ConfigValidationError) as exc_info:
         _ = lazy.value.pin
 
     error = exc_info.value
@@ -464,7 +475,7 @@ def test_bind_value_secret_schema_redacts_invalid_override_error() -> None:
     lazy.bind_value(_SecretAppConfig(pin=Secret(1234)))
     bad_input = "secret-bad-pin"
 
-    with override({"pin": bad_input}), pytest.raises(ConfigValidationError) as exc_info:
+    with lazy.override({"pin": bad_input}), pytest.raises(ConfigValidationError) as exc_info:
         _ = lazy.value.pin
 
     assert exc_info.value.original is None
@@ -537,7 +548,7 @@ def test_lazy_config_supports_dataclass_schema_with_bind_value_and_override() ->
 
     with lazy.bound_to(base):
         assert lazy.value.database.host == "dc-host"
-        with override({"database": {"port": 6432}}):
+        with lazy.override({"database": {"port": 6432}}):
             assert lazy.value.database.host == "dc-host"
             assert lazy.value.database.port == 6432
     assert lazy.bound is False
@@ -581,3 +592,188 @@ def test_lazy_config_wraps_non_pydantic_plugin_schema_serialization_failure_in_s
 
     with pytest.raises(SchemaError, match="Pydantic-serializable"):
         lazy.bind()
+
+
+def test_override_stacks_and_merges_nested_blocks_restoring_outer_on_exit() -> None:
+    lazy = _bound_lazy()
+    config = lazy.value
+
+    with lazy.override({"database.host": "outer-host", "name": "outer-name"}):
+        assert config.database.host == "outer-host"
+        assert config.database.port == 5432
+        assert config.name == "outer-name"
+        with lazy.override({"database.port": 6432, "name": "inner-name"}):
+            assert config.database.host == "outer-host"
+            assert config.database.port == 6432
+            assert config.name == "inner-name"
+        assert config.database.host == "outer-host"
+        assert config.database.port == 5432
+        assert config.name == "outer-name"
+
+    assert config.database.host == "base-host"
+    assert config.name == "base-name"
+
+
+class _LabeledAppConfig(BaseModel):
+    database: DbConfig
+    labels: dict[str, str]
+
+
+def test_override_expands_top_level_dotted_keys_and_preserves_literal_dots_inside_nested_mappings() -> None:
+    lazy = LazyConfig(
+        _LabeledAppConfig,
+        [
+            MemorySource(
+                {
+                    "database": {"host": "base-host", "port": 5432},
+                    "labels": {"app.kubernetes.io/part-of": "core"},
+                },
+            ),
+        ],
+    )
+    lazy.bind()
+
+    with lazy.override({"database.host": "dotted-host", "labels": {"app.kubernetes.io/name": "api"}}):
+        assert lazy.value.database.host == "dotted-host"
+        assert lazy.value.database.port == 5432
+        assert lazy.value.labels == {
+            "app.kubernetes.io/part-of": "core",
+            "app.kubernetes.io/name": "api",
+        }
+
+
+def test_override_is_isolated_per_handle() -> None:
+    first = _bound_lazy()
+    second = _bound_lazy()
+
+    with first.override({"database.host": "first-only"}):
+        assert first.value.database.host == "first-only"
+        assert second.value.database.host == "base-host"
+
+
+def test_load_ignores_active_lazy_override() -> None:
+    lazy = _bound_lazy()
+
+    with lazy.override({"database.host": "overridden-host"}):
+        loaded = load(AppConfig, [MemorySource(_BASE_DATA)])
+
+    assert loaded.database.host == "base-host"
+
+
+def test_async_override_isolates_concurrent_tasks() -> None:
+    lazy = _bound_lazy()
+    config = lazy.value
+
+    async def worker(host: str) -> tuple[str, str]:
+        async with lazy.override({"database.host": host}):
+            before = config.database.host
+            await asyncio.sleep(0)
+            after = config.database.host
+            return before, after
+
+    async def scenario() -> list[tuple[str, str]]:
+        return list(await asyncio.gather(worker("task-a"), worker("task-b")))
+
+    assert asyncio.run(scenario()) == [("task-a", "task-a"), ("task-b", "task-b")]
+    assert config.database.host == "base-host"
+
+
+def test_override_scope_implements_sync_and_async_context_manager_abcs() -> None:
+    lazy = _bound_lazy()
+    scope = lazy.override({"name": "typed"})
+
+    assert isinstance(scope, OverrideScope)
+    assert isinstance(scope, AbstractContextManager)
+    assert isinstance(scope, AbstractAsyncContextManager)
+
+
+def test_override_scope_refuses_nested_reentry() -> None:
+    lazy = _bound_lazy()
+    scope = lazy.override({"name": "reused"})
+
+    with scope:
+        assert lazy.value.name == "reused"
+        with pytest.raises(RuntimeError, match=re.escape(_REENTRANT_OVERRIDE_MESSAGE)), scope:
+            pass  # pragma: no cover
+
+    assert lazy.value.name == "base-name"
+
+
+def test_override_scope_allows_sequential_reuse() -> None:
+    lazy = _bound_lazy()
+    scope = lazy.override({"name": "reused"})
+
+    with scope:
+        assert lazy.value.name == "reused"
+    with scope:
+        assert lazy.value.name == "reused"
+
+    assert lazy.value.name == "base-name"
+
+
+def test_override_restores_outer_and_base_state_when_sync_exception_escapes() -> None:
+    lazy = _bound_lazy()
+    inner_scope = lazy.override({"name": "inner"})
+    observed_inner: str | None = None
+
+    def _enter_and_fail() -> None:
+        nonlocal observed_inner
+        with inner_scope:
+            observed_inner = lazy.value.name
+            raise RuntimeError("boom")
+
+    with lazy.override({"name": "outer"}):
+        with pytest.raises(RuntimeError, match="boom"):
+            _enter_and_fail()
+        assert lazy.value.name == "outer"
+
+    assert observed_inner == "inner"
+    assert lazy.value.name == "base-name"
+    with inner_scope:
+        assert lazy.value.name == "inner"
+
+
+def test_async_override_restores_outer_and_base_state_when_exception_escapes() -> None:
+    lazy = _bound_lazy()
+    inner_scope = lazy.override({"name": "async-inner"})
+    observed_inner: str | None = None
+
+    async def _enter_and_fail() -> None:
+        nonlocal observed_inner
+        async with inner_scope:
+            observed_inner = lazy.value.name
+            raise RuntimeError("async-boom")
+
+    async def scenario() -> None:
+        async with lazy.override({"name": "async-outer"}):
+            with pytest.raises(RuntimeError, match="async-boom"):
+                await _enter_and_fail()
+            assert lazy.value.name == "async-outer"
+
+    asyncio.run(scenario())
+
+    assert observed_inner == "async-inner"
+    assert lazy.value.name == "base-name"
+    with inner_scope:
+        assert lazy.value.name == "async-inner"
+
+
+@pytest.mark.parametrize(
+    ("bad_data", "match"),
+    [
+        pytest.param({1: "bad"}, "mapping keys must be str", id="non-str-key"),
+        pytest.param({"database..host": "bad"}, "empty path segment", id="malformed-dotted"),
+        pytest.param({"database": {"host": "a"}, "database.host": "b"}, "conflicting override entries", id="conflict"),
+    ],
+)
+def test_override_rejects_invalid_mappings_eagerly(bad_data: object, match: str) -> None:
+    lazy = _bound_lazy()
+
+    with pytest.raises(ValueError, match=match):
+        _ = lazy.override(bad_data)  # pyright: ignore[reportArgumentType]  # exercising runtime guard
+
+
+def test_not_bound_message_mentions_all_binding_methods() -> None:
+    assert "bind()" in _NOT_BOUND_MESSAGE
+    assert "bind_value()" in _NOT_BOUND_MESSAGE
+    assert "bound_to()" in _NOT_BOUND_MESSAGE

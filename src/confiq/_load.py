@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from typing import Any
 from typing import Generic
 
+from confiq._paths import expand_dotted_overrides
 from confiq._resolve import require_source_sequence
 from confiq._resolve import require_sync_sources
 from confiq._resolve import resolve
@@ -37,13 +38,15 @@ _ENTRY_SCHEMALESS_HINT: str = "pass SchemalessConfig for schemaless resolution"
 
 @dataclass(frozen=True)
 class ResolutionSpec(Generic[T]):
-    """Immutable bundle of schema, sources, profile, and plugins for resolution (design.md §7.1, ADR 0061, 0062).
+    """Immutable bundle of schema, ordered sources, profile, and plugins (ADR 0061, 0062).
 
-    Pass ``SchemalessConfig`` (or call ``ResolutionSpec.schemaless()``) for untyped
-    resolution. Coerces ``sources`` and ``plugins`` to tuples in ``__post_init__`` so
-    external list mutations cannot alter a frozen spec. Compose new specs with
-    ``with_sources()`` and ``with_overrides()``, and call ``load()``, ``load_async()``,
-    ``explain()``, or ``explain_async()`` to execute the spec.
+    ``sources`` are ordered from **lowest to highest precedence**: later sources override
+    earlier ones at each leaf (nested dicts deep-merge; lists replace wholesale). Pass
+    ``SchemalessConfig`` (or call ``ResolutionSpec.schemaless()``) for untyped resolution.
+    Coerces ``sources`` and ``plugins`` to tuples in ``__post_init__`` so external list
+    mutations cannot alter a frozen spec. Compose derived specs with ``with_sources()``
+    and ``with_overrides()``, and call ``load()``, ``load_async()``, ``explain()``, or
+    ``explain_async()`` to execute the spec.
     """
 
     schema: type[T]
@@ -69,8 +72,15 @@ class ResolutionSpec(Generic[T]):
         return replace(self, sources=(*self.sources, *extra_sources))
 
     def with_overrides(self, overrides: Mapping[str, Any]) -> ResolutionSpec[T]:
-        """Return a new spec with a highest-precedence MemorySource of *overrides* appended (ADR 0028, 0060)."""
-        override_source: MemorySource = MemorySource(overrides, name=_OVERRIDES_SOURCE_NAME)
+        """Return a new spec with a highest-precedence MemorySource of *overrides* appended (ADR 0028, 0060, 0064).
+
+        Accepts nested dicts (``{"db": {"host": "x"}}``) or top-level dotted keys
+        (``{"db.host": "x"}``). Keys inside nested dicts are preserved verbatim.
+        """
+        override_source: MemorySource = MemorySource(
+            expand_dotted_overrides(overrides),
+            name=_OVERRIDES_SOURCE_NAME,
+        )
         return self.with_sources(override_source)
 
     def load(self) -> T:
@@ -176,11 +186,12 @@ def load(
     profile: str | None = None,
     plugins: Plugins = (),
 ) -> T:
-    """Resolve configuration synchronously from *schema* and *sources* (design.md §7.2, ADR 0061, 0062).
+    """Resolve configuration synchronously from *schema* and ordered *sources*.
 
-    Pass ``SchemalessConfig`` as *schema* for untyped resolution. Raises TypeError for a
-    non-type *schema*, invalid *sources*, *profile*, or *plugins*, and ConfiqError if any
-    source is async-only; propagates MissingConfigError and ConfigValidationError on
+    *sources* merge from **lowest to highest precedence** (later entries win). Pass
+    ``SchemalessConfig`` as *schema* for untyped resolution. Raises TypeError for a
+    non-type *schema* or invalid *sources*, *profile*, or *plugins*, and ConfiqError if
+    any source is async-only; propagates MissingConfigError and ConfigValidationError on
     validation failure. For a prebuilt ResolutionSpec, call ``spec.load()``.
     """
     require_schema_type(schema, caller="load()", schemaless_hint=_ENTRY_SCHEMALESS_HINT)
@@ -198,9 +209,10 @@ async def load_async(
     profile: str | None = None,
     plugins: Plugins = (),
 ) -> T:
-    """Resolve configuration asynchronously from *schema* and *sources* (design.md §7.3, ADR 0061, 0062).
+    """Resolve configuration asynchronously from *schema* and ordered *sources*.
 
-    Pass ``SchemalessConfig`` as *schema* for untyped resolution. Raises TypeError for a
+    *sources* merge from **lowest to highest precedence** (later entries win). Pass
+    ``SchemalessConfig`` as *schema* for untyped resolution. Raises TypeError for a
     non-type *schema* or invalid *sources*, *profile*, or *plugins*. Gathers AsyncSources
     concurrently on the running loop and executes sync sources inline. For a prebuilt
     ResolutionSpec, call ``await spec.load_async()``.
@@ -216,11 +228,12 @@ def explain(
     profile: str | None = None,
     plugins: Plugins = (),
 ) -> Explanation[T]:
-    """Resolve configuration synchronously and return a frozen Explanation[T] (ADR 0056, 0061, 0062).
+    """Resolve configuration synchronously and return a frozen Explanation[T].
 
-    Pass ``SchemalessConfig`` as *schema* for untyped resolution. Raises TypeError for a
-    non-type *schema*, invalid *sources*, *profile*, or *plugins*, and ConfiqError if any
-    source is async-only; propagates MissingConfigError and ConfigValidationError on
+    *sources* merge from **lowest to highest precedence** (later entries win). Pass
+    ``SchemalessConfig`` as *schema* for untyped resolution. Raises TypeError for a
+    non-type *schema* or invalid *sources*, *profile*, or *plugins*, and ConfiqError if
+    any source is async-only; propagates MissingConfigError and ConfigValidationError on
     validation failure. For a prebuilt ResolutionSpec, call ``spec.explain()``.
     """
     require_schema_type(schema, caller="explain()", schemaless_hint=_ENTRY_SCHEMALESS_HINT)
@@ -238,9 +251,10 @@ async def explain_async(
     profile: str | None = None,
     plugins: Plugins = (),
 ) -> Explanation[T]:
-    """Resolve configuration asynchronously and return a frozen Explanation[T] (ADR 0056, 0061, 0062).
+    """Resolve configuration asynchronously and return a frozen Explanation[T].
 
-    Pass ``SchemalessConfig`` as *schema* for untyped resolution. Raises TypeError for a
+    *sources* merge from **lowest to highest precedence** (later entries win). Pass
+    ``SchemalessConfig`` as *schema* for untyped resolution. Raises TypeError for a
     non-type *schema* or invalid *sources*, *profile*, or *plugins*. For a prebuilt
     ResolutionSpec, call ``await spec.explain_async()``.
     """
