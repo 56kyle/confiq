@@ -110,9 +110,13 @@ def test_resolution_spec_rejects_none_schema_pointing_to_schemaless() -> None:
     ("entry_name", "invoke"),
     [
         pytest.param("load()", lambda: load(None, [MemorySource({"port": 1})]), id="load"),  # pyright: ignore[reportArgumentType]  # exercising runtime guard
-        pytest.param("load_async()", lambda: asyncio.run(load_async(None, [MemorySource({"port": 1})])), id="load_async"),  # pyright: ignore[reportArgumentType]  # exercising runtime guard
+        pytest.param(
+            "load_async()", lambda: asyncio.run(load_async(None, [MemorySource({"port": 1})])), id="load_async"
+        ),  # pyright: ignore[reportArgumentType]  # exercising runtime guard
         pytest.param("explain()", lambda: explain(None, [MemorySource({"port": 1})]), id="explain"),  # pyright: ignore[reportArgumentType]  # exercising runtime guard
-        pytest.param("explain_async()", lambda: asyncio.run(explain_async(None, [MemorySource({"port": 1})])), id="explain_async"),  # pyright: ignore[reportArgumentType]  # exercising runtime guard
+        pytest.param(
+            "explain_async()", lambda: asyncio.run(explain_async(None, [MemorySource({"port": 1})])), id="explain_async"
+        ),  # pyright: ignore[reportArgumentType]  # exercising runtime guard
     ],
 )
 def test_convenience_entry_points_reject_none_schema_naming_caller(

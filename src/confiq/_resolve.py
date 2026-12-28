@@ -334,7 +334,9 @@ def require_source_sequence(sources: object) -> tuple[Source, ...]:
     for entry in sources:
         if not isinstance(entry, Source):
             missing: list[str] = [attr for attr in ("name", "profile") if not hasattr(entry, attr)]
-            detail: str = f" (missing required attribute(s): {', '.join(repr(attr) for attr in missing)})" if missing else ""
+            detail: str = (
+                f" (missing required attribute(s): {', '.join(repr(attr) for attr in missing)})" if missing else ""
+            )
             raise TypeError(f"expected a Source in sources, got {type(entry).__name__}{detail}.")
         validated.append(entry)
     return tuple(validated)

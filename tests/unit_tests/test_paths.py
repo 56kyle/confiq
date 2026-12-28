@@ -184,13 +184,31 @@ def test_expand_dotted_overrides_accepts_read_only_mapping_proxy() -> None:
         pytest.param({"host.": "value"}, "empty path segment", id="trailing-dot"),
         pytest.param({"db..host": "value"}, "empty path segment", id="consecutive-dots"),
         pytest.param({1: "value"}, "mapping keys must be str", id="non-str-key"),
-        pytest.param({"db": {"host": "a"}, "db.host": "b"}, "conflicting override entries.*'db.host'", id="leaf-conflict-nested-first"),
-        pytest.param({"db.host": "b", "db": {"host": "a"}}, "conflicting override entries.*'db.host'", id="leaf-conflict-dotted-first"),
+        pytest.param(
+            {"db": {"host": "a"}, "db.host": "b"},
+            "conflicting override entries.*'db.host'",
+            id="leaf-conflict-nested-first",
+        ),
+        pytest.param(
+            {"db.host": "b", "db": {"host": "a"}},
+            "conflicting override entries.*'db.host'",
+            id="leaf-conflict-dotted-first",
+        ),
         pytest.param({"db": "scalar", "db.host": "b"}, "conflicting override entries.*'db'", id="scalar-then-dotted"),
         pytest.param({"db.host": "b", "db": "scalar"}, "conflicting override entries.*'db'", id="dotted-then-scalar"),
-        pytest.param({"db": {"host": "a"}, "db.host.sub": "b"}, "conflicting override entries.*'db.host'", id="nested-scalar-then-deeper-dotted"),
-        pytest.param({"db.host.sub": "b", "db": {"host": "a"}}, "conflicting override entries.*'db.host'", id="deeper-dotted-then-nested-scalar"),
-        pytest.param({"a": {"b": {"x": 1}}, "a.b": {"x": 2}}, "conflicting override entries.*'a.b.x'", id="deep-leaf-conflict"),
+        pytest.param(
+            {"db": {"host": "a"}, "db.host.sub": "b"},
+            "conflicting override entries.*'db.host'",
+            id="nested-scalar-then-deeper-dotted",
+        ),
+        pytest.param(
+            {"db.host.sub": "b", "db": {"host": "a"}},
+            "conflicting override entries.*'db.host'",
+            id="deeper-dotted-then-nested-scalar",
+        ),
+        pytest.param(
+            {"a": {"b": {"x": 1}}, "a.b": {"x": 2}}, "conflicting override entries.*'a.b.x'", id="deep-leaf-conflict"
+        ),
     ],
 )
 def test_expand_dotted_overrides_rejects_malformed_and_conflicting_inputs(
