@@ -48,7 +48,13 @@ _REMOTE_BACKENDS: dict[str, _RemoteBackend] = {
 
 
 class FileSource:
-    """Source that reads a local file or remote fsspec URI and parses it via a Loader (ADR 0040, 0052)."""
+    """Read a local file or remote ``fsspec`` URI and decode it via a ``Loader``.
+
+    Format is inferred from the path suffix (``.json`` built in; ``.toml`` via stdlib
+    ``tomllib`` on Python 3.11+ or ``confiq[toml]``; ``.yaml``/``.yml`` via
+    ``confiq[yaml]``). Remote URIs such as ``s3://``, ``gs://``, or ``abfs://`` require
+    the matching extra (``confiq[s3]``, ``confiq[gcs]``, ``confiq[adl]``).
+    """
 
     def __init__(
         self,
@@ -59,6 +65,19 @@ class FileSource:
         profile: str | None = None,
         storage_options: Mapping[str, Any] | None = None,
     ) -> None:
+        """Create a local or remote file source.
+
+        Args:
+            path: Local filesystem path or remote URI (e.g. ``"config.toml"`` or
+                ``"s3://bucket/app.yaml"``). Raises ValueError if empty.
+            loader: Optional explicit Loader overriding suffix-based format detection.
+            required: If True (default), raise SourceNotFoundError when the file is
+                absent. Pass ``required=False`` for optional override files so absence
+                contributes ``{}``.
+            profile: Optional profile tag restricting participation to that profile.
+            storage_options: Optional backend options forwarded to ``fsspec`` for remote
+                URIs. Raises ValueError if supplied for a local path.
+        """
         location: str = str(path)
         if not location.strip():
             raise ValueError("FileSource path must not be empty")

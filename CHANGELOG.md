@@ -1,3 +1,24 @@
+## v0.4.0 (2026-12-28)
+
+### Feat
+
+- **overrides**: move overrides to LazyConfig.override and focus namespaces
+- **handle**: hold strong reload subscriber references by default
+- **source**: add dotenv prefix parity, env warnings, and error hints
+- **schema**: use SchemalessConfig as schema type and retire None
+- **load**: require a schema type in ResolutionSpec.__init__
+- **load**: move spec execution to ResolutionSpec methods
+- **load**: allow keyword spec argument across entry points
+
+### Fix
+
+- **load**: validate ResolutionSpec profile and polish boundary errors
+- **resolve**: validate source sequences before reading attributes
+
+### Refactor
+
+- **resolve**: narrow sync sources at public boundaries
+
 ## v0.3.0 (2026-12-19)
 
 ### BREAKING CHANGE

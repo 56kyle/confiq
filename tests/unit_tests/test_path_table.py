@@ -14,6 +14,7 @@ from pydantic import Secret
 from pydantic import SecretBytes
 from pydantic import SecretStr
 
+from confiq import SchemalessConfig
 from confiq._field import ConfigField
 from confiq.adapter._path_table import NestedSchema
 from confiq.adapter._path_table import _unwrap_field_type
@@ -274,11 +275,11 @@ class _CustomNonSchema:
 @pytest.mark.parametrize(
     "schema",
     [
-        pytest.param(None, id="schemaless"),
+        pytest.param(SchemalessConfig, id="schemaless"),
         pytest.param(_CustomNonSchema, id="custom-non-builtin"),
     ],
 )
-def test_secret_paths_with_non_builtin_returns_empty(schema: type[object] | None) -> None:
+def test_secret_paths_with_non_builtin_returns_empty(schema: type[object]) -> None:
     assert secret_paths(schema) == frozenset()
 
 

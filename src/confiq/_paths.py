@@ -42,7 +42,7 @@ def is_str_dict(value: object) -> TypeGuard[dict[str, object]]:
     return all(isinstance(key, str) for key in value)
 
 
-def validate_str_keyed_mapping(value: object) -> dict[str, Any]:
+def validate_str_keyed_mapping(value: object) -> dict[str, object]:
     """Validate *value* is a Mapping whose keys (and nested mapping keys) are all str.
 
     Returns a new dict copy with nested mappings converted to plain dicts recursively.
@@ -53,9 +53,9 @@ def validate_str_keyed_mapping(value: object) -> dict[str, Any]:
     return _copy_str_mapping(value, path="")
 
 
-def _copy_str_mapping(mapping: Mapping[object, object], *, path: str) -> dict[str, Any]:
+def _copy_str_mapping(mapping: Mapping[object, object], *, path: str) -> dict[str, object]:
     """Recursively copy *mapping* into a plain dict, refusing any non-string key."""
-    validated: dict[str, Any] = {}
+    validated: dict[str, object] = {}
     for key, item in mapping.items():
         if not isinstance(key, str):
             location: str = f" at {path!r}" if path else ""
@@ -110,3 +110,80 @@ def ancestor_paths(paths: Iterable[str]) -> frozenset[str]:
             prefix = prefix.rpartition(".")[0]
             ancestors.add(prefix)
     return frozenset(ancestors)
+
+
+def expand_dotted_overrides(overrides: Mapping[str, Any]) -> dict[str, object]:
+    """Validate *overrides* and expand top-level dotted keys into nested dictionaries (ADR 0064).
+
+    Accepts nested dicts (``{"db": {"host": "x"}}``) and top-level dotted shorthand
+    (``{"db.host": "x"}``), while leaving keys inside nested dicts untouched so literal
+    dotted keys in mapping fields (such as labels) are preserved. Raises ValueError on
+    non-string keys, empty or malformed dotted segments, or conflicting entries targeting
+    the same path within *overrides*.
+    """
+    validated: dict[str, object] = validate_str_keyed_mapping(overrides)
+    expanded: dict[str, object] = {}
+    for key, value in validated.items():
+        if not key:
+            raise ValueError("override key must not be empty")
+        if "." not in key:
+            _merge_override_entry(expanded, (key,), value)
+            continue
+        segments: list[str] = key.split(".")
+        if "" in segments:
+            raise ValueError(f"override key {key!r} contains an empty path segment")
+        _merge_override_entry(expanded, segments, value)
+    return expanded
+
+
+def _merge_override_entry(
+    root: dict[str, object],
+    segments: Sequence[str],
+    value: object,
+) -> None:
+    """Insert *value* at *segments* inside *root*, raising ValueError on intra-mapping conflicts."""
+    cursor: dict[str, object] = root
+    for index, segment in enumerate(segments[:-1]):
+        if segment not in cursor:
+            branch: dict[str, object] = {}
+            cursor[segment] = branch
+            cursor = branch
+            continue
+        existing: object = cursor[segment]
+        if not is_str_dict(existing):
+            conflict: str = ".".join(segments[: index + 1])
+            raise _conflicting_override_error(conflict)
+        cursor = existing
+    leaf_key: str = segments[-1]
+    if leaf_key not in cursor:
+        cursor[leaf_key] = value
+        return
+    existing_leaf: object = cursor[leaf_key]
+    if is_str_dict(existing_leaf) and is_str_dict(value):
+        _merge_non_conflicting_dicts(existing_leaf, value, path_prefix=".".join(segments))
+        return
+    raise _conflicting_override_error(".".join(segments))
+
+
+def _merge_non_conflicting_dicts(
+    target: dict[str, object],
+    incoming: Mapping[str, object],
+    *,
+    path_prefix: str,
+) -> None:
+    """Recursively merge *incoming* into *target*, raising ValueError if any path collides."""
+    for key, value in incoming.items():
+        path: str = f"{path_prefix}.{key}"
+        if key not in target:
+            target[key] = value
+            continue
+        existing: object = target[key]
+        if is_str_dict(existing) and is_str_dict(value):
+            _merge_non_conflicting_dicts(existing, value, path_prefix=path)
+            continue
+        raise _conflicting_override_error(path)
+
+
+def _conflicting_override_error(path: str) -> ValueError:
+    """Build the ValueError raised when an override mapping targets *path* twice."""
+    return ValueError(f"conflicting override entries for path {path!r}")

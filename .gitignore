@@ -25,6 +25,7 @@ __pycache__
 *.pyo # Older optimization files
 
 # Virtual environments
+.direnv/
 .venv
 venv
 env

@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 
 class MemorySource:
-    """Immutable in-process data source for defaults, overrides, and tests (design.md §5.4, §11.2)."""
+    """Immutable in-process mapping source for defaults, overrides, and tests."""
 
     def __init__(
         self,
@@ -26,6 +26,15 @@ class MemorySource:
         name: str = "memory",
         profile: str | None = None,
     ) -> None:
+        """Create an immutable in-memory source from a deep copy of *data*.
+
+        Args:
+            data: Config-path-shaped nested string-keyed mapping. Deep-copied on
+                construction and on every ``fetch()`` call.
+            name: Human-readable source label shown in provenance and error messages
+                (defaults to ``"memory"``).
+            profile: Optional profile tag restricting participation to that profile.
+        """
         self._data: dict[str, Any] = copy.deepcopy(validate_str_keyed_mapping(data))
         self._name: str = name
         self.profile: str | None = profile
@@ -55,6 +64,14 @@ class MutableMemorySource:
         name: str = "memory",
         profile: str | None = None,
     ) -> None:
+        """Create a thread-safe mutable in-memory source.
+
+        Args:
+            data: Optional initial string-keyed mapping (defaults to empty ``{}``).
+            name: Human-readable source label shown in provenance and error messages
+                (defaults to ``"memory"``).
+            profile: Optional profile tag restricting participation to that profile.
+        """
         self._lock: threading.Lock = threading.Lock()
         self._data: dict[str, Any] = copy.deepcopy(validate_str_keyed_mapping(data)) if data is not None else {}
         self._name: str = name

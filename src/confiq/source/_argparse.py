@@ -15,7 +15,11 @@ if TYPE_CHECKING:
 
 
 class ArgparseSource:
-    """Binding source capturing explicitly-set arguments from an argparse.Namespace (ADR 0027, 0049)."""
+    """Binding source capturing explicitly-set arguments from an ``argparse.Namespace``.
+
+    Pass *parser* so arguments still holding their parser default are skipped, or use
+    ``default=argparse.SUPPRESS`` on arguments without passing *parser*.
+    """
 
     def __init__(
         self,
@@ -25,6 +29,16 @@ class ArgparseSource:
         *,
         profile: str | None = None,
     ) -> None:
+        """Snapshot explicitly-set CLI arguments from *namespace*.
+
+        Args:
+            namespace: Parsed ``argparse.Namespace`` returned by ``parser.parse_args()``.
+            parser: Optional ``ArgumentParser`` used to skip values still matching their
+                declared parser defaults.
+            bind_map: Optional mapping from argparse dest names to dotted config leaf
+                paths (e.g. ``{"verbose": "debug"}``) overriding convention matching.
+            profile: Optional profile tag restricting participation to that profile.
+        """
         self._bindings: tuple[RawBinding, ...] = _argparse_bindings(namespace, parser, bind_map or {})
         self.profile: str | None = profile
 

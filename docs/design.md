@@ -151,7 +151,7 @@ each step away trades one named guarantee for one named convenience, visibly.
 
 ### 4.1 Accepted schema types
 
-`BaseModel`, pydantic dataclass, stdlib dataclass, `TypedDict`, and schemaless (`schema=None`).
+`BaseModel`, pydantic dataclass, stdlib dataclass, `TypedDict`, and schemaless (`SchemalessConfig`).
 No `confiq` base class is required. An existing dataclass or `TypedDict` is accepted without
 rewriting it as a pydantic model.
 
@@ -242,7 +242,7 @@ universal path. pydantic is therefore a genuine, mandatory core dependency.
 The default is fully typed with no `Any` on reads. The typed-open middle ground — a typed
 core plus a permissive extra section — is available via `ConfigDict(extra="allow")` on
 pydantic schemas (extras land in `__pydantic_extra__`) and via an explicit
-`extra: dict[str, Any]` field on dataclasses and `TypedDict`s. Schemaless mode (§7.3) is the
+`extra: dict[str, Any]` field on dataclasses and `TypedDict`s. Schemaless mode (§7.4) is the
 full opt-out.
 
 ---
@@ -315,7 +315,7 @@ class Loader(Protocol):
 | Source                                                                | Purpose                                      | Dependency / extra                                                                                                                        |
 | --------------------------------------------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | `EnvSource(prefix=..., delimiter="__", *, aliases=...)`               | environment variables                        | core (stdlib)                                                                                                                             |
-| `DotenvSource(path=".env", *, aliases=..., required=False)`           | `.env` files                                 | `[dotenv]` (python-dotenv)                                                                                                                |
+| `DotenvSource(path=".env", *, prefix="", delimiter="__", aliases=..., required=False)` | `.env` files                                 | `[dotenv]` (python-dotenv)                                                                                                                |
 | `FileSource(path, loader=..., *, required=True, storage_options=...)` | local + remote files                         | core for local I/O; `[remote]` (fsspec) for remote URIs — per-backend extras `[s3]`, `[gcs]`, `[adl]` pull the matching fsspec filesystem |
 | `MemorySource(mapping)`                                               | immutable in-process data; testing & overrides | core                                                                                                                                      |
 | `MutableMemorySource(mapping=None)`                                   | thread-safe mutable in-process source (ADR 0059) | core                                                                                                                                    |
@@ -339,15 +339,21 @@ implemented.)
 
 Loaders: JSON (core), YAML (`[yaml]`), TOML (stdlib `tomllib` on 3.11+, `[toml]` otherwise).
 
-`EnvSource` and `DotenvSource` are the same flat `KEY=VALUE` shape (differing only in input —
-`os.environ` vs a parsed `.env`) and share one flat→nested translation. `aliases` maps a config
-path to the external var name that fills it — `aliases={"database.url": "DATABASE_URL"}` reads
-`$DATABASE_URL` and places it at `database.url`, overriding the prefix convention for that path.
-This is the source-side home for externally-fixed var names (`DATABASE_URL`, `PORT`) that do not
-fit an app's prefix; a field never declares its own var name (ADR 0048). Alias _targets_ are
-validated against the schema path table when a schema is present (§6.2 step 4), so a typo fails
-loudly; in schemaless mode (`schema=None`), there is no path table so target validation is skipped.
-(Structured sources — `FileSource`, `MemorySource` — already speak config paths and take no aliases.)
+`EnvSource` and `DotenvSource` share the same flat `KEY=VALUE` shape (differing only in input —
+`os.environ` vs a parsed `.env`) and one flat→nested translation (`prefix`, `delimiter="__"`, and
+`aliases`). Because both sources append `delimiter` after a non-empty `prefix` automatically
+(`EnvSource("APP")` matches `APP__DATABASE__HOST`), passing a non-empty `prefix` that ends with
+delimiter characters (such as `EnvSource("APP_")`) emits a `UserWarning` pointing to the intended
+prefix (ADR 0064). `aliases` maps a dotted config path to the external var name that fills it —
+`aliases={"database.url": "DATABASE_URL"}` reads `$DATABASE_URL` and places it at `database.url`,
+overriding the prefix convention for that path. This is the source-side home for externally-fixed
+var names (`DATABASE_URL`, `PORT`) that do not fit an app's prefix; a field never declares its own
+var name (ADR 0048). Alias _targets_ are validated against the schema path table when a schema is
+present (§6.2 step 4), so a typo fails loudly — and when a key/value swap looks likely
+(`{"DATABASE_URL": "database.url"}`), `UnknownBindTargetError` includes a swap remediation hint
+(ADR 0064). In schemaless mode (`SchemalessConfig`), there is no path table so target validation is
+skipped. (Structured sources — `FileSource`, `MemorySource` — already speak config paths and take
+no aliases.)
 
 ### 5.5 `required`: source presence
 
@@ -406,7 +412,7 @@ specification. Higher-index sources win on collision.
 
 ### 6.2 The resolver algorithm
 
-Given a `ResolutionSpec` (schema — possibly `None` — sources, profile, plugins):
+Given a `ResolutionSpec` (`schema`, `sources`, `profile`, `plugins`):
 
 1. **Profile filter.** If `profile` is given, drop any source whose `profile` is set and
    does not equal it.
@@ -419,15 +425,15 @@ Given a `ResolutionSpec` (schema — possibly `None` — sources, profile, plugi
    surfaces _raw parameter names + binding markers_ via `raw_bindings()` — its config paths
    depend on the schema, so no data is produced here (ADR 0027, 0032).
 3. **Adapter.** Resolve the `SchemaAdapter` for the schema type via the pluggy hook
-   (`schema=None` selects the schemaless adapter). This moves ahead of merge because the
+   (`SchemalessConfig` selects `SchemalessAdapter`, ADR 0062). This moves ahead of merge because the
    next step needs the path table, and the adapter depends only on `schema` + `plugins`
    (ADR 0049).
 4. **Bind.** Read `field_metadata` (the path table). Rewrite each binding source's raw names
    into config-path shape: an explicit `ConfigBind` marker wins; otherwise the name↔path
    convention (§10.2) binds against the leaf paths (ambiguity → `SchemaError`, no match →
    non-participating). Validate any source-side `aliases` _targets_ against the path table
-   here too when a schema is present (a bad target → `SchemaError`; skipped when `schema=None`
-   so schemaless debugging accepts production sources). A bound entry becomes config-path-shaped
+   here too when a typed schema is present (a bad target → `SchemaError`; skipped for
+   `SchemalessConfig` so schemaless debugging accepts production sources). A bound entry becomes config-path-shaped
    like any other before merge, so its leaves collide correctly and provenance names the
    binding source (ADR 0049, 0027, 0048, 0058).
 5. **Merge.** Deep-merge the resulting entries low → high: later wins, uniformly. Lists
@@ -493,15 +499,30 @@ and any plugins — is bundled into one immutable value:
 ```python
 @dataclass(frozen=True)
 class ResolutionSpec(Generic[T]):
-    schema: type[T] | None                       # None selects schemaless resolution
+    schema: type[T]                              # SchemalessConfig for schemaless resolution (ADR 0062)
     sources: Sequence[Source]
     profile: str | None = None
     plugins: Plugins = ()                        # custom sources / adapters / transforms
     def with_sources(self, *extra_sources: Source) -> ResolutionSpec[T]: ...  # append sources at highest precedence (ADR 0059)
-    def with_overrides(self, overrides: Mapping[str, Any]) -> ResolutionSpec[T]: ...  # append a highest-precedence MemorySource of overrides
+    def with_overrides(self, overrides: Mapping[str, Any]) -> ResolutionSpec[T]: ...  # append a highest-precedence MemorySource of overrides; supports top-level dotted shorthand (ADR 0060, 0064)
+    def load(self) -> T: ...                     # sync resolution (ADR 0061)
+    async def load_async(self) -> T: ...         # async resolution (ADR 0061)
+    def explain(self) -> Explanation[T]: ...     # sync resolution with provenance (ADR 0056, 0061)
+    async def explain_async(self) -> Explanation[T]: ...  # async resolution with provenance (ADR 0056, 0061)
+
+    @staticmethod
+    def schemaless(sources: Sequence[Source], *,
+                   profile: str | None = None,
+                   plugins: Plugins = ()) -> ResolutionSpec[SchemalessConfig]: ...
 ```
 
-`load()` (§7.2) and `ConfigHandle` (§8) both take a spec, so they cannot drift: a handle is
+`ResolutionSpec` is a standard frozen dataclass whose `schema` is always a `type[T]` (passing
+`None` raises `TypeError` pointing to `SchemalessConfig` and `ResolutionSpec.schemaless()`, ADR
+0062). Both `ResolutionSpec(SchemalessConfig, sources)` and `ResolutionSpec.schemaless(sources)`
+produce a `ResolutionSpec[SchemalessConfig]`, and `dataclasses.replace()` works on every spec.
+
+`spec.load()` / `spec.load_async()`, `load()` (§7.2), `LazyConfig.from_spec(spec)` (§8.4), and
+`ConfigHandle(spec)` (§8.2) all run through `ResolutionSpec`, so they cannot drift: a handle is
 exactly "hold this spec and re-run it." Plugins live here, not on the handle, because they
 describe _how to resolve_, not the reload lifecycle — and they therefore persist across a
 handle's reloads for free, because the spec persists.
@@ -509,65 +530,53 @@ handle's reloads for free, because the spec persists.
 ### 7.2 `load` (synchronous)
 
 ```python
-@overload
-def load(spec: ResolutionSpec[T]) -> T: ...
-@overload
 def load(schema: type[T], sources: Sequence[SyncCapable], *,   # SyncCapable = SyncSource | BindingSource
          profile: str | None = None, plugins: Plugins = ()) -> T: ...
-@overload
-def load(schema: None, sources: Sequence[SyncCapable], *,      # schema=None → SchemalessConfig
-         profile: str | None = None, plugins: Plugins = ()) -> SchemalessConfig: ...
 ```
 
-The sync entry points accept `Sequence[SyncCapable]` (`SyncSource | BindingSource`) rather than
-`Sequence[SyncSource]`, so the eager-snapshot CLI sources (which are `BindingSource`s, not
-`SyncSource`s) type-check into `load()` while an `AsyncSource` stays a static type error.
-`ResolutionSpec.schemaless(sources, ...)` pins `T = SchemalessConfig` for the schemaless spec
-form, and `spec.with_overrides(overrides)` (§11.2) returns a new spec with a highest-precedence
-`MemorySource(overrides)` appended.
+The sync convenience entry points accept `Sequence[SyncCapable]` (`SyncSource | BindingSource`)
+rather than `Sequence[SyncSource]`, so the eager-snapshot CLI sources (which are `BindingSource`s,
+not `SyncSource`s) type-check into `load()` while an `AsyncSource` stays a static type error.
+Pass `SchemalessConfig` for untyped resolution (`load(SchemalessConfig, sources)`), or call
+`spec.load()`, `spec.with_overrides(overrides).load()`, or
+`ResolutionSpec.schemaless(sources, ...).load()` for prebuilt or composed specs (ADR 0060, 0061,
+0062).
 
-The convenience form builds a `ResolutionSpec` internally; both forms run the same resolver
-(§6.2). `load()` accepts only synchronous sources. Handed an `AsyncSource`, it raises a clear
-error directing the caller to `load_async()`. There is no `ThreadPoolExecutor` +
-`asyncio.run()` bridge — that approach is explicitly rejected for its event-loop and
-`ContextVar`-propagation hazards.
+`load()` builds a `ResolutionSpec` internally; both `load(schema, sources, ...)` and `spec.load()`
+run the same resolver (§6.2). Sync loading accepts only synchronous sources. Handed an
+`AsyncSource`, it raises a clear error directing the caller to `load_async()`. There is no
+`ThreadPoolExecutor` + `asyncio.run()` bridge — that approach is explicitly rejected for its
+event-loop and `ContextVar`-propagation hazards.
 
 ### 7.3 `load_async`
 
 ```python
-@overload
-async def load_async(spec: ResolutionSpec[T]) -> T: ...
-@overload
 async def load_async(schema: type[T], sources: Sequence[Source], *,
                      profile: str | None = None, plugins: Plugins = ()) -> T: ...
 ```
 
-Drives `AsyncSource`s natively (gathered on the running loop) and sync sources inline.
+Drives `AsyncSource`s natively (gathered on the running loop) and sync sources inline. For a
+prebuilt spec, call `await spec.load_async()` (ADR 0061, 0062).
 
 ### 7.4 Schemaless
 
-A spec with `schema=None` (or `load(None, sources)`) returns a `SchemalessConfig` — a
-read-only `Mapping` supporting `config["a"]["b"]` subscript access. No types, no validation,
-no nesting guarantees beyond the merged structure.
+`load(SchemalessConfig, sources)` (or `ResolutionSpec.schemaless(sources).load()`) returns a
+`SchemalessConfig` — a read-only `Mapping` supporting `config["a"]["b"]` subscript access (ADR
+0062). No types, no validation, no nesting guarantees beyond the merged structure.
 
 ### 7.5 `explain` and `explain_async`
 
-Success-path resolution observability mirrors `load()` and `load_async()` (spec form and
-convenience form, including `schema=None` schemaless), running as thin shells over the same
-color-agnostic `_resolve_from_fetched` seam (ADR 0043, 0056):
+Success-path resolution observability mirrors `load()` and `load_async()` (convenience functions
+plus `spec.explain()` / `await spec.explain_async()`, including `SchemalessConfig`), running
+as thin shells over the same color-agnostic `_resolve_from_fetched` seam (ADR 0043, 0056, 0061,
+0062):
 
 ```python
-@overload
-def explain(spec: ResolutionSpec[T], /) -> Explanation[T]: ...
-@overload
 def explain(schema: type[T], sources: Sequence[SyncCapable], *,
             profile: str | None = None, plugins: Plugins = ()) -> Explanation[T]: ...
-@overload
-def explain(schema: None, sources: Sequence[SyncCapable], *,
-            profile: str | None = None, plugins: Plugins = ()) -> Explanation[SchemalessConfig]: ...
 ```
 
-`explain_async()` carries the matching overloads accepting `Sequence[Source]`.
+`explain_async()` carries the matching signature accepting `Sequence[Source]`.
 
 Both return a frozen `Explanation[T]` holding the validated `value: T` alongside sorted
 `entries: tuple[FieldOrigin, ...]` — one per resolved leaf, recording its `path`, masked
@@ -575,8 +584,8 @@ Both return a frozen `Explanation[T]` holding the validated `value: T` alongside
 sources in cascade order, and `is_secret`. Any field annotated with a Pydantic `Secret*` type is
 automatically masked (`"**********"`) in `FieldOrigin.value` and `str(explanation)` (ADR 0055,
 0056). Validation matches `load()` (invalid config raises `ConfigValidationError` /
-`MissingConfigError` with provenance; `explain(None, sources)` provides the untyped debugging
-view).
+`MissingConfigError` with provenance; `explain(SchemalessConfig, sources)` provides the untyped
+debugging view).
 
 ---
 
@@ -601,7 +610,7 @@ class ConfigHandle(Generic[T]):
 
     @classmethod
     async def create_async(cls, spec: ResolutionSpec[T]) -> ConfigHandle[T]: ...
-        # async initial load via load_async(); required for specs with AsyncSources (ADR 0057)
+        # async initial load via spec.load_async(); required for specs with AsyncSources (ADR 0057, 0061)
 
     @property
     def current(self) -> T: ...                            # property (§14.1 #1, resolved)
@@ -609,8 +618,8 @@ class ConfigHandle(Generic[T]):
     def reload(self) -> T: ...                             # returns the new snapshot (ADR 0051)
     async def reload_async(self) -> T: ...                 # async reload ships (ADR 0050)
 
-    def on_reload(self, subscriber: Callable[[T, T], Any]) -> Callable[[], None]: ...
-        # subscriber receives (old, new); returns a disconnect callable (§14.1 #3, resolved)
+    def on_reload(self, subscriber: Callable[[T, T], Any], *, weak: bool = False) -> Callable[[], None]: ...
+        # subscriber receives (old, new); strong by default, weak=True opts into GC cleanup (ADR 0063)
 ```
 
 A handle is constructed from a spec (`ConfigHandle(ResolutionSpec(Settings, sources=[...]))` for
@@ -654,7 +663,7 @@ non-blocking startup inside an event loop, ADR 0057), so it shares the resolutio
   _settings: Settings | None = None
   def init_settings(*, cli: SyncCapable | None = None) -> Settings:
       global _settings
-      _settings = load(settings_spec(cli=cli)); return _settings
+      _settings = settings_spec(cli=cli).load(); return _settings
   def settings() -> Settings:
       if _settings is None: raise RuntimeError("call init_settings() in your entry point")
       return _settings
@@ -676,24 +685,24 @@ so nothing is returned as a tuple:
 
 ```python
 class LazyConfig(Generic[T]):
-    @overload
-    def __init__(self, spec: ResolutionSpec[T], /) -> None: ...
-    @overload
     def __init__(self, schema: type[T], sources: Sequence[SyncCapable], *,
                  profile: str | None = None, plugins: Plugins = ()) -> None: ...
+    @classmethod
+    def from_spec(cls, spec: ResolutionSpec[T]) -> LazyConfig[T]: ...
 
     @property
     def value(self) -> T: ...                                          # the proxy, typed as the schema
     def bind(self, *extra_sources: SyncCapable) -> None: ...           # resolve base spec + runtime sources
     def bind_spec(self, spec: ResolutionSpec[T]) -> None: ...          # resolve an explicit one-off spec
     def bind_value(self, value: T) -> None: ...                        # bind directly to a value (no I/O)
+    def override(self, data: Mapping[str, Any]) -> OverrideScope: ...  # sync+async per-handle stacked overlay (ADR 0063)
     def bound_to(self, target: T | ResolutionSpec[T]) -> ContextManager[None]: ...  # scoped bind + restore
     def reset(self) -> None: ...                                       # clear bound state
     @property
     def bound(self) -> bool: ...
 ```
 
-`bind`/`bind_spec`/`bind_value`/`bound_to`/`reset`/`bound` live on the handle, not on the proxy, on purpose: `value` forwards every
+`bind`/`bind_spec`/`bind_value`/`override`/`bound_to`/`reset`/`bound` live on the handle, not on the proxy, on purpose: `value` forwards every
 attribute to the wrapped config, so a `bind` method on _it_ would shadow a schema field named
 `bind` (a plausible field). Putting control on the handle keeps a clean, well-named surface with
 no shadowing and no invented dunder.
@@ -724,23 +733,23 @@ from myapp.config import config
 host = config.database.host                 # type-checked at use sites; CLI-aware after binding
 ```
 
-`LazyConfig` accepts a `ResolutionSpec[T]` or `(schema, sources, *, profile, plugins)` directly
-(mirroring `load()` — no `build_spec` wrapper function required) and refuses `schema=None` and
-`TypedDict` upfront with `SchemaError` (ADR 0059). Because it is generic in `T`, `value` — and the re-exported `config`
+`LazyConfig` accepts `(schema, sources, *, profile, plugins)` directly (no `build_spec` wrapper
+function required) or `LazyConfig.from_spec(spec)` for a prebuilt spec, and refuses `SchemalessConfig`
+and `TypedDict` upfront with `SchemaError` (ADR 0059, 0061, 0062). Because it is generic in `T`, `value` — and the re-exported `config`
 — is typed as the schema with no manual `cast`. `config_handle.value` returns the same stable proxy
 on every call; you grab it once, import it everywhere, and binding/override changes happen inside it.
 
-**Resolution is override-aware, not cache-only.** On each access the proxy first checks the
-active `context.override()` ContextVar (§11); if an override is in scope it overlays it,
-otherwise it returns the base value set by `bind(...)`. The overlay is a **snapshot
-overlay**: the override mapping is deep-merged (§6.3 semantics) over the base value's
-mapping form and validated through the spec's adapter into a fresh `T`, cached per
-override installation — so nested access (`config.database.host`) sees overrides, every
-read stays typed as the schema, and an override that violates the schema fails validation
-loudly instead of leaking an unvalidated value. First-hop attribute substitution is
-explicitly rejected (it cannot see past the first attribute hop). This is what keeps the
-testing story unified (§11.3) — the same `context.override()` primitive flows through the
-proxy, so tests need no separate proxy-lifecycle machinery. (ADR 0031.)
+**Resolution is override-aware, not cache-only.** On each access the proxy first checks this
+handle's active `override()` `ContextVar` (§11, ADR 0063); if an override is in scope it overlays
+it, otherwise it returns the base value set by `bind(...)`. The overlay is a **snapshot
+overlay**: the override mapping (accepting nested dicts or top-level dotted shorthand, ADR 0064) is
+deep-merged (§6.3 semantics) over the base value's mapping form and validated through the spec's
+adapter into a fresh `T`, cached per override frame — so nested access (`config.database.host`)
+sees overrides, nested `override()` blocks stack cleanly, every read stays typed as the schema,
+and an override that violates the schema fails validation loudly instead of leaking an unvalidated
+value. First-hop attribute substitution is explicitly rejected (it cannot see past the first
+attribute hop). Because each `LazyConfig` owns its own `ContextVar`, overrides stay isolated per
+handle and never affect `load()` or sibling handles. (ADR 0031, amended by ADR 0063.)
 
 What the proxy keeps and what it costs:
 
@@ -796,16 +805,17 @@ concurrency cost lives here, in the opt-in path — never in the common `load()`
 
 ### 9.3 Notifications
 
-`on_reload` is modeled on a **blinker** signal: weak-referenced subscribers (a handler's
-lifetime is not accidentally extended) and documented connect/disconnect semantics, instead
-of a bespoke callback list. (blinker is pulled in by the `[reload]` extra, not the core.)
-`on_reload` returns a disconnect callable; note that callable holds `fn` _strongly_, so the
-weak-ref auto-cleanup only applies once the disconnect handle is discarded (a subscriber you
-neither disconnect nor otherwise keep alive is collected and stops firing). This "a _collected_
-subscriber silently stops firing" is deliberate and correct — it is a _dead_ observer vanishing,
-categorically different from _skipping a live_ subscriber, which the sync-`reload()`-with-an-
-async-subscriber path refuses loudly rather than silently skips (ADR 0051). Refusal-over-
-degradation applies to the live case; GC of a dead observer is not a degradation.
+`on_reload` is backed by a **blinker** signal for documented connect/disconnect semantics rather
+than a bespoke callback list. (blinker is pulled in by the `[reload]` extra, not the core.)
+By default `on_reload(subscriber, *, weak=False)` holds a **strong** reference to `subscriber`
+(ADR 0063) so lambdas and local closures do not vanish on garbage collection if the caller
+discards the returned disconnect callable. Callers that want blinker's weak-reference auto-cleanup
+(for example, bound methods on short-lived observers) opt in explicitly via `weak=True`; in weak
+mode, the returned disconnect callable holds only a weak reference (`WeakMethod` or `weakref.ref`)
+so retaining `disconnect` does not prevent garbage collection of `subscriber`. When
+`weak=True` is active, a _collected_ subscriber silently stops firing — a _dead_ observer
+vanishing, distinct from _skipping a live_ subscriber, which the sync-`reload()`-with-an-
+async-subscriber path refuses loudly rather than silently skips (ADR 0051).
 
 Subscribers may be sync or async, but each kind is tied to the matching reload entry point —
 there is no cross-scheduling and no stored event-loop reference. `reload()` performs the swap,
@@ -955,9 +965,12 @@ The core provides the testing primitives directly, with no pytest dependency (AD
   deep-merging `update()`, and `clear()`, enabling zero-mocking tests of `ConfigHandle.reload()` and
   reload subscribers.
 - **`spec.with_sources(*extra_sources)`** and **`spec.with_overrides(overrides)`** — pure helpers for
-  appending runtime sources or highest-precedence overrides to a `ResolutionSpec`.
-- **`context.override(data)`** / **`context.async_override(data)`** — `ContextVar`-based scoped data
-  overlay, async-safe, read only by the `LazyConfig` proxy (`load()` never consults it).
+  appending runtime sources or highest-precedence overrides (supporting nested dicts and top-level
+  dotted shorthand, ADR 0064) to a `ResolutionSpec`.
+- **`config_handle.override(data)`** — per-handle `ContextVar`-based scoped data overlay supporting
+  both `with` and `async with`, stacked nesting, and top-level dotted shorthand; read only by that
+  `LazyConfig` handle (`load()` and sibling handles never consult it; retired the earlier
+  module-level `confiq.context`, ADR 0028, 0063, 0064).
 
 An earlier plan for a separate `pytest-confiq` companion plugin (ADR 0016) was **deferred** in
 ADR 0059: autouse `os.environ`/`cwd` mutation fights confiq's explicitness ethos, an untyped
@@ -976,10 +989,11 @@ explicit lifecycle binding in tests. Two core mechanisms keep those tests free o
   without touching production sources, and restores the prior bound state on exit. A user can bind
   per test or write a 5-line fixture in `conftest.py` that binds a default test `Settings` for the
   suite.
-- **Override-aware reads via `context.override()`.** Once a test base is bound, individual tests
-  (including async tests via `context.async_override()`) can override specific fields cleanly:
-  `with context.override({"dry_run": True}):` deep-merges over the bound base and validates through
-  the schema adapter, reverting automatically when the block exits.
+- **Override-aware reads via `config_handle.override()`.** Once a test base is bound, individual
+  tests (sync via `with` or async via `async with`) can override specific fields cleanly:
+  `with config_handle.override({"database.host": "test-db", "dry_run": True}):` deep-merges over
+  the bound base (and any enclosing override block), validates through the schema adapter, and
+  reverts automatically when the block exits (ADR 0063, 0064).
 - **Unbound by default.** Because `bind()` does not run automatically in tests, an accidental read
   of ambient `config` without binding raises a clear `AttributeError` rather than leaking a
   production default. Non-proxy users are unaffected — their testing is §11.1 with plain values.
@@ -998,8 +1012,11 @@ explicit lifecycle binding in tests. Two core mechanisms keep those tests free o
   does nothing with it at runtime. Sources are classes the user imports and instantiates
   into the source list; there is no registry, no auto-loading, and confiq does not
   register its own built-ins in the group.
-- **pluggy hookimpls** cover stateless transforms and adapter resolution, including
-  `confiq_get_schema_adapter`.
+- **pluggy hookimpls and focused public namespaces** (`confiq.plugins`, ADR 0064) cover stateless
+  transforms and adapter resolution, including `confiq_get_schema_adapter`. Everyday user types
+  (including `Source`, `SyncSource`, and `AsyncSource`) live in `confiq`, advanced CLI/alias source
+  protocols live in `confiq.source`, and extension types (`ConfiqSpec`, `SchemaAdapter`, `hookimpl`,
+  `FieldAnnotations`, `FetchedEntry`, `Provenance`, `Plugins`) live in `confiq.plugins`.
 - **Plugins are part of the resolution spec** (§7.1), not a handle responsibility: the same
   `plugins` apply whether you `load()` once or hold a `ConfigHandle`, and they persist across a
   handle's reloads because the handle persists its spec. (If per-handle plugin _isolation_ ever
@@ -1082,12 +1099,15 @@ parameter is gone (§9.3) — so they are no longer open.)
    positional-or-keyword — the signature §7.2 already writes and every example uses; the
    keyword-only-`sources` alternative was declined as needlessly restrictive. `load_async`
    mirrors it. (The skeleton's positional-only `/` was a bug that forbade the
-   `load(Settings, sources=[...])` form the examples rely on.)
-3. **`on_reload(subscriber)` passes `(old, new)` and returns a disconnect callable. — RESOLVED: kept.**
-   `old` earns its place — a diffing subscriber ("act only on what changed") needs it, and
-   passing it is free since the handle holds it during the swap. The disconnect return suits
-   weak-referenced blinker subscribers better than returning `subscriber`. (ADR 0051 records the
-   surrounding reload reconciliations.)
+   `load(Settings, sources=[...])` form the examples rely on. ADR 0061 later moved prebuilt-spec
+   execution onto `ResolutionSpec` methods, leaving `load()` / `load_async()` with only this
+   signature.)
+3. **`on_reload(subscriber, *, weak=False)` passes `(old, new)` and returns a disconnect callable.
+   — RESOLVED: kept, amended by ADR 0063.** `old` earns its place — a diffing subscriber ("act
+   only on what changed") needs it, and passing it is free since the handle holds it during the
+   swap. ADR 0063 changed the default to `weak=False` (strong reference) so lambdas and local
+   closures are not silently collected, while keeping `weak=True` as an explicit opt-in. (ADR 0051
+   records the surrounding reload reconciliations.)
 
 ### 14.2 Open scope questions
 
@@ -1104,8 +1124,9 @@ declined — ADR 0034). All four items are now **resolved** and kept here as a r
 2. **Schemaless mode: keep or remove. — RESOLVED: kept (ADR 0038).** An empty `BaseModel`
    with `extra="allow"` is a different product (it still requires a pydantic model), and
    ADR 0037 already leans on schemaless as a reliable untyped debugging view; the untyped
-   merged-config capability is inherent to the config problem. The `SchemalessAdapter` is
-   trivial and the `T | SchemalessConfig` union stays hidden behind the `load()` overloads.
+   merged-config capability is inherent to the config problem. ADR 0062 later retired the
+   `schema=None` sentinel in favor of passing `SchemalessConfig` directly, eliminating the
+   internal `T | SchemalessConfig` union and all `@overload`s.
 3. **Async source support: a problem-boundary question.** (Reframed by ADR 0035 — the
    prior cost framing is retired; maintenance burden is not an admissible factor.)
    Decided per capability:

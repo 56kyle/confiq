@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -23,6 +24,7 @@ from confiq._merge import merge_sources
 from confiq._paths import insert_mapping_path
 from confiq._paths import read_mapping_path
 from confiq._paths import validate_str_keyed_mapping
+from confiq._schemaless import SchemalessConfig
 from confiq.adapter._path_table import secret_paths
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
@@ -51,12 +53,12 @@ if TYPE_CHECKING:
     from confiq._merge import FetchedEntry
     from confiq._merge import ResolvedSnapshot
     from confiq._paths import LookupHit
-    from confiq._schemaless import SchemalessConfig
     from confiq._types import FieldAnnotations
     from confiq._types import Plugins
     from confiq._types import Provenance
     from confiq._types import T
     from confiq.adapter._schema_adapter import SchemaAdapter
+    from confiq.source._source import SyncCapable
 
 
 _SourceT = TypeVar("_SourceT", bound=Source)
@@ -80,83 +82,76 @@ class _ParserFailure:
 
 
 def resolve(
-    schema: type[T] | None,
-    sources: Sequence[Source],
+    schema: type[T],
+    sources: Sequence[SyncCapable],
     *,
     profile: str | None = None,
     plugins: Plugins = (),
-) -> T | SchemalessConfig:
+) -> T:
     """Run the synchronous resolution pipeline and return the validated config (design.md §6.2)."""
-    contributed: list[ContributedEntry] = _fetch_sync(sources, profile, async_alternative="load_async()")
+    contributed: list[ContributedEntry] = _fetch_sync(sources, profile)
     return _resolve_from_fetched(schema, contributed, plugins).value
 
 
 async def resolve_async(
-    schema: type[T] | None,
+    schema: type[T],
     sources: Sequence[Source],
     *,
     profile: str | None = None,
     plugins: Plugins = (),
-) -> T | SchemalessConfig:
+) -> T:
     """Run the asynchronous resolution pipeline over the shared color-agnostic core (ADR 0035, 0047)."""
     contributed: list[ContributedEntry] = await _fetch_async(sources, profile)
     return _resolve_from_fetched(schema, contributed, plugins).value
 
 
 def resolve_with_explanation(
-    schema: type[T] | None,
-    sources: Sequence[Source],
+    schema: type[T],
+    sources: Sequence[SyncCapable],
     *,
     profile: str | None = None,
     plugins: Plugins = (),
-) -> Explanation[T | SchemalessConfig]:
+) -> Explanation[T]:
     """Run the synchronous pipeline and project the retained snapshot into an Explanation (ADR 0056)."""
-    contributed: list[ContributedEntry] = _fetch_sync(sources, profile, async_alternative="explain_async()")
+    contributed: list[ContributedEntry] = _fetch_sync(sources, profile)
     return build_explanation(_resolve_from_fetched(schema, contributed, plugins))
 
 
 async def resolve_with_explanation_async(
-    schema: type[T] | None,
+    schema: type[T],
     sources: Sequence[Source],
     *,
     profile: str | None = None,
     plugins: Plugins = (),
-) -> Explanation[T | SchemalessConfig]:
+) -> Explanation[T]:
     """Run the asynchronous pipeline and project the retained snapshot into an Explanation (ADR 0056)."""
     contributed: list[ContributedEntry] = await _fetch_async(sources, profile)
     return build_explanation(_resolve_from_fetched(schema, contributed, plugins))
 
 
 def _fetch_sync(
-    sources: Sequence[Source],
+    sources: Sequence[SyncCapable],
     profile: str | None,
-    *,
-    async_alternative: str,
 ) -> list[ContributedEntry]:
-    """Reject async-only sources, filter by *profile*, and fetch every remaining source synchronously."""
-    assert_no_async_sources(sources, alternative=async_alternative)
-    filtered: list[Source] = _filter_by_profile(sources, profile)
+    """Filter sync-capable *sources* by *profile* and fetch every remaining source synchronously."""
+    filtered: list[SyncCapable] = _filter_by_profile(sources, profile)
     return [_fetch_one_sync(source) for source in filtered]
 
 
 async def _fetch_async(sources: Sequence[Source], profile: str | None) -> list[ContributedEntry]:
-    """Filter by *profile* and gather all source fetches concurrently while preserving list order (ADR 0047)."""
-    filtered: list[Source] = _filter_by_profile(sources, profile)
+    """Verify sources, filter by *profile*, and gather fetches concurrently in list order (ADR 0047)."""
+    validated: tuple[Source, ...] = require_source_sequence(sources)
+    filtered: list[Source] = _filter_by_profile(validated, profile)
     fetches: list[Awaitable[ContributedEntry]] = [_fetch_one_async(source) for source in filtered]
     results: list[ContributedEntry] = list(await asyncio.gather(*fetches))
     return results
 
 
-def _fetch_one_sync(source: Source) -> ContributedEntry:
-    """Fetch one source synchronously, deferring BindingSources to the bind step (ADR 0049)."""
+def _fetch_one_sync(source: SyncCapable) -> ContributedEntry:
+    """Fetch one sync-capable source, deferring BindingSources to the bind step (ADR 0049)."""
     if isinstance(source, BindingSource):
         return ContributedEntry(source, None)
-    if isinstance(source, SyncSource):
-        return ContributedEntry(source, _validate_fetched_mapping(source.name, source.fetch()))
-    raise ConfiqError(
-        f"{source.name}: source implements neither fetch() nor raw bindings; "
-        + "implement fetch() or expose it as a binding source.",
-    )
+    return ContributedEntry(source, _validate_fetched_mapping(source.name, source.fetch()))
 
 
 async def _fetch_one_async(source: Source) -> ContributedEntry:
@@ -170,7 +165,8 @@ async def _fetch_one_async(source: Source) -> ContributedEntry:
         raw_data = source.fetch()
     else:
         raise ConfiqError(
-            f"{source.name}: source implements neither fetch() nor fetch_async(); implement fetch() or fetch_async().",
+            f"{source.name}: source implements neither fetch(), fetch_async(), nor raw bindings; "
+            + "implement fetch(), fetch_async(), or expose it as a binding source.",
         )
     return ContributedEntry(source, _validate_fetched_mapping(source.name, raw_data))
 
@@ -184,21 +180,21 @@ def _validate_fetched_mapping(source_name: str, data: object) -> dict[str, Any]:
 
 
 def _resolve_from_fetched(
-    schema: type[T] | None,
+    schema: type[T],
     contributed: list[ContributedEntry],
     plugins: Plugins,
-) -> ResolutionOutcome[T | SchemalessConfig]:
+) -> ResolutionOutcome[T]:
     """Run the color-agnostic core: adapt, validate aliases, bind, merge, coerce, and validate (ADR 0035, 0049)."""
     manager: pluggy.PluginManager = make_plugin_manager(plugins)
-    adapter: SchemaAdapter[T | SchemalessConfig] = resolve_schema_adapter(manager, schema)
+    adapter: SchemaAdapter[T] = resolve_schema_adapter(manager, schema)
     metadata: FieldAnnotations = adapter.field_metadata()
     secrets: frozenset[str] = secret_paths(schema)
-    if schema is not None:
+    if schema is not SchemalessConfig:
         validate_source_aliases(contributed, metadata)
     bound: list[FetchedEntry] = bind_sources(contributed, metadata)
     snapshot: ResolvedSnapshot = merge_sources(bound)
     coerced: Mapping[str, Any] = _apply_parsers(snapshot.merged, metadata, snapshot.provenance, secrets)
-    value: T | SchemalessConfig = _validate(adapter, coerced, snapshot.provenance, secrets)
+    value: T = _validate(adapter, coerced, snapshot.provenance, secrets)
     return ResolutionOutcome(
         schema=schema,
         value=value,
@@ -330,19 +326,45 @@ def _touches_secret(field_path: str, secrets: frozenset[str]) -> bool:
     return any(field_path == secret or field_path.startswith(f"{secret}.") for secret in secrets)
 
 
-def assert_no_async_sources(
+def require_source_sequence(sources: object) -> tuple[Source, ...]:
+    """Verify *sources* is a non-string iterable of Source instances and return them as a tuple."""
+    if isinstance(sources, (str, bytes)) or not isinstance(sources, Iterable):
+        raise TypeError(f"expected a sequence of Source instances, got {type(sources).__name__}.")
+    validated: list[Source] = []
+    for entry in sources:
+        if not isinstance(entry, Source):
+            missing: list[str] = [attr for attr in ("name", "profile") if not hasattr(entry, attr)]
+            detail: str = (
+                f" (missing required attribute(s): {', '.join(repr(attr) for attr in missing)})" if missing else ""
+            )
+            raise TypeError(f"expected a Source in sources, got {type(entry).__name__}{detail}.")
+        validated.append(entry)
+    return tuple(validated)
+
+
+def require_sync_sources(
     sources: Sequence[Source],
     *,
-    alternative: str = "load_async()",
+    alternative: str,
     action: str = "resolved",
-) -> None:
-    """Raise ConfiqError naming *alternative* if any source in *sources* is async-only (design.md §13)."""
-    for source in sources:
-        if isinstance(source, AsyncSource) and not isinstance(source, SyncSource):
+) -> tuple[SyncCapable, ...]:
+    """Narrow *sources* to SyncCapable, rejecting non-Source, async-only, or unfetchable entries upfront (design.md §13)."""
+    validated: tuple[Source, ...] = require_source_sequence(sources)
+    sync_sources: list[SyncCapable] = []
+    for source in validated:
+        if isinstance(source, (BindingSource, SyncSource)):
+            sync_sources.append(source)
+        elif isinstance(source, AsyncSource):
             raise ConfiqError(
                 f"{source.name}: source is async-only and cannot be {action} synchronously; "
                 + f"call {alternative} instead.",
             )
+        else:
+            raise ConfiqError(
+                f"{source.name}: source implements neither fetch() nor raw bindings; "
+                + "implement fetch() or expose it as a binding source.",
+            )
+    return tuple(sync_sources)
 
 
 def _find_config_field(extras: Sequence[object], *, path: str) -> ConfigField | None:

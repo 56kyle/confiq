@@ -9,6 +9,7 @@ import pytest
 from confiq.exceptions import SourceError
 from confiq.exceptions import SourceNotFoundError
 from confiq.source._dotenv import DotenvSource
+from confiq.source._env_mapping import EMPTY_DELIMITER_MESSAGE
 
 
 if TYPE_CHECKING:
@@ -75,3 +76,65 @@ def test_dotenv_source_init_rejects_empty_path_and_malformed_alias() -> None:
         _ = DotenvSource("")
     with pytest.raises(ValueError, match="alias target path"):
         _ = DotenvSource(".env", aliases={"db..host": "DB_HOST"})
+    with pytest.raises(ValueError, match=EMPTY_DELIMITER_MESSAGE):
+        _ = DotenvSource(".env", delimiter="")
+
+
+def test_dotenv_source_fetch_with_prefix_filters_and_strips_prefix(tmp_path: Path) -> None:
+    pytest.importorskip("dotenv")
+    path = tmp_path / ".env"
+    path.write_text("APP__DATABASE__HOST=localhost\nOTHER__DATABASE__HOST=ignored\n")
+
+    assert DotenvSource(path, prefix="APP").fetch() == {"database": {"host": "localhost"}}
+
+
+def test_dotenv_source_fetch_with_custom_delimiter(tmp_path: Path) -> None:
+    pytest.importorskip("dotenv")
+    path = tmp_path / ".env"
+    path.write_text("APP_DATABASE_HOST=localhost\n")
+
+    assert DotenvSource(path, prefix="APP", delimiter="_").fetch() == {"database": {"host": "localhost"}}
+
+
+def test_dotenv_source_warns_when_prefix_ends_with_delimiter(tmp_path: Path) -> None:
+    with pytest.warns(UserWarning, match="prefix='APP'") as recorded:
+        _ = DotenvSource(tmp_path / ".env", prefix="APP_")
+
+    assert recorded[0].filename == __file__
+
+
+def test_dotenv_source_does_not_warn_before_rejecting_malformed_aliases(
+    tmp_path: Path,
+    recwarn: pytest.WarningsRecorder,
+) -> None:
+    with pytest.raises(ValueError, match="alias target path"):
+        _ = DotenvSource(tmp_path / ".env", prefix="APP_", aliases={"db..host": "DB_HOST"})
+
+    assert list(recwarn) == []
+
+
+@pytest.mark.parametrize("prefix", [pytest.param("", id="default-empty"), pytest.param("APP", id="clean-prefix")])
+def test_dotenv_source_does_not_warn_for_clean_prefix(
+    tmp_path: Path,
+    prefix: str,
+    recwarn: pytest.WarningsRecorder,
+) -> None:
+    _ = DotenvSource(tmp_path / ".env", prefix=prefix)
+
+    assert list(recwarn) == []
+
+
+def test_dotenv_source_fetch_combines_prefix_and_aliases(tmp_path: Path) -> None:
+    pytest.importorskip("dotenv")
+    path = tmp_path / ".env"
+    path.write_text("APP__DATABASE__HOST=localhost\nOTHER__IGNORED=1\nDATABASE_URL=pg://x\n")
+
+    fetched = DotenvSource(path, prefix="APP", aliases={"database.url": "DATABASE_URL"}).fetch()
+
+    assert fetched == {"database": {"host": "localhost", "url": "pg://x"}}
+
+
+def test_dotenv_source_exposes_aliases_mapping(tmp_path: Path) -> None:
+    source = DotenvSource(tmp_path / ".env", aliases={"database.url": "DATABASE_URL"})
+
+    assert dict(source.aliases) == {"database.url": "DATABASE_URL"}

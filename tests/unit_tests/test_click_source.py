@@ -186,8 +186,8 @@ def test_typer_source_with_explicit_context_works_outside_any_active_command() -
     assert _binding_pairs(source.raw_bindings()) == [(_OPTION_NAME, _OPTION_VALUE)]
 
 
-def test_command_context_is_exported_from_the_public_namespace() -> None:
-    from confiq import CommandContext as PublicCommandContext
+def test_command_context_is_exported_from_confiq_source() -> None:
+    from confiq.source import CommandContext as PublicCommandContext
     from confiq.source._command_context import CommandContext as InternalCommandContext
 
     assert PublicCommandContext is InternalCommandContext

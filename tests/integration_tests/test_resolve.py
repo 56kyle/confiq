@@ -17,9 +17,7 @@ from confiq._field import ConfigField
 from confiq._resolve import resolve
 from confiq._schemaless import SchemalessConfig
 from confiq.exceptions import ConfigValidationError
-from confiq.exceptions import ConfiqError
 from confiq.exceptions import MissingConfigError
-from tests.helpers import AsyncMemorySource
 from tests.helpers import DbConfig
 from tests.helpers import SinglePort
 
@@ -139,8 +137,8 @@ def test_resolve_applies_parser_coercion_before_validation() -> None:
     assert result.port == 8080
 
 
-def test_resolve_with_none_schema_returns_schemaless_config() -> None:
-    result = resolve(None, [MemorySource({"service": {"port": 5432}})])
+def test_resolve_with_schemaless_config_returns_schemaless_config() -> None:
+    result = resolve(SchemalessConfig, [MemorySource({"service": {"port": 5432}})])
 
     assert isinstance(result, SchemalessConfig)
     assert result["service"]["port"] == 5432
@@ -241,7 +239,7 @@ def test_resolve_with_missing_sibling_on_secret_model_suppresses_validation_caus
 def test_resolve_schemaless_with_env_aliases_skips_target_validation(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgres://x")
 
-    result = resolve(None, [EnvSource("APP", aliases={"database.url": "DATABASE_URL"})])
+    result = resolve(SchemalessConfig, [EnvSource("APP", aliases={"database.url": "DATABASE_URL"})])
 
     assert isinstance(result, SchemalessConfig)
     assert result["database"]["url"] == "postgres://x"
@@ -254,15 +252,6 @@ def test_resolve_with_env_alias_populates_field_from_named_var(monkeypatch: pyte
 
     assert isinstance(result, EnvAliasSchema)
     assert result.url == "postgres://x"
-
-
-def test_resolve_with_async_only_source_refuses_pointing_to_load_async() -> None:
-    with pytest.raises(ConfiqError) as exc_info:
-        resolve(SinglePort, [AsyncMemorySource(name="vault")])  # pyright: ignore[reportArgumentType]  # async-only source deliberately violates the SyncSource contract to exercise the guard
-
-    message = str(exc_info.value)
-    assert "vault" in message
-    assert "load_async" in message
 
 
 def test_resolve_with_raising_parser_folds_into_validation_error_naming_source() -> None:

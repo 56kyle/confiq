@@ -5,16 +5,16 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import inspect
+import weakref
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Generic
 
 from confiq._imports import import_optional
-from confiq._load import ResolutionSpec
-from confiq._load import load
-from confiq._load import load_async
+from confiq._load import require_resolution_spec
 from confiq._locks import ReentrancyGuard
-from confiq._resolve import assert_no_async_sources
+from confiq._resolve import require_sync_sources
+from confiq._schemaless import SchemalessConfig
 from confiq._types import T
 from confiq.adapter._kinds import is_base_model
 from confiq.adapter._path_table import iter_nested_schemas
@@ -27,6 +27,8 @@ if TYPE_CHECKING:
     from types import ModuleType
 
     from blinker import Signal
+
+    from confiq._load import ResolutionSpec
 
 
 _ASYNC_SUBSCRIBER_MESSAGE: str = (
@@ -45,30 +47,34 @@ class ConfigHandle(Generic[T]):
     def __init__(self, spec: ResolutionSpec[T]) -> None:
         """Construct a handle from *spec* synchronously (ADR 0018, 0057).
 
-        Raises ImportError without ``confiq[reload]``, SchemaError for unfrozen schemas,
-        and ConfiqError for async-only sources (use ConfigHandle.create_async()).
+        Raises ImportError without ``confiq[reload]``, TypeError for non-ResolutionSpec
+        inputs, SchemaError for unfrozen schemas, and ConfiqError for async-only sources
+        (use ConfigHandle.create_async()).
         """
         blinker: ModuleType = import_optional("blinker", extra="reload")
+        require_resolution_spec(spec, caller="ConfigHandle()")
         _require_frozen_schema(spec.schema)
-        assert_no_async_sources(
+        _ = require_sync_sources(
             spec.sources,
             alternative="ConfigHandle.create_async()",
             action="constructed",
         )
-        initial: T = load(spec)
+        initial: T = spec.load()
         self._init_state(spec, blinker, initial)
 
     @classmethod
     async def create_async(cls, spec: ResolutionSpec[T]) -> ConfigHandle[T]:
-        """Construct a handle from *spec* asynchronously via load_async() (ADR 0057).
+        """Construct a handle from *spec* asynchronously via spec.load_async() (ADR 0057, 0061).
 
         Required for specs containing AsyncSources and preferred for non-blocking
-        initialization inside an active event loop. Runs the same upfront blinker
-        and recursive frozen-schema checks as __init__ before performing any I/O.
+        initialization inside an active event loop. Runs the same upfront blinker,
+        ResolutionSpec, and recursive frozen-schema checks as __init__ before performing
+        any I/O.
         """
         blinker: ModuleType = import_optional("blinker", extra="reload")
+        require_resolution_spec(spec, caller="ConfigHandle.create_async()")
         _require_frozen_schema(spec.schema)
-        initial: T = await load_async(spec)
+        initial: T = await spec.load_async()
         return cls._from_loaded(spec, blinker, initial)
 
     @classmethod
@@ -108,14 +114,14 @@ class ConfigHandle(Generic[T]):
         swap runs only after a successful load.
         """
         with self._guard:
-            assert_no_async_sources(
+            _ = require_sync_sources(
                 self._spec.sources,
                 alternative="reload_async()",
                 action="reloaded",
             )
             if self._live_async_receivers():
                 raise RuntimeError(_ASYNC_SUBSCRIBER_MESSAGE)
-            updated: T = load(self._spec)
+            updated: T = self._spec.load()
             previous: T = self._swap(updated)
             self._notify_sync(previous, updated)
             return updated
@@ -126,7 +132,7 @@ class ConfigHandle(Generic[T]):
         Sync subscribers still run inline (design.md §9.3).
         """
         with self._guard:
-            updated: T = await load_async(self._spec)
+            updated: T = await self._spec.load_async()
             previous: T = self._swap(updated)
             self._notify_sync(previous, updated)
             pending: list[Awaitable[object]] = [
@@ -138,14 +144,21 @@ class ConfigHandle(Generic[T]):
     def on_reload(
         self,
         subscriber: Callable[[T, T], object],
+        *,
+        weak: bool = False,
     ) -> Callable[[], None]:
         """Register *subscriber* to receive ``(old, new)`` on reload and return a disconnect callable.
 
-        Uses blinker weak-reference semantics. Coroutine subscribers route to the
-        async signal and run only under reload_async().
+        Holds a strong reference to *subscriber* by default (``weak=False``) so lambdas and
+        local closures stay active until the returned disconnect callable is invoked (ADR 0063).
+        Pass ``weak=True`` for blinker weak-reference semantics (auto-unsubscribing when the
+        subscriber object is garbage-collected, even while the disconnect callable is retained).
+        Coroutine subscribers route to the async signal and run only under ``reload_async()``.
         """
         signal: Signal = self._async_signal if inspect.iscoroutinefunction(subscriber) else self._sync_signal
-        _ = signal.connect(subscriber)
+        _ = signal.connect(subscriber, weak=weak)
+        if weak:
+            return _make_weak_disconnect(signal, subscriber)
         return lambda: signal.disconnect(subscriber)
 
     def _swap(self, updated: T) -> T:
@@ -164,14 +177,32 @@ class ConfigHandle(Generic[T]):
         return list(self._async_signal.receivers_for(self))
 
 
-def _require_frozen_schema(schema: type[object] | None) -> None:
-    """Refuse a schema whose root or any nested schema struct is mutable (ADR 0051, 0057).
+def _make_weak_disconnect(
+    signal: Signal,
+    subscriber: Callable[..., object],
+) -> Callable[[], None]:
+    """Build a disconnect callable that does not hold a strong reference to *subscriber*."""
+    subscriber_ref: Callable[[], Callable[..., object] | None] = (
+        weakref.WeakMethod(subscriber) if inspect.ismethod(subscriber) else weakref.ref(subscriber)
+    )
+
+    def _disconnect() -> None:
+        target: Callable[..., object] | None = subscriber_ref()
+        if target is not None:
+            signal.disconnect(target)
+
+    return _disconnect
+
+
+def _require_frozen_schema(schema: type[object]) -> None:
+    """Refuse a schema whose root or any nested schema struct is mutable (ADR 0051, 0057, 0062).
 
     Validates the root schema and every reachable nested BaseModel, pydantic or stdlib
-    dataclass, and TypedDict (refusing nested TypedDicts). Ordinary collection fields
-    (list, dict, set) remain allowed per Python's shallow-container boundary.
+    dataclass, and TypedDict (refusing schemaless and TypedDicts). Ordinary
+    collection fields (list, dict, set) remain allowed per Python's shallow-container
+    boundary.
     """
-    if schema is None:
+    if schema is SchemalessConfig:
         raise SchemaError(
             "ConfigHandle requires a frozen schema; a schemaless config has no immutable snapshot. "
             + "Use a frozen pydantic model (model_config = ConfigDict(frozen=True)) or a frozen dataclass.",

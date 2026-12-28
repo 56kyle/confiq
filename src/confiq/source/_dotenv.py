@@ -10,8 +10,10 @@ from confiq._imports import import_optional
 from confiq._paths import is_object_mapping
 from confiq.exceptions import SourceError
 from confiq.exceptions import SourceNotFoundError
+from confiq.source._env_mapping import EMPTY_DELIMITER_MESSAGE
 from confiq.source._env_mapping import flat_to_nested
 from confiq.source._env_mapping import validate_aliases
+from confiq.source._env_mapping import warn_trailing_prefix_delimiter
 
 
 if TYPE_CHECKING:
@@ -20,25 +22,52 @@ if TYPE_CHECKING:
     from types import ModuleType
 
 
-_DELIMITER: str = "__"
-
-
 class DotenvSource:
-    """Source that reads a .env file via python-dotenv and nests keys by delimiter (ADR 0040, 0048)."""
+    """Read a ``.env`` file via ``python-dotenv`` (``confiq[dotenv]``) and nest keys by delimiter.
+
+    By default, ``prefix=""`` and ``delimiter="__"`` map unprefixed entries such as
+    ``DATABASE__HOST=localhost`` to ``database.host``. Pass ``prefix="APP"`` to read a
+    prefixed ``.env`` file (``APP__DATABASE__HOST=localhost``), and ``aliases`` to map
+    dotted config leaf paths to explicit ``.env`` variable names
+    (``{"database.url": "DATABASE_URL"}``).
+    """
 
     def __init__(
         self,
         path: str | Path = ".env",
         *,
+        prefix: str = "",
+        delimiter: str = "__",
         aliases: Mapping[str, str] | None = None,
         required: bool = False,
         profile: str | None = None,
     ) -> None:
+        """Create a ``.env`` file source.
+
+        Args:
+            path: Path to the ``.env`` file (defaults to ``".env"``). Raises ValueError if
+                empty or whitespace-only.
+            prefix: Optional namespace prefix matched before *delimiter* (defaults to ``""``
+                for unprefixed ``.env`` files). Emits a UserWarning if *prefix* ends with
+                delimiter characters such as ``"APP_"``.
+            delimiter: Non-empty nesting separator (defaults to ``"__"``). Raises ValueError
+                if empty.
+            aliases: Optional mapping from dotted config leaf paths to ``.env`` variable
+                names, e.g. ``{"database.url": "DATABASE_URL"}``.
+            required: If True, raise SourceNotFoundError when *path* is absent; defaults to
+                False (absent ``.env`` contributes ``{}``).
+            profile: Optional profile tag restricting participation to that profile.
+        """
         if not str(path).strip():
             raise ValueError("DotenvSource path must not be empty")
+        if not delimiter:
+            raise ValueError(EMPTY_DELIMITER_MESSAGE)
         self._path: Path = Path(path)
+        self._prefix: str = prefix
+        self._delimiter: str = delimiter
         self._aliases: dict[str, str] = dict(aliases or {})
         validate_aliases(self._aliases)
+        warn_trailing_prefix_delimiter(prefix, delimiter)
         self._required: bool = required
         self.profile: str | None = profile
 
@@ -46,6 +75,11 @@ class DotenvSource:
     def name(self) -> str:
         """Return the source identifier."""
         return f"dotenv:{self._path}"
+
+    @property
+    def aliases(self) -> Mapping[str, str]:
+        """Return a copy of the declared ``{dotted_config_path: dotenv_key}`` alias map."""
+        return dict(self._aliases)
 
     @property
     def alias_targets(self) -> Sequence[str]:
@@ -63,7 +97,12 @@ class DotenvSource:
             return {}
         dotenv_module: ModuleType = import_optional("dotenv", extra="dotenv")
         values: dict[str, str | None] = self._load_dotenv_values(dotenv_module)
-        return flat_to_nested(values, prefix="", delimiter=_DELIMITER, aliases=self._aliases)
+        return flat_to_nested(
+            values,
+            prefix=self._prefix,
+            delimiter=self._delimiter,
+            aliases=self._aliases,
+        )
 
     def _load_dotenv_values(self, dotenv_module: ModuleType) -> dict[str, str | None]:
         """Call python-dotenv's dotenv_values and validate its returned mapping shape."""

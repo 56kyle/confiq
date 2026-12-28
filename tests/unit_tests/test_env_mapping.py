@@ -8,6 +8,7 @@ import pytest
 
 from confiq.source._env_mapping import EMPTY_DELIMITER_MESSAGE
 from confiq.source._env_mapping import flat_to_nested
+from confiq.source._env_mapping import warn_trailing_prefix_delimiter
 
 
 def test_flat_to_nested_splits_prefixed_key_and_lowercases_segments() -> None:
@@ -88,3 +89,40 @@ def test_flat_to_nested_skips_empty_segment_keys_and_warns_without_logging_value
 def test_flat_to_nested_rejects_malformed_alias_target_paths(bad_target: str) -> None:
     with pytest.raises(ValueError, match="alias target path"):
         _ = flat_to_nested({}, prefix="APP", delimiter="__", aliases={bad_target: "RAW"})
+
+
+@pytest.mark.parametrize(
+    ("prefix", "delimiter", "expected_fragment"),
+    [
+        pytest.param("APP_", "__", "prefix='APP'", id="single-underscore"),
+        pytest.param("APP__", "__", "prefix='APP'", id="double-underscore"),
+        pytest.param("APP_-_-", "_-", "prefix='APP'", id="repeated-heterogeneous-delimiter"),
+        pytest.param("APP._.", "._", "prefix='APP'", id="mixed-leading-and-full-delimiter"),
+        pytest.param("_", "__", "ends with delimiter characters", id="delimiter-only"),
+    ],
+)
+def test_warn_trailing_prefix_delimiter_warns_with_fully_stripped_suggestion(
+    prefix: str,
+    delimiter: str,
+    expected_fragment: str,
+) -> None:
+    with pytest.warns(UserWarning, match=expected_fragment):
+        warn_trailing_prefix_delimiter(prefix, delimiter, stacklevel=2)
+
+
+@pytest.mark.parametrize(
+    ("prefix", "delimiter"),
+    [
+        pytest.param("", "__", id="empty-prefix"),
+        pytest.param("APP", "", id="empty-delimiter"),
+        pytest.param("APP", "__", id="clean-prefix"),
+    ],
+)
+def test_warn_trailing_prefix_delimiter_stays_silent_for_clean_inputs(
+    prefix: str,
+    delimiter: str,
+    recwarn: pytest.WarningsRecorder,
+) -> None:
+    warn_trailing_prefix_delimiter(prefix, delimiter, stacklevel=2)
+
+    assert list(recwarn) == []

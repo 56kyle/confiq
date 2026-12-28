@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
 
 class AwsSecretsManagerSource:
-    """Source that reads an AWS Secrets Manager SecretString and decodes it via a Loader (ADR 0053)."""
+    """Synchronous source reading an AWS Secrets Manager ``SecretString`` (``confiq[aws]``)."""
 
     def __init__(
         self,
@@ -46,6 +46,24 @@ class AwsSecretsManagerSource:
         required: bool = True,
         profile: str | None = None,
     ) -> None:
+        """Create an AWS Secrets Manager configuration source.
+
+        Args:
+            secret_id: Secret name or ARN in AWS Secrets Manager. Raises ValueError if
+                empty.
+            region_name: Optional AWS region passed to ``boto3.session.Session``.
+            profile_name: Optional AWS credentials profile name passed to ``boto3``.
+            loader: Optional Loader used to decode ``SecretString`` (defaults to
+                ``JsonLoader()``).
+            required: If True (default), raise SourceNotFoundError when the secret does
+                not exist; pass ``required=False`` to contribute ``{}``.
+            profile: Optional confiq profile tag restricting participation to that
+                profile.
+
+        Raises:
+            ValueError: If *secret_id* is empty or whitespace-only.
+            ImportError: If the ``confiq[aws]`` extra (``boto3``) is not installed.
+        """
         if not secret_id.strip():
             raise ValueError("AwsSecretsManagerSource secret_id must not be empty")
         self._secret_id: str = secret_id

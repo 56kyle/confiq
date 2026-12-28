@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 from typing import Any
 
 import pytest
 
+from confiq import ArgparseSource
 from confiq import MemorySource
+from confiq import SchemalessConfig
 from confiq._field import ConfigField
 from confiq._resolve import _apply_parsers
 from confiq._resolve import _filter_by_profile
-from confiq._resolve import assert_no_async_sources
 from confiq._resolve import error_may_expose_secret
+from confiq._resolve import require_source_sequence
+from confiq._resolve import require_sync_sources
 from confiq._resolve import resolve
 from confiq._resolve import resolve_async
 from confiq.exceptions import ConfigValidationError
@@ -116,21 +120,94 @@ def test_error_may_expose_secret_with_axis(
     assert error_may_expose_secret(field_path, secrets) is expected
 
 
-def test_assert_no_async_sources_with_sync_sources_passes_silently() -> None:
-    assert_no_async_sources([MemorySource({}, name="a"), DualSource()])
+class _UnfetchableSource:
+    @property
+    def name(self) -> str:
+        return "bare:source"
+
+    @property
+    def profile(self) -> str | None:
+        return None
 
 
-def test_assert_no_async_sources_with_async_only_source_raises_naming_source_and_load_async() -> None:
+def test_require_sync_sources_narrows_sync_and_binding_sources_in_order() -> None:
+    memory = MemorySource({}, name="a")
+    dual = DualSource()
+    cli = ArgparseSource(argparse.Namespace(), parser=argparse.ArgumentParser())
+
+    narrowed = require_sync_sources([memory, dual, cli], alternative="load_async()")
+
+    assert narrowed == (memory, dual, cli)
+
+
+def test_require_sync_sources_with_async_only_source_raises_naming_source_action_and_alternative() -> None:
     with pytest.raises(ConfiqError) as exc_info:
-        assert_no_async_sources([AsyncMemorySource(name="vault")])
+        _ = require_sync_sources(
+            [AsyncMemorySource(name="vault")],
+            alternative="spec.load_async()",
+            action="loaded",
+        )
 
     message = str(exc_info.value)
     assert "vault" in message
-    assert "load_async" in message
+    assert "loaded synchronously" in message
+    assert "spec.load_async()" in message
 
 
-def test_assert_no_async_sources_with_dual_source_does_not_raise() -> None:
-    assert_no_async_sources([DualSource(name="dual")])
+def test_require_sync_sources_with_dual_source_returns_it() -> None:
+    dual = DualSource(name="dual")
+
+    assert require_sync_sources([dual], alternative="load_async()") == (dual,)
+
+
+def test_require_sync_sources_with_unfetchable_source_raises_confiq_error() -> None:
+    with pytest.raises(ConfiqError, match=r"bare:source.*neither fetch\(\) nor raw bindings"):
+        _ = require_sync_sources([_UnfetchableSource()], alternative="load_async()")
+
+
+@pytest.mark.parametrize(
+    "bad_sources",
+    [
+        pytest.param("config.toml", id="bare-str"),
+        pytest.param(b"config.toml", id="bare-bytes"),
+        pytest.param(MemorySource({}), id="bare-source"),
+        pytest.param(["config.toml"], id="str-element"),
+        pytest.param([{"port": 8080}], id="dict-element"),
+    ],
+)
+def test_require_source_sequence_and_sync_sources_reject_invalid_inputs_with_type_error(
+    bad_sources: object,
+) -> None:
+    with pytest.raises(TypeError):
+        _ = require_source_sequence(bad_sources)
+    with pytest.raises(TypeError):
+        _ = require_sync_sources(bad_sources, alternative="load_async()")  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
+
+
+class _MissingProfileSource:
+    name: str = "custom"
+
+    def fetch(self) -> dict[str, object]:
+        return {}
+
+
+class _MissingBothSource:
+    pass
+
+
+@pytest.mark.parametrize(
+    ("bad_source", "expected_pattern"),
+    [
+        pytest.param(_MissingProfileSource(), r"missing required attribute\(s\): 'profile'", id="missing-profile"),
+        pytest.param(_MissingBothSource(), r"missing required attribute\(s\): 'name', 'profile'", id="missing-both"),
+    ],
+)
+def test_require_source_sequence_names_missing_source_protocol_attributes(
+    bad_source: object,
+    expected_pattern: str,
+) -> None:
+    with pytest.raises(TypeError, match=expected_pattern):
+        _ = require_source_sequence([bad_source])
 
 
 def test__apply_parsers_with_duplicate_config_fields_raises_schema_error() -> None:
@@ -178,9 +255,9 @@ class _BrokenAsyncSource:
 )
 def test_resolve_rejects_broken_sync_and_async_source_payloads_with_source_error(payload: object) -> None:
     with pytest.raises(SourceError) as sync_exc:
-        _ = resolve(None, [_BrokenSyncSource(payload)])
+        _ = resolve(SchemalessConfig, [_BrokenSyncSource(payload)])
     assert sync_exc.value.source_name == "broken:sync"
 
     with pytest.raises(SourceError) as async_exc:
-        _ = asyncio.run(resolve_async(None, [_BrokenAsyncSource(payload)]))
+        _ = asyncio.run(resolve_async(SchemalessConfig, [_BrokenAsyncSource(payload)]))
     assert async_exc.value.source_name == "broken:async"

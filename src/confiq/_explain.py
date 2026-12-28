@@ -18,6 +18,7 @@ from confiq._paths import ancestor_paths
 from confiq._paths import is_object_dict
 from confiq._paths import is_object_mapping
 from confiq._paths import read_mapping_path
+from confiq._schemaless import SchemalessConfig
 from confiq.adapter._path_table import is_secret_value
 from confiq.adapter._path_table import leaf_paths
 
@@ -38,7 +39,19 @@ _MISSING: object = object()
 
 @dataclass(frozen=True)
 class FieldOrigin:
-    """Provenance record for a single resolved configuration leaf (ADR 0056)."""
+    """Provenance record for a single resolved configuration leaf (ADR 0056).
+
+    Attributes:
+        path: Dotted field path (e.g. ``"database.host"``).
+        value: Resolved value for this leaf, already masked with ``"**********"`` when
+            ``is_secret`` is True and the value is not None.
+        source: Name of the winning source, or None when the schema's default value won.
+        shadowed: Tuple of lower-precedence source names overridden at this path, in
+            lowest-to-highest precedence order. Stores source names only, never raw
+            shadowed values.
+        is_secret: True when the field uses a Pydantic ``SecretStr``, ``SecretBytes``,
+            or ``Secret[T]`` type.
+    """
 
     path: str
     value: object
@@ -49,7 +62,12 @@ class FieldOrigin:
 
 @dataclass(frozen=True)
 class Explanation(Generic[_T_co]):
-    """Validated configuration paired with its per-leaf provenance explanation (ADR 0056)."""
+    """Validated configuration paired with its per-leaf provenance explanation (ADR 0056).
+
+    Attributes:
+        value: Validated configuration object of type ``T``.
+        entries: Sorted tuple of ``FieldOrigin`` records, one per resolved leaf.
+    """
 
     value: _T_co
     entries: tuple[FieldOrigin, ...]
@@ -64,7 +82,7 @@ class Explanation(Generic[_T_co]):
 class ResolutionOutcome(Generic[_T_co]):
     """Validated value paired with its schema, metadata, merged snapshot, and secret paths (ADR 0043, 0056)."""
 
-    schema: type[object] | None
+    schema: type[_T_co]
     value: _T_co
     metadata: FieldAnnotations
     snapshot: ResolvedSnapshot
@@ -87,7 +105,7 @@ def build_explanation(outcome: ResolutionOutcome[_T_co]) -> Explanation[_T_co]:
     fields with deeper provenance entries are suppressed, while secret mappings stay collapsed
     and masked as one entry. For schemaless resolution, emits every leaf in the merged snapshot.
     """
-    if outcome.schema is None:
+    if outcome.schema is SchemalessConfig:
         schemaless_entries: tuple[FieldOrigin, ...] = tuple(
             _schemaless_entry(path, source, outcome.snapshot)
             for path, source in sorted(outcome.snapshot.provenance.items())

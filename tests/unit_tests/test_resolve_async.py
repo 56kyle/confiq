@@ -117,7 +117,7 @@ def test_resolve_async_with_sync_source_runs_inline_and_resolves() -> None:
 
 
 def test_resolve_async_gathers_sources_concurrently() -> None:
-    async def _drive() -> DbConfig | SchemalessConfig:
+    async def _drive() -> DbConfig:
         first_started = asyncio.Event()
         second_started = asyncio.Event()
         sources = [
@@ -217,3 +217,16 @@ def test_resolve_async_with_binding_source_binds_cli_arguments() -> None:
 
     assert isinstance(result, SinglePort)
     assert result.port == 9090
+
+
+@pytest.mark.parametrize(
+    "bad_sources",
+    [
+        pytest.param("config.toml", id="bare-str"),
+        pytest.param(["config.toml"], id="str-element"),
+        pytest.param([{"port": 8080}], id="dict-element"),
+    ],
+)
+def test_resolve_async_rejects_invalid_sources_with_type_error(bad_sources: object) -> None:
+    with pytest.raises(TypeError):
+        _ = asyncio.run(resolve_async(SchemalessConfig, bad_sources))  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard

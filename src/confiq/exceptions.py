@@ -10,6 +10,20 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
+__all__: list[str] = [
+    "AmbiguousBindingError",
+    "ConfigValidationError",
+    "ConfiqError",
+    "ErrorContext",
+    "IntermediateBindTargetError",
+    "MissingConfigError",
+    "SchemaError",
+    "SourceError",
+    "SourceNotFoundError",
+    "UnknownBindTargetError",
+]
+
+
 class ConfiqError(Exception):
     """Base exception for all runtime configuration errors raised by confiq (design.md §13)."""
 
@@ -46,10 +60,12 @@ class AmbiguousBindingError(SchemaError):
 class UnknownBindTargetError(SchemaError):
     """A declared bind or alias target names no field in the schema path table (ADR 0027, 0048)."""
 
-    def __init__(self, target: str) -> None:
+    def __init__(self, target: str, *, hint: str | None = None) -> None:
         self.target: str = target
+        self.hint: str | None = hint
+        suffix: str = f" {hint}" if hint else ""
         super().__init__(
-            f"config path {target!r} is not a field in the schema; it must name a leaf in the schema path table.",
+            f"config path {target!r} is not a field in the schema; it must name a leaf in the schema path table.{suffix}",
         )
 
 
