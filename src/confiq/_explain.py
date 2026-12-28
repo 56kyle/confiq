@@ -39,7 +39,19 @@ _MISSING: object = object()
 
 @dataclass(frozen=True)
 class FieldOrigin:
-    """Provenance record for a single resolved configuration leaf (ADR 0056)."""
+    """Provenance record for a single resolved configuration leaf (ADR 0056).
+
+    Attributes:
+        path: Dotted field path (e.g. ``"database.host"``).
+        value: Resolved value for this leaf, already masked with ``"**********"`` when
+            ``is_secret`` is True and the value is not None.
+        source: Name of the winning source, or None when the schema's default value won.
+        shadowed: Tuple of lower-precedence source names overridden at this path, in
+            lowest-to-highest precedence order. Stores source names only, never raw
+            shadowed values.
+        is_secret: True when the field uses a Pydantic ``SecretStr``, ``SecretBytes``,
+            or ``Secret[T]`` type.
+    """
 
     path: str
     value: object
@@ -50,7 +62,12 @@ class FieldOrigin:
 
 @dataclass(frozen=True)
 class Explanation(Generic[_T_co]):
-    """Validated configuration paired with its per-leaf provenance explanation (ADR 0056)."""
+    """Validated configuration paired with its per-leaf provenance explanation (ADR 0056).
+
+    Attributes:
+        value: Validated configuration object of type ``T``.
+        entries: Sorted tuple of ``FieldOrigin`` records, one per resolved leaf.
+    """
 
     value: _T_co
     entries: tuple[FieldOrigin, ...]

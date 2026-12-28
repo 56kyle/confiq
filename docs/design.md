@@ -315,7 +315,7 @@ class Loader(Protocol):
 | Source                                                                | Purpose                                      | Dependency / extra                                                                                                                        |
 | --------------------------------------------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | `EnvSource(prefix=..., delimiter="__", *, aliases=...)`               | environment variables                        | core (stdlib)                                                                                                                             |
-| `DotenvSource(path=".env", *, aliases=..., required=False)`           | `.env` files                                 | `[dotenv]` (python-dotenv)                                                                                                                |
+| `DotenvSource(path=".env", *, prefix="", delimiter="__", aliases=..., required=False)` | `.env` files                                 | `[dotenv]` (python-dotenv)                                                                                                                |
 | `FileSource(path, loader=..., *, required=True, storage_options=...)` | local + remote files                         | core for local I/O; `[remote]` (fsspec) for remote URIs — per-backend extras `[s3]`, `[gcs]`, `[adl]` pull the matching fsspec filesystem |
 | `MemorySource(mapping)`                                               | immutable in-process data; testing & overrides | core                                                                                                                                      |
 | `MutableMemorySource(mapping=None)`                                   | thread-safe mutable in-process source (ADR 0059) | core                                                                                                                                    |
@@ -339,15 +339,21 @@ implemented.)
 
 Loaders: JSON (core), YAML (`[yaml]`), TOML (stdlib `tomllib` on 3.11+, `[toml]` otherwise).
 
-`EnvSource` and `DotenvSource` are the same flat `KEY=VALUE` shape (differing only in input —
-`os.environ` vs a parsed `.env`) and share one flat→nested translation. `aliases` maps a config
-path to the external var name that fills it — `aliases={"database.url": "DATABASE_URL"}` reads
-`$DATABASE_URL` and places it at `database.url`, overriding the prefix convention for that path.
-This is the source-side home for externally-fixed var names (`DATABASE_URL`, `PORT`) that do not
-fit an app's prefix; a field never declares its own var name (ADR 0048). Alias _targets_ are
-validated against the schema path table when a schema is present (§6.2 step 4), so a typo fails
-loudly; in schemaless mode (`SchemalessConfig`), there is no path table so target validation is skipped.
-(Structured sources — `FileSource`, `MemorySource` — already speak config paths and take no aliases.)
+`EnvSource` and `DotenvSource` share the same flat `KEY=VALUE` shape (differing only in input —
+`os.environ` vs a parsed `.env`) and one flat→nested translation (`prefix`, `delimiter="__"`, and
+`aliases`). Because both sources append `delimiter` after a non-empty `prefix` automatically
+(`EnvSource("APP")` matches `APP__DATABASE__HOST`), passing a non-empty `prefix` that ends with
+delimiter characters (such as `EnvSource("APP_")`) emits a `UserWarning` pointing to the intended
+prefix (ADR 0064). `aliases` maps a dotted config path to the external var name that fills it —
+`aliases={"database.url": "DATABASE_URL"}` reads `$DATABASE_URL` and places it at `database.url`,
+overriding the prefix convention for that path. This is the source-side home for externally-fixed
+var names (`DATABASE_URL`, `PORT`) that do not fit an app's prefix; a field never declares its own
+var name (ADR 0048). Alias _targets_ are validated against the schema path table when a schema is
+present (§6.2 step 4), so a typo fails loudly — and when a key/value swap looks likely
+(`{"DATABASE_URL": "database.url"}`), `UnknownBindTargetError` includes a swap remediation hint
+(ADR 0064). In schemaless mode (`SchemalessConfig`), there is no path table so target validation is
+skipped. (Structured sources — `FileSource`, `MemorySource` — already speak config paths and take
+no aliases.)
 
 ### 5.5 `required`: source presence
 
@@ -498,7 +504,7 @@ class ResolutionSpec(Generic[T]):
     profile: str | None = None
     plugins: Plugins = ()                        # custom sources / adapters / transforms
     def with_sources(self, *extra_sources: Source) -> ResolutionSpec[T]: ...  # append sources at highest precedence (ADR 0059)
-    def with_overrides(self, overrides: Mapping[str, Any]) -> ResolutionSpec[T]: ...  # append a highest-precedence MemorySource of overrides (ADR 0060)
+    def with_overrides(self, overrides: Mapping[str, Any]) -> ResolutionSpec[T]: ...  # append a highest-precedence MemorySource of overrides; supports top-level dotted shorthand (ADR 0060, 0064)
     def load(self) -> T: ...                     # sync resolution (ADR 0061)
     async def load_async(self) -> T: ...         # async resolution (ADR 0061)
     def explain(self) -> Explanation[T]: ...     # sync resolution with provenance (ADR 0056, 0061)
@@ -612,8 +618,8 @@ class ConfigHandle(Generic[T]):
     def reload(self) -> T: ...                             # returns the new snapshot (ADR 0051)
     async def reload_async(self) -> T: ...                 # async reload ships (ADR 0050)
 
-    def on_reload(self, subscriber: Callable[[T, T], Any]) -> Callable[[], None]: ...
-        # subscriber receives (old, new); returns a disconnect callable (§14.1 #3, resolved)
+    def on_reload(self, subscriber: Callable[[T, T], Any], *, weak: bool = False) -> Callable[[], None]: ...
+        # subscriber receives (old, new); strong by default, weak=True opts into GC cleanup (ADR 0063)
 ```
 
 A handle is constructed from a spec (`ConfigHandle(ResolutionSpec(Settings, sources=[...]))` for
@@ -689,13 +695,14 @@ class LazyConfig(Generic[T]):
     def bind(self, *extra_sources: SyncCapable) -> None: ...           # resolve base spec + runtime sources
     def bind_spec(self, spec: ResolutionSpec[T]) -> None: ...          # resolve an explicit one-off spec
     def bind_value(self, value: T) -> None: ...                        # bind directly to a value (no I/O)
+    def override(self, data: Mapping[str, Any]) -> OverrideScope: ...  # sync+async per-handle stacked overlay (ADR 0063)
     def bound_to(self, target: T | ResolutionSpec[T]) -> ContextManager[None]: ...  # scoped bind + restore
     def reset(self) -> None: ...                                       # clear bound state
     @property
     def bound(self) -> bool: ...
 ```
 
-`bind`/`bind_spec`/`bind_value`/`bound_to`/`reset`/`bound` live on the handle, not on the proxy, on purpose: `value` forwards every
+`bind`/`bind_spec`/`bind_value`/`override`/`bound_to`/`reset`/`bound` live on the handle, not on the proxy, on purpose: `value` forwards every
 attribute to the wrapped config, so a `bind` method on _it_ would shadow a schema field named
 `bind` (a plausible field). Putting control on the handle keeps a clean, well-named surface with
 no shadowing and no invented dunder.
@@ -732,17 +739,17 @@ and `TypedDict` upfront with `SchemaError` (ADR 0059, 0061, 0062). Because it is
 — is typed as the schema with no manual `cast`. `config_handle.value` returns the same stable proxy
 on every call; you grab it once, import it everywhere, and binding/override changes happen inside it.
 
-**Resolution is override-aware, not cache-only.** On each access the proxy first checks the
-active `context.override()` ContextVar (§11); if an override is in scope it overlays it,
-otherwise it returns the base value set by `bind(...)`. The overlay is a **snapshot
-overlay**: the override mapping is deep-merged (§6.3 semantics) over the base value's
-mapping form and validated through the spec's adapter into a fresh `T`, cached per
-override installation — so nested access (`config.database.host`) sees overrides, every
-read stays typed as the schema, and an override that violates the schema fails validation
-loudly instead of leaking an unvalidated value. First-hop attribute substitution is
-explicitly rejected (it cannot see past the first attribute hop). This is what keeps the
-testing story unified (§11.3) — the same `context.override()` primitive flows through the
-proxy, so tests need no separate proxy-lifecycle machinery. (ADR 0031.)
+**Resolution is override-aware, not cache-only.** On each access the proxy first checks this
+handle's active `override()` `ContextVar` (§11, ADR 0063); if an override is in scope it overlays
+it, otherwise it returns the base value set by `bind(...)`. The overlay is a **snapshot
+overlay**: the override mapping (accepting nested dicts or top-level dotted shorthand, ADR 0064) is
+deep-merged (§6.3 semantics) over the base value's mapping form and validated through the spec's
+adapter into a fresh `T`, cached per override frame — so nested access (`config.database.host`)
+sees overrides, nested `override()` blocks stack cleanly, every read stays typed as the schema,
+and an override that violates the schema fails validation loudly instead of leaking an unvalidated
+value. First-hop attribute substitution is explicitly rejected (it cannot see past the first
+attribute hop). Because each `LazyConfig` owns its own `ContextVar`, overrides stay isolated per
+handle and never affect `load()` or sibling handles. (ADR 0031, amended by ADR 0063.)
 
 What the proxy keeps and what it costs:
 
@@ -798,16 +805,17 @@ concurrency cost lives here, in the opt-in path — never in the common `load()`
 
 ### 9.3 Notifications
 
-`on_reload` is modeled on a **blinker** signal: weak-referenced subscribers (a handler's
-lifetime is not accidentally extended) and documented connect/disconnect semantics, instead
-of a bespoke callback list. (blinker is pulled in by the `[reload]` extra, not the core.)
-`on_reload` returns a disconnect callable; note that callable holds `fn` _strongly_, so the
-weak-ref auto-cleanup only applies once the disconnect handle is discarded (a subscriber you
-neither disconnect nor otherwise keep alive is collected and stops firing). This "a _collected_
-subscriber silently stops firing" is deliberate and correct — it is a _dead_ observer vanishing,
-categorically different from _skipping a live_ subscriber, which the sync-`reload()`-with-an-
-async-subscriber path refuses loudly rather than silently skips (ADR 0051). Refusal-over-
-degradation applies to the live case; GC of a dead observer is not a degradation.
+`on_reload` is backed by a **blinker** signal for documented connect/disconnect semantics rather
+than a bespoke callback list. (blinker is pulled in by the `[reload]` extra, not the core.)
+By default `on_reload(subscriber, *, weak=False)` holds a **strong** reference to `subscriber`
+(ADR 0063) so lambdas and local closures do not vanish on garbage collection if the caller
+discards the returned disconnect callable. Callers that want blinker's weak-reference auto-cleanup
+(for example, bound methods on short-lived observers) opt in explicitly via `weak=True`; in weak
+mode, the returned disconnect callable holds only a weak reference (`WeakMethod` or `weakref.ref`)
+so retaining `disconnect` does not prevent garbage collection of `subscriber`. When
+`weak=True` is active, a _collected_ subscriber silently stops firing — a _dead_ observer
+vanishing, distinct from _skipping a live_ subscriber, which the sync-`reload()`-with-an-
+async-subscriber path refuses loudly rather than silently skips (ADR 0051).
 
 Subscribers may be sync or async, but each kind is tied to the matching reload entry point —
 there is no cross-scheduling and no stored event-loop reference. `reload()` performs the swap,
@@ -957,9 +965,12 @@ The core provides the testing primitives directly, with no pytest dependency (AD
   deep-merging `update()`, and `clear()`, enabling zero-mocking tests of `ConfigHandle.reload()` and
   reload subscribers.
 - **`spec.with_sources(*extra_sources)`** and **`spec.with_overrides(overrides)`** — pure helpers for
-  appending runtime sources or highest-precedence overrides to a `ResolutionSpec`.
-- **`context.override(data)`** / **`context.async_override(data)`** — `ContextVar`-based scoped data
-  overlay, async-safe, read only by the `LazyConfig` proxy (`load()` never consults it).
+  appending runtime sources or highest-precedence overrides (supporting nested dicts and top-level
+  dotted shorthand, ADR 0064) to a `ResolutionSpec`.
+- **`config_handle.override(data)`** — per-handle `ContextVar`-based scoped data overlay supporting
+  both `with` and `async with`, stacked nesting, and top-level dotted shorthand; read only by that
+  `LazyConfig` handle (`load()` and sibling handles never consult it; retired the earlier
+  module-level `confiq.context`, ADR 0028, 0063, 0064).
 
 An earlier plan for a separate `pytest-confiq` companion plugin (ADR 0016) was **deferred** in
 ADR 0059: autouse `os.environ`/`cwd` mutation fights confiq's explicitness ethos, an untyped
@@ -978,10 +989,11 @@ explicit lifecycle binding in tests. Two core mechanisms keep those tests free o
   without touching production sources, and restores the prior bound state on exit. A user can bind
   per test or write a 5-line fixture in `conftest.py` that binds a default test `Settings` for the
   suite.
-- **Override-aware reads via `context.override()`.** Once a test base is bound, individual tests
-  (including async tests via `context.async_override()`) can override specific fields cleanly:
-  `with context.override({"dry_run": True}):` deep-merges over the bound base and validates through
-  the schema adapter, reverting automatically when the block exits.
+- **Override-aware reads via `config_handle.override()`.** Once a test base is bound, individual
+  tests (sync via `with` or async via `async with`) can override specific fields cleanly:
+  `with config_handle.override({"database.host": "test-db", "dry_run": True}):` deep-merges over
+  the bound base (and any enclosing override block), validates through the schema adapter, and
+  reverts automatically when the block exits (ADR 0063, 0064).
 - **Unbound by default.** Because `bind()` does not run automatically in tests, an accidental read
   of ambient `config` without binding raises a clear `AttributeError` rather than leaking a
   production default. Non-proxy users are unaffected — their testing is §11.1 with plain values.
@@ -1000,8 +1012,11 @@ explicit lifecycle binding in tests. Two core mechanisms keep those tests free o
   does nothing with it at runtime. Sources are classes the user imports and instantiates
   into the source list; there is no registry, no auto-loading, and confiq does not
   register its own built-ins in the group.
-- **pluggy hookimpls** cover stateless transforms and adapter resolution, including
-  `confiq_get_schema_adapter`.
+- **pluggy hookimpls and focused public namespaces** (`confiq.plugins`, ADR 0064) cover stateless
+  transforms and adapter resolution, including `confiq_get_schema_adapter`. Everyday user types
+  (including `Source`, `SyncSource`, and `AsyncSource`) live in `confiq`, advanced CLI/alias source
+  protocols live in `confiq.source`, and extension types (`ConfiqSpec`, `SchemaAdapter`, `hookimpl`,
+  `FieldAnnotations`, `FetchedEntry`, `Provenance`, `Plugins`) live in `confiq.plugins`.
 - **Plugins are part of the resolution spec** (§7.1), not a handle responsibility: the same
   `plugins` apply whether you `load()` once or hold a `ConfigHandle`, and they persist across a
   handle's reloads because the handle persists its spec. (If per-handle plugin _isolation_ ever
@@ -1087,11 +1102,12 @@ parameter is gone (§9.3) — so they are no longer open.)
    `load(Settings, sources=[...])` form the examples rely on. ADR 0061 later moved prebuilt-spec
    execution onto `ResolutionSpec` methods, leaving `load()` / `load_async()` with only this
    signature.)
-3. **`on_reload(subscriber)` passes `(old, new)` and returns a disconnect callable. — RESOLVED: kept.**
-   `old` earns its place — a diffing subscriber ("act only on what changed") needs it, and
-   passing it is free since the handle holds it during the swap. The disconnect return suits
-   weak-referenced blinker subscribers better than returning `subscriber`. (ADR 0051 records the
-   surrounding reload reconciliations.)
+3. **`on_reload(subscriber, *, weak=False)` passes `(old, new)` and returns a disconnect callable.
+   — RESOLVED: kept, amended by ADR 0063.** `old` earns its place — a diffing subscriber ("act
+   only on what changed") needs it, and passing it is free since the handle holds it during the
+   swap. ADR 0063 changed the default to `weak=False` (strong reference) so lambdas and local
+   closures are not silently collected, while keeping `weak=True` as an explicit opt-in. (ADR 0051
+   records the surrounding reload reconciliations.)
 
 ### 14.2 Open scope questions
 
