@@ -14,6 +14,7 @@ import pytest
 from pydantic import BaseModel
 
 from confiq import ConfigBind
+from confiq import EnvSource
 from confiq import MemorySource
 from confiq._bind import ContributedEntry
 from confiq._bind import bind_sources
@@ -252,3 +253,58 @@ def test_validate_source_aliases_with_intermediate_target_raises_intermediate_bi
         validate_source_aliases([ContributedEntry(source, {})], app_metadata)
 
     assert exc_info.value.target == "database"
+
+
+def test_validate_source_aliases_hints_when_alias_key_and_value_look_swapped(
+    app_metadata: FieldAnnotations,
+) -> None:
+    source = EnvSource("APP", aliases={"DATABASE_HOST": "database.host"})
+
+    with pytest.raises(UnknownBindTargetError) as exc_info:
+        validate_source_aliases([ContributedEntry(source, {})], app_metadata)
+
+    assert exc_info.value.target == "DATABASE_HOST"
+    assert exc_info.value.hint is not None
+    assert "Did you swap key and value?" in str(exc_info.value)
+    assert "{'database.host': 'DATABASE_HOST'}" in str(exc_info.value)
+
+
+def test_validate_source_aliases_notes_section_when_swapped_value_names_intermediate(
+    app_metadata: FieldAnnotations,
+) -> None:
+    source = EnvSource("APP", aliases={"DATABASE": "database"})
+
+    with pytest.raises(UnknownBindTargetError) as exc_info:
+        validate_source_aliases([ContributedEntry(source, {})], app_metadata)
+
+    assert exc_info.value.target == "DATABASE"
+    assert "names a config section, not a leaf" in str(exc_info.value)
+    assert "{'database': 'DATABASE'}" not in str(exc_info.value)
+
+
+def test_validate_source_aliases_tolerates_non_mapping_aliases_attribute(
+    app_metadata: FieldAnnotations,
+) -> None:
+    class _WeirdAliasedSource(_FakeAliasedSource):
+        aliases: tuple[str, ...] = ("not-a-mapping",)
+
+    source = _WeirdAliasedSource(("database.missing",))
+
+    with pytest.raises(UnknownBindTargetError) as exc_info:
+        validate_source_aliases([ContributedEntry(source, {})], app_metadata)
+
+    assert exc_info.value.target == "database.missing"
+    assert exc_info.value.hint is None
+
+
+def test_validate_source_aliases_omits_swap_hint_for_genuine_unknown_target(
+    app_metadata: FieldAnnotations,
+) -> None:
+    source = EnvSource("APP", aliases={"database.missing": "DATABASE_HOST"})
+
+    with pytest.raises(UnknownBindTargetError) as exc_info:
+        validate_source_aliases([ContributedEntry(source, {})], app_metadata)
+
+    assert exc_info.value.target == "database.missing"
+    assert exc_info.value.hint is None
+    assert "Did you swap key and value?" not in str(exc_info.value)

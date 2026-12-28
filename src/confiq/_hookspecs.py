@@ -79,6 +79,11 @@ def resolve_schema_adapter(
     """Run the resolution hook, verifying a valid SchemaAdapter claims *schema* (ADR 0030, 0062)."""
     raw_adapter: object = cast("object", manager.hook.confiq_get_schema_adapter(schema=schema))
     if raw_adapter is None:
+        if schema is dict:
+            raise SchemaError(
+                "no schema adapter claims schema type <class 'dict'>; "
+                + "pass SchemalessConfig (or use ResolutionSpec.schemaless()) for untyped resolution.",
+            )
         raise SchemaError(f"no schema adapter claims schema type {schema!r}")
     if not isinstance(raw_adapter, SchemaAdapter):
         raise SchemaError(

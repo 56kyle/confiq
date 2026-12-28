@@ -184,6 +184,32 @@ def test_require_source_sequence_and_sync_sources_reject_invalid_inputs_with_typ
         _ = require_sync_sources(bad_sources, alternative="load_async()")  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
 
 
+class _MissingProfileSource:
+    name: str = "custom"
+
+    def fetch(self) -> dict[str, object]:
+        return {}
+
+
+class _MissingBothSource:
+    pass
+
+
+@pytest.mark.parametrize(
+    ("bad_source", "expected_pattern"),
+    [
+        pytest.param(_MissingProfileSource(), r"missing required attribute\(s\): 'profile'", id="missing-profile"),
+        pytest.param(_MissingBothSource(), r"missing required attribute\(s\): 'name', 'profile'", id="missing-both"),
+    ],
+)
+def test_require_source_sequence_names_missing_source_protocol_attributes(
+    bad_source: object,
+    expected_pattern: str,
+) -> None:
+    with pytest.raises(TypeError, match=expected_pattern):
+        _ = require_source_sequence([bad_source])
+
+
 def test__apply_parsers_with_duplicate_config_fields_raises_schema_error() -> None:
     with pytest.raises(SchemaError, match="multiple ConfigField"):
         _ = _apply_parsers(

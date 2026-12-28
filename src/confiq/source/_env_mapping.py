@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import warnings
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -22,6 +23,32 @@ def validate_aliases(aliases: Mapping[str, str]) -> None:
     for target_path in aliases:
         if not target_path or "" in target_path.split("."):
             raise ValueError(f"alias target path must be a non-empty dotted path, got {target_path!r}")
+
+
+def warn_trailing_prefix_delimiter(prefix: str, delimiter: str, *, stacklevel: int = 3) -> None:
+    """Emit UserWarning when a non-empty *prefix* ends with *delimiter* or its leading character (ADR 0064)."""
+    if not prefix or not delimiter:
+        return
+    stripped: str = _strip_trailing_delimiter(prefix, delimiter)
+    if stripped == prefix:
+        return
+    expected_example: str = f"{prefix}{delimiter}FIELD"
+    intended_hint: str = f"; pass prefix={stripped!r} if you meant '{stripped}{delimiter}FIELD'" if stripped else ""
+    warnings.warn(
+        f"prefix {prefix!r} ends with delimiter characters; confiq appends delimiter {delimiter!r} "
+        + f"automatically (matching '{expected_example}'{intended_hint}).",
+        UserWarning,
+        stacklevel=stacklevel,
+    )
+
+
+def _strip_trailing_delimiter(prefix: str, delimiter: str) -> str:
+    """Strip repeated trailing copies of *delimiter* or its leading character from *prefix*."""
+    stripped: str = prefix
+    leading_char: str = delimiter[0]
+    while stripped.endswith(delimiter) or stripped.endswith(leading_char):
+        stripped = stripped[: -len(delimiter)] if stripped.endswith(delimiter) else stripped.rstrip(leading_char)
+    return stripped
 
 
 def flat_to_nested(

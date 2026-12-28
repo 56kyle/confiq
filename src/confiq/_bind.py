@@ -8,6 +8,7 @@ from typing import Any
 
 from confiq._merge import FetchedEntry
 from confiq._paths import insert_mapping_path
+from confiq._paths import is_object_mapping
 from confiq.adapter._path_table import leaf_paths
 from confiq.exceptions import AmbiguousBindingError
 from confiq.exceptions import IntermediateBindTargetError
@@ -92,9 +93,38 @@ def _validate_alias_targets(
     leaves: frozenset[str],
     metadata: FieldAnnotations,
 ) -> None:
-    """Refuse any declared alias target on *source* that is not a schema leaf (ADR 0048)."""
+    """Refuse any declared alias target on *source* that is not a schema leaf (ADR 0048, 0064)."""
+    raw_aliases: object = getattr(source, "aliases", None)
+    alias_map: Mapping[object, object] = raw_aliases if is_object_mapping(raw_aliases) else {}
     for target in source.alias_targets:
-        _ = _require_leaf_path(target, leaves, metadata)
+        if target in leaves:
+            continue
+        if target in metadata:
+            raise IntermediateBindTargetError(target)
+        hint: str | None = _alias_swap_hint(target, alias_map.get(target), leaves, metadata)
+        raise UnknownBindTargetError(target, hint=hint)
+
+
+def _alias_swap_hint(
+    target: str,
+    mapped_value: object,
+    leaves: frozenset[str],
+    metadata: FieldAnnotations,
+) -> str | None:
+    """Build a remediation hint when *target* and *mapped_value* appear swapped in an alias map."""
+    if not isinstance(mapped_value, str):
+        return None
+    if mapped_value in leaves:
+        return (
+            "Did you swap key and value? aliases maps dotted config paths to external names, "
+            + f"e.g. {{{mapped_value!r}: {target!r}}}."
+        )
+    if mapped_value in metadata:
+        return (
+            f"Did you swap key and value? {mapped_value!r} names a config section, not a leaf; "
+            + "aliases maps dotted leaf paths to external names."
+        )
+    return None
 
 
 def _bind_binding_source(

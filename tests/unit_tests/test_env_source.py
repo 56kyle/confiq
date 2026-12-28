@@ -84,3 +84,43 @@ def test_env_source_init_with_empty_delimiter_raises_value_error() -> None:
 def test_env_source_init_with_malformed_alias_target_raises_value_error() -> None:
     with pytest.raises(ValueError, match="alias target path"):
         _ = EnvSource("APP", aliases={"db..host": "DB_HOST"})
+
+
+def test_env_source_exposes_aliases_mapping() -> None:
+    source = EnvSource("APP", aliases={"database.url": "DATABASE_URL"})
+
+    assert dict(source.aliases) == {"database.url": "DATABASE_URL"}
+
+
+@pytest.mark.parametrize(
+    ("prefix", "delimiter", "expected_hint"),
+    [
+        pytest.param("APP_", "__", "prefix='APP'", id="single-trailing-underscore"),
+        pytest.param("APP__", "__", "prefix='APP'", id="double-trailing-underscore"),
+        pytest.param("APP:", ":", "prefix='APP'", id="custom-delimiter-suffix"),
+        pytest.param("_", "__", "ends with delimiter characters", id="delimiter-only-prefix"),
+    ],
+)
+def test_env_source_warns_when_prefix_ends_with_delimiter(
+    prefix: str,
+    delimiter: str,
+    expected_hint: str,
+) -> None:
+    with pytest.warns(UserWarning, match=expected_hint) as recorded:
+        _ = EnvSource(prefix, delimiter=delimiter)
+
+    assert recorded[0].filename == __file__
+
+
+def test_env_source_does_not_warn_before_rejecting_malformed_aliases(recwarn: pytest.WarningsRecorder) -> None:
+    with pytest.raises(ValueError, match="alias target path"):
+        _ = EnvSource("APP_", aliases={"db..host": "DB_HOST"})
+
+    assert list(recwarn) == []
+
+
+@pytest.mark.parametrize("prefix", [pytest.param("APP", id="clean"), pytest.param("", id="empty")])
+def test_env_source_does_not_warn_for_clean_prefix(prefix: str, recwarn: pytest.WarningsRecorder) -> None:
+    _ = EnvSource(prefix)
+
+    assert list(recwarn) == []

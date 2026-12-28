@@ -66,6 +66,11 @@ def test_resolve_schema_adapter_with_unclaimed_schema_raises_plain_schema_error(
         resolve_schema_adapter(make_plugin_manager(), schema)
 
 
+def test_resolve_schema_adapter_with_dict_hints_schemaless_config() -> None:
+    with pytest.raises(SchemaError, match=r"SchemalessConfig.*ResolutionSpec\.schemaless\(\)"):
+        resolve_schema_adapter(make_plugin_manager(), dict)
+
+
 class _OverridingPlugin:
     @hookimpl
     def confiq_get_schema_adapter(self, schema: type[Any]) -> SchemaAdapter[Any] | None:
