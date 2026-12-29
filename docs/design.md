@@ -895,12 +895,14 @@ def main(
 
 `ClickSource` and `TyperSource` are **sibling classes** (neither subclasses the other,
 ADR 0058) sharing a private `_command_context` snapshot helper (`CommandContext` protocol +
-`capture_bindings()`). Both capture the command `Context` **eagerly at construction**: the
-explicitly-set parameters, their values, and their `ConfigBind` markers are read into an
-immutable snapshot, and no `Context` reference survives `__init__`. `raw_bindings()` is a pure
-replay of that snapshot, so a CLI source held in a `ResolutionSpec` behaves deterministically
-under `ConfigHandle.reload()` — files and env re-read; the CLI layer replays the invocation,
-which has not changed. (ADR 0032, amended by ADR 0054 and ADR 0058.)
+`capture_bindings()`). Both capture the active command `Context` and any enclosing parent group
+or callback contexts **eagerly at construction** (root-to-leaf, so subcommand options override
+parent group options on collision): the explicitly-set parameters, their values, and their
+`ConfigBind` markers are read into an immutable snapshot, and no `Context` reference survives
+`__init__`. `raw_bindings()` is a pure replay of that snapshot, so a CLI source held in a
+`ResolutionSpec` behaves deterministically under `ConfigHandle.reload()` — files and env re-read;
+the CLI layer replays the invocation, which has not changed. (ADR 0032, amended by ADR 0054 and
+ADR 0058.)
 
 Both sources support two ways to supply the context:
 
@@ -1054,14 +1056,18 @@ A missing _optional dependency_ is intentionally not in this tree: it surfaces a
 `ImportError` naming the extra (§5.7), because it is an install-time programmer error, not a
 runtime config failure.
 
-Both `MissingConfigError` and `ConfigValidationError` hold `contexts: tuple[ErrorContext, ...]` — one `ErrorContext(field_path, sources)` frozen dataclass per failure, because the
+Both `MissingConfigError` and `ConfigValidationError` hold `contexts: tuple[ErrorContext, ...]` —
+one `ErrorContext(field_path, sources, message)` frozen dataclass per failure, because the
 validation engine (§4.5) reports every failure in one raise and confiq preserves that
 yield rather than reporting only the first. `field_path` values are dotted paths in the
-§4.3 path-table key space. Classification: if every underlying error is a missing-field
-error, raise `MissingConfigError`; otherwise raise one `ConfigValidationError` carrying
-every context, missing and invalid alike. The human-readable message renders all
-contexts; `err.field_path` and `err.sources` remain as forwarding properties to
-`contexts[0]` for the dominant single-error case, so existing call sites require no
+§4.3 path-table key space (empty string for root `@model_validator` errors, rendered as `<root>`),
+`sources` names the winning source (falling back to descendant leaves for section-level
+`extra_forbidden` errors), and `message` carries the secret-safe validation reason (redacted on
+secret paths so custom validators cannot echo secret input). Classification: if every underlying
+error is a missing-field error, raise `MissingConfigError`; otherwise raise one
+`ConfigValidationError` carrying every context, missing and invalid alike. The human-readable
+message renders all contexts; `err.field_path` and `err.sources` remain as forwarding properties
+to `contexts[0]` for the dominant single-error case, so existing call sites require no
 changes. `ErrorContext` is a standalone passable value: an error formatter or logger can
 accept it directly without the full exception object, and it is the single evolution
 point for future diagnostic extensions (provenance detail, structured output). (ADR 0025,

@@ -47,7 +47,7 @@ sources = [
 ]
 ```
 
-Alias targets are validated against the schema path table so typos fail loudly during resolution.
+Alias targets are validated against the schema path table so typos fail loudly during resolution. If both an alias and a prefixed variable target the same path, the explicit alias wins.
 
 ### Profiles
 
@@ -114,7 +114,9 @@ def main(
     typer.echo(f"{settings.database.host}:{settings.database.port} (verbose={verbose})")
 ```
 
-`TyperSource` reads Typer's active context (`typer._click` on Typer >= 0.26, or `click.globals` on older releases). You can also pass `ctx: typer.Context` explicitly via `TyperSource(context=ctx)`.
+`TyperSource` reads Typer's active context (`typer._click` on Typer >= 0.26, or `click.globals` on older releases) and captures explicitly set options across both parent callbacks/groups and the active subcommand (subcommand options override parent options on collision). You can also pass `ctx: typer.Context` explicitly via `TyperSource(context=ctx)`.
+
+Because `TyperSource` and `ClickSource` read option values from the framework context rather than local variables, strict linters or type checkers may flag config-bound parameters as unused; silence that with `_ = (database_host, db_port)` in the command body.
 
 ### Click
 
@@ -156,15 +158,19 @@ spec = ResolutionSpec(
 )
 
 settings = spec.load()
-report = spec.explain()
+report = spec.explain()  # Explanation[Settings]
 print(report)
+
+for entry in report.entries:  # tuple[FieldOrigin, ...]
+    # entry.path, entry.value (masked if is_secret), entry.source, entry.shadowed, entry.is_secret
+    ...
 
 test_settings = spec.with_overrides({"database.host": "test-db", "debug": True}).load()
 ```
 
 ## Writing Custom Sources
 
-Implement `SyncSource` or `AsyncSource` (both exported from `confiq`) by defining `name`, `profile`, and `fetch()` or `fetch_async()`. No base class is required:
+Implement `SyncSource` or `AsyncSource` (exported from `confiq` alongside the shared `Source` base protocol) by defining `name`, `profile`, and `fetch()` or `fetch_async()`. No base class is required. Return a nested config-path mapping (`{"database": {"host": "..."}}`; dotted keys are not auto-expanded on custom sources), and raise `SourceError` or `SourceNotFoundError` on fetch failures. Custom flat sources that support schema-validated aliases can also implement `confiq.source.AliasedSource`.
 
 ```python
 from collections.abc import Mapping
@@ -199,11 +205,11 @@ settings = await load_async(Settings, sources=[source])
 - Use `await load_async(...)` / `await spec.load_async()` or `await explain_async(...)` / `await spec.explain_async()` whenever the source list includes an `AsyncSource`. Sync entry points reject async-only sources and point to their async counterparts.
 - Use `ConfigHandle(spec)` (or `await ConfigHandle.create_async(spec)`) from `confiq[reload]` for runtime reload. `ConfigHandle` requires a recursively frozen schema (`ConfigDict(frozen=True)` or `@dataclass(frozen=True)` on the root and all nested schema structs).
 - Read the active immutable snapshot via `handle.current`.
-- Register reload callbacks with `disconnect = handle.on_reload(subscriber)`, where `subscriber(old, new)` receives the previous and new snapshots. `on_reload()` holds a strong reference by default so lambdas and local closures stay active until `disconnect()` runs; pass `weak=True` for opt-in weak-reference auto-unsubscription.
+- Register reload callbacks with `disconnect = handle.on_reload(subscriber)`, where `subscriber(old, new)` receives the previous and new snapshots. `on_reload()` accepts both sync callables (run inline) and `async def` coroutines (awaited concurrently under `reload_async()`; registering an async subscriber causes sync `reload()` to raise `RuntimeError` pointing to `reload_async()`). Callbacks are held strongly by default so lambdas and local closures stay active until `disconnect()` runs; pass `weak=True` for opt-in weak-reference auto-unsubscription.
 
 ## Ambient Access (`LazyConfig`)
 
-Applications that want a module-level `config` name while still binding CLI arguments in an entry point can use `LazyConfig`. `LazyConfig` does not auto-load on first attribute access; bind it with `bind()`, `bind_value()`, or `bound_to()` before reading `config`.
+Applications that want a module-level `config` name while still binding CLI arguments in an entry point can use `LazyConfig`. `LazyConfig` does not auto-load on first attribute access; dereferencing `config` while unbound raises `AttributeError`. Bind it with `bind(*extra_sources)`, `bind_spec(spec)`, `bind_value(value)`, or the scoped context manager `bound_to(value_or_spec)`. Check binding status via `config_handle.bound` and clear bound state with `config_handle.reset()`.
 
 Use `config_handle.override(data)` for scoped test overrides. It supports both `with` and `async with`, accepts top-level dotted keys, stacks nested override blocks, and stays isolated to that handle and thread/task:
 
@@ -226,6 +232,17 @@ with config_handle.bound_to(Settings(database=Database(host="test-host"))):
             assert config.database.port == 6432
             assert config.debug is True
 ```
+
+## Error Handling and Diagnostics
+
+All runtime configuration errors inherit from `ConfiqError` (exported from `confiq` and `confiq.exceptions`):
+
+- `SourceError` — a source failed to read or decode its input (`SourceNotFoundError` when a required source is absent).
+- `SchemaError` — invalid or unclaimed schema, unfrozen `ConfigHandle` schema, or CLI/alias binding errors (`AmbiguousBindingError`, `UnknownBindTargetError`, `IntermediateBindTargetError`).
+- `MissingConfigError` — every validation failure was a missing required field (sibling to `ConfigValidationError`, not a subclass).
+- `ConfigValidationError` — type, coercion, extra-field, or cross-field validation failed (carrying `.original` when safe to expose without leaking secrets).
+
+Both `MissingConfigError` and `ConfigValidationError` carry `contexts: tuple[ErrorContext, ...]` (`field_path`, `sources`, `message`) and forward `.field_path` and `.sources` to the first context.
 
 ## Extending `confiq` (Plugins and Custom Adapters)
 
