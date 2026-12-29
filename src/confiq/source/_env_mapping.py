@@ -18,6 +18,16 @@ _LOGGER: logging.Logger = logging.getLogger(__name__)
 EMPTY_DELIMITER_MESSAGE: str = "delimiter must be a non-empty string"
 
 
+def validate_prefix_and_delimiter(prefix: object, delimiter: object) -> None:
+    """Refuse non-str *prefix* or non-str/empty *delimiter* at source construction."""
+    if not isinstance(prefix, str):
+        raise TypeError(f"prefix must be str, got {type(prefix).__name__}")
+    if not isinstance(delimiter, str):
+        raise TypeError(f"delimiter must be str, got {type(delimiter).__name__}")
+    if not delimiter:
+        raise ValueError(EMPTY_DELIMITER_MESSAGE)
+
+
 def validate_aliases(aliases: Mapping[str, str]) -> None:
     """Refuse any alias target path that is empty or contains empty dotted segments."""
     for target_path in aliases:
@@ -66,8 +76,7 @@ def flat_to_nested(
     prefix convention at the same dotted path. Raises ValueError on empty *delimiter* or
     malformed alias target paths.
     """
-    if not delimiter:
-        raise ValueError(EMPTY_DELIMITER_MESSAGE)
+    validate_prefix_and_delimiter(prefix, delimiter)
     validate_aliases(aliases)
     result: dict[str, Any] = {}
     boundary: str = f"{prefix}{delimiter}" if prefix else ""

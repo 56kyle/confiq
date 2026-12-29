@@ -10,9 +10,9 @@ from confiq._imports import import_optional
 from confiq._paths import is_object_mapping
 from confiq.exceptions import SourceError
 from confiq.exceptions import SourceNotFoundError
-from confiq.source._env_mapping import EMPTY_DELIMITER_MESSAGE
 from confiq.source._env_mapping import flat_to_nested
 from confiq.source._env_mapping import validate_aliases
+from confiq.source._env_mapping import validate_prefix_and_delimiter
 from confiq.source._env_mapping import warn_trailing_prefix_delimiter
 
 
@@ -60,8 +60,7 @@ class DotenvSource:
         """
         if not str(path).strip():
             raise ValueError("DotenvSource path must not be empty")
-        if not delimiter:
-            raise ValueError(EMPTY_DELIMITER_MESSAGE)
+        validate_prefix_and_delimiter(prefix, delimiter)
         self._path: Path = Path(path)
         self._prefix: str = prefix
         self._delimiter: str = delimiter
@@ -93,7 +92,7 @@ class DotenvSource:
         """
         if not self._path.exists():
             if self._required:
-                raise SourceNotFoundError(self.name, f"file not found: {self._path}")
+                raise SourceNotFoundError(self.name, "file not found")
             return {}
         dotenv_module: ModuleType = import_optional("dotenv", extra="dotenv")
         values: dict[str, str | None] = self._load_dotenv_values(dotenv_module)

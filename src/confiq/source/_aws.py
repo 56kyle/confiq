@@ -104,7 +104,7 @@ class AwsSecretsManagerSource:
             response: object = client.get_secret_value(SecretId=self._secret_id)
         except client.exceptions.ResourceNotFoundException as error:
             if self._required:
-                raise SourceNotFoundError(self.name, f"secret not found: {self._secret_id}") from error
+                raise SourceNotFoundError(self.name, "secret not found") from error
             return None
         except Exception as error:
             raise SourceError(self.name, str(error)) from error

@@ -50,8 +50,12 @@ def test_file_source_fetch_with_explicit_loader_overrides_suffix(tmp_path: Path)
 
 
 def test_file_source_fetch_with_missing_required_file_raises_source_not_found(tmp_path: Path) -> None:
-    with pytest.raises(SourceNotFoundError):
-        FileSource(tmp_path / "absent.json").fetch()
+    missing = tmp_path / "absent.json"
+
+    with pytest.raises(SourceNotFoundError) as exc_info:
+        FileSource(missing).fetch()
+
+    assert str(exc_info.value).count(str(missing)) == 1
 
 
 def test_file_source_fetch_with_missing_optional_file_returns_empty(tmp_path: Path) -> None:

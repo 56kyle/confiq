@@ -81,6 +81,13 @@ def test_env_source_init_with_empty_delimiter_raises_value_error() -> None:
         _ = EnvSource("APP", delimiter="")
 
 
+def test_env_source_init_rejects_non_str_prefix_and_delimiter() -> None:
+    with pytest.raises(TypeError, match="prefix must be str"):
+        _ = EnvSource(None)  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
+    with pytest.raises(TypeError, match="delimiter must be str"):
+        _ = EnvSource("APP", delimiter=None)  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
+
+
 def test_env_source_init_with_malformed_alias_target_raises_value_error() -> None:
     with pytest.raises(ValueError, match="alias target path"):
         _ = EnvSource("APP", aliases={"db..host": "DB_HOST"})

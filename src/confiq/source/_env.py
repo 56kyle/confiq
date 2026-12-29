@@ -6,9 +6,9 @@ import os
 from typing import TYPE_CHECKING
 from typing import Any
 
-from confiq.source._env_mapping import EMPTY_DELIMITER_MESSAGE
 from confiq.source._env_mapping import flat_to_nested
 from confiq.source._env_mapping import validate_aliases
+from confiq.source._env_mapping import validate_prefix_and_delimiter
 from confiq.source._env_mapping import warn_trailing_prefix_delimiter
 
 
@@ -47,8 +47,7 @@ class EnvSource:
                 variables so aliases win at the same path.
             profile: Optional profile tag restricting participation to that profile.
         """
-        if not delimiter:
-            raise ValueError(EMPTY_DELIMITER_MESSAGE)
+        validate_prefix_and_delimiter(prefix, delimiter)
         self._prefix: str = prefix
         self._delimiter: str = delimiter
         self._aliases: dict[str, str] = dict(aliases or {})
