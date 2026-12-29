@@ -2,19 +2,27 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
 from typing import Annotated
 
+import click
 import pytest
 
 from confiq._cli import ConfigBind
 from confiq.exceptions import SchemaError
 from confiq.source._command_context import _callback_binds
 from confiq.source._command_context import _config_bind_in
+from confiq.source._command_context import _context_chain
 from confiq.source._command_context import capture_bindings
 from confiq.source._command_context import validate_command_context
 from confiq.source._source import RawBinding
 from tests.helpers import FakeCommandContext
 from tests.helpers import FakeParam
+
+
+if TYPE_CHECKING:
+    class _TypeCheckingOnlyContext:
+        pass
 
 
 @pytest.mark.parametrize(
@@ -95,3 +103,34 @@ def test__callback_binds_with_duplicate_markers_raises_schema_error() -> None:
 def test_validate_command_context_rejects_incompatible_objects(invalid_context: object) -> None:
     with pytest.raises(RuntimeError, match="CommandContext"):
         _ = validate_command_context(invalid_context, framework="Click")
+
+
+def test__callback_binds_preserves_valid_config_bind_when_sibling_annotation_is_unresolvable() -> None:
+    def _callback(
+        ctx: _TypeCheckingOnlyContext,
+        port: Annotated[int | None, ConfigBind("database.port")] = None,
+    ) -> _TypeCheckingOnlyContext | None:
+        _ = (ctx, port)
+        return None
+
+    assert _callback_binds(_callback) == {"port": ConfigBind("database.port")}
+
+
+def test__callback_binds_unwraps_click_pass_context_with_unresolvable_sibling() -> None:
+    @click.pass_context
+    def _callback(
+        ctx: _TypeCheckingOnlyContext,
+        port: Annotated[int | None, ConfigBind("database.port")] = None,
+    ) -> None:
+        _ = (ctx, port)
+
+    assert _callback_binds(_callback) == {"port": ConfigBind("database.port")}
+
+
+def test__context_chain_terminates_on_cyclic_parent_reference() -> None:
+    root = FakeCommandContext(params={"host": "root"})
+    child = FakeCommandContext(params={"port": "8080"})
+    root.parent = child  # pyright: ignore[reportAttributeAccessIssue]  # synthetic cycle guard test
+    child.parent = root  # pyright: ignore[reportAttributeAccessIssue]  # synthetic cycle guard test
+
+    assert _context_chain(child) == [root, child]

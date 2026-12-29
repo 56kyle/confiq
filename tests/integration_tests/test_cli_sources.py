@@ -219,3 +219,52 @@ def test_argparse_source_binds_unmapped_arg_via_convention() -> None:
 def test_options_from_is_retired_from_public_api() -> None:
     assert not hasattr(confiq, "options_from")
     assert "options_from" not in confiq.__all__
+
+
+def test_typer_source_captures_parent_callback_and_subcommand_flags_with_leaf_winning() -> None:
+    captured: dict[str, Schema] = {}
+    app = typer.Typer()
+
+    @app.callback()
+    def root(
+        database_host: Annotated[str | None, typer.Option()] = None,
+        db_port: Annotated[str | None, typer.Option(), ConfigBind("database.port")] = None,
+    ) -> None:
+        _ = (database_host, db_port)
+
+    @app.command()
+    def deploy(
+        db_port: Annotated[str | None, typer.Option(), ConfigBind("database.port")] = None,
+    ) -> None:
+        _ = db_port
+        captured["cfg"] = load(Schema, [MemorySource(_BASE), TyperSource()])
+
+    result = TyperCliRunner().invoke(
+        app,
+        ["--database-host", "parent-host", "--db-port", "5000", "deploy", "--db-port", "9000"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert captured["cfg"].database.host == "parent-host"
+    assert captured["cfg"].database.port == 9000
+
+
+def test_click_source_captures_parent_group_and_subcommand_flags() -> None:
+    captured: dict[str, Schema] = {}
+
+    @click.group()
+    @click.option("--database-host")
+    def group(database_host: str | None) -> None:
+        _ = database_host
+
+    @group.command()
+    @click.option("--db-port")
+    def deploy(db_port: Annotated[str | None, ConfigBind("database.port")]) -> None:
+        _ = db_port
+        captured["cfg"] = load(Schema, [MemorySource(_BASE), ClickSource()])
+
+    result = CliRunner().invoke(group, ["--database-host", "group-host", "deploy", "--db-port", "7000"])
+
+    assert result.exit_code == 0, result.output
+    assert captured["cfg"].database.host == "group-host"
+    assert captured["cfg"].database.port == 7000
