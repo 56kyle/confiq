@@ -320,3 +320,42 @@ def test_explain_propagates_validation_error_without_leaking_secret_input() -> N
     assert exc_info.value.field_path == "pin"
     assert exc_info.value.original is None
     assert bad_input not in str(exc_info.value)
+
+
+def test_explain_preserves_dotted_keys_in_typed_mapping() -> None:
+    low = MemorySource(
+        {"labels": {"app.kubernetes.io/env": "dev", "app.kubernetes.io/part-of": "core"}},
+        name="file:base.toml",
+    )
+    high = MemorySource({"labels": {"app.kubernetes.io/env": "prod"}}, name="file:prod.toml")
+
+    typed = explain(_DictAndOptionalSchema, [low, high])
+    typed_by_path = {entry.path: entry for entry in typed.entries}
+    assert typed_by_path["labels.app.kubernetes.io/env"] == FieldOrigin(
+        path="labels.app.kubernetes.io/env",
+        value="prod",
+        source="file:prod.toml",
+        shadowed=("file:base.toml",),
+        is_secret=False,
+    )
+    assert typed_by_path["labels.app.kubernetes.io/part-of"] == FieldOrigin(
+        path="labels.app.kubernetes.io/part-of",
+        value="core",
+        source="file:base.toml",
+        shadowed=(),
+        is_secret=False,
+    )
+    assert "labels.app.kubernetes.io/env = 'prod'" in str(typed)
+
+
+def test_explain_preserves_dotted_keys_in_schemaless_mapping() -> None:
+    low = MemorySource(
+        {"labels": {"app.kubernetes.io/env": "dev", "app.kubernetes.io/part-of": "core"}},
+        name="file:base.toml",
+    )
+    high = MemorySource({"labels": {"app.kubernetes.io/env": "prod"}}, name="file:prod.toml")
+
+    schemaless = explain(SchemalessConfig, [low, high])
+    schemaless_by_path = {entry.path: entry for entry in schemaless.entries}
+    assert schemaless_by_path["labels.app.kubernetes.io/env"].value == "prod"
+    assert schemaless_by_path["labels.app.kubernetes.io/part-of"].value == "core"

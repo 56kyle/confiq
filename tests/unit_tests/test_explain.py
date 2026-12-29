@@ -9,12 +9,14 @@ from typing import TYPE_CHECKING
 import pytest
 from pydantic import BaseModel
 from pydantic import ConfigDict
+from pydantic import Secret
 from pydantic import SecretStr
 
 from confiq._explain import SECRET_MASK
 from confiq._explain import Explanation
 from confiq._explain import FieldOrigin
 from confiq._explain import ResolutionOutcome
+from confiq._explain import _collapse_subtree_origin
 from confiq._explain import _format_entry
 from confiq._explain import _mask_if_secret
 from confiq._explain import _read_resolved_path
@@ -193,3 +195,40 @@ def test__read_resolved_path_with_unset_init_false_dataclass_field_returns_none(
 
     assert _read_resolved_path(instance, ["host"]) == LookupHit("localhost")
     assert _read_resolved_path(instance, ["computed"]) is None
+
+
+def test__collapse_subtree_origin_ignores_flat_dotted_key_unrelated_to_secret_mapping() -> None:
+    snapshot = ResolvedSnapshot(
+        merged={"creds.other": "public"},
+        provenance={"creds.other": "file:public.toml"},
+        segments={"creds.other": ("creds.other",)},
+    )
+
+    assert _collapse_subtree_origin("creds", snapshot).source is None
+
+
+class _SecretBagSchema(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
+
+    creds: Secret[dict[str, str]] = Secret({})
+
+
+def test_build_explanation_collapses_secret_mapping_with_dotted_child_key() -> None:
+    snapshot = ResolvedSnapshot(
+        merged={"creds": {"api.key": "secret-val"}},
+        provenance={"creds.api.key": "vault"},
+        segments={"creds.api.key": ("creds", "api.key")},
+    )
+    explanation = build_explanation(
+        ResolutionOutcome(
+            schema=_SecretBagSchema,
+            value=_SecretBagSchema(creds=Secret({"api.key": "secret-val"})),
+            metadata=build_path_table(_SecretBagSchema),
+            snapshot=snapshot,
+            secrets=secret_paths(_SecretBagSchema),
+        ),
+    )
+
+    assert explanation.entries == (
+        FieldOrigin(path="creds", value=SECRET_MASK, source="vault", shadowed=(), is_secret=True),
+    )

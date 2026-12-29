@@ -178,3 +178,18 @@ def test_merge_sources_with_dict_over_scalar_purges_scalar_shadowed_trail() -> N
 
     assert snapshot.provenance == {"db.host": "env"}
     assert snapshot.shadowed == {}
+
+
+def test_merge_sources_records_exact_segments_and_preserves_dotted_keys_on_branch_and_purge() -> None:
+    snapshot = merge_sources(
+        [
+            FetchedEntry("base", {"labels": {"app.kubernetes.io/env": "dev"}, "a.b": "literal"}),
+            FetchedEntry("override", {"a": {"b": {"c": 1}}, "labels": {"app.kubernetes.io/env": "prod"}}),
+        ],
+    )
+
+    assert snapshot.segments["labels.app.kubernetes.io/env"] == ("labels", "app.kubernetes.io/env")
+    assert snapshot.segments["a.b"] == ("a.b",)
+    assert snapshot.provenance["a.b"] == "base"
+    assert snapshot.provenance["a.b.c"] == "override"
+    assert snapshot.shadowed["labels.app.kubernetes.io/env"] == ("base",)

@@ -14,7 +14,6 @@ from pydantic import BaseModel
 from typing_extensions import override
 
 from confiq._paths import LookupHit
-from confiq._paths import ancestor_paths
 from confiq._paths import is_object_dict
 from confiq._paths import is_object_mapping
 from confiq._paths import read_mapping_path
@@ -24,6 +23,7 @@ from confiq.adapter._path_table import leaf_paths
 
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from collections.abc import Sequence
 
     from confiq._merge import ResolvedSnapshot
@@ -118,10 +118,11 @@ def _build_typed_entries(outcome: ResolutionOutcome[object]) -> tuple[FieldOrigi
     """Project every visible leaf of a typed schema outcome into FieldOrigin entries."""
     provenance_keys: set[str] = set(outcome.snapshot.provenance)
     schema_leaves: frozenset[str] = leaf_paths(outcome.metadata)
-    leaf_selection: list[str] = _select_leaf_paths(schema_leaves, provenance_keys, outcome.secrets)
+    leaf_selection: list[str] = _select_leaf_paths(schema_leaves, provenance_keys, outcome.secrets, outcome.snapshot)
     resolved_entries: list[FieldOrigin] = []
     for path in leaf_selection:
-        hit: LookupHit | None = _read_resolved_path(outcome.value, path.split("."))
+        segments: tuple[str, ...] = _snapshot_segments(path, outcome.snapshot)
+        hit: LookupHit | None = _read_resolved_path(outcome.value, segments)
         if hit is None:
             continue
         is_secret: bool = path in outcome.secrets or is_secret_value(hit.value)
@@ -143,17 +144,34 @@ def _select_leaf_paths(
     schema_leaves: frozenset[str],
     provenance_keys: set[str],
     secrets: frozenset[str],
+    snapshot: ResolvedSnapshot,
 ) -> list[str]:
     """Compute sorted leaf paths without parent/child duplication or secret-subtree expansion."""
-    provenance_ancestors: frozenset[str] = ancestor_paths(provenance_keys)
+    provenance_ancestors: frozenset[str] = _snapshot_ancestors(provenance_keys, snapshot)
     selected: set[str] = set()
     for path in schema_leaves | provenance_keys:
-        if secrets and ancestor_paths((path,)) & secrets:
+        if secrets and _snapshot_ancestors((path,), snapshot) & secrets:
             continue
         if path not in secrets and path in provenance_ancestors:
             continue
         selected.add(path)
     return sorted(selected)
+
+
+def _snapshot_segments(path: str, snapshot: ResolvedSnapshot) -> tuple[str, ...]:
+    """Return exact key segments recorded for *path* in *snapshot*, falling back to dot splitting."""
+    recorded: tuple[str, ...] | None = snapshot.segments.get(path)
+    return recorded if recorded is not None else tuple(path.split("."))
+
+
+def _snapshot_ancestors(paths: Iterable[str], snapshot: ResolvedSnapshot) -> frozenset[str]:
+    """Return strict dotted ancestor paths derived from exact key segments in *snapshot*."""
+    ancestors: set[str] = set()
+    for path in paths:
+        segments: tuple[str, ...] = _snapshot_segments(path, snapshot)
+        for depth in range(1, len(segments)):
+            ancestors.add(".".join(segments[:depth]))
+    return frozenset(ancestors)
 
 
 def _resolve_leaf_origin(
@@ -171,8 +189,9 @@ def _resolve_leaf_origin(
 
 def _collapse_subtree_origin(path: str, snapshot: ResolvedSnapshot) -> _LeafOrigin:
     """Aggregate winning source and shadowed trail across a collapsed secret mapping subtree."""
-    prefix: str = f"{path}."
-    child_paths: list[str] = [key for key in snapshot.provenance if key.startswith(prefix)]
+    child_paths: list[str] = [
+        key for key in snapshot.provenance if path in _snapshot_ancestors((key,), snapshot)
+    ]
     if not child_paths:
         return _LeafOrigin(source=None)
     winner: str = snapshot.provenance[child_paths[-1]]
@@ -187,7 +206,7 @@ def _collapse_subtree_origin(path: str, snapshot: ResolvedSnapshot) -> _LeafOrig
 
 def _schemaless_entry(path: str, source: str, snapshot: ResolvedSnapshot) -> FieldOrigin:
     """Build a FieldOrigin entry for one leaf in a schemaless ResolvedSnapshot."""
-    hit: LookupHit | None = read_mapping_path(snapshot.merged, path.split("."))
+    hit: LookupHit | None = read_mapping_path(snapshot.merged, _snapshot_segments(path, snapshot))
     merged_value: object = None if hit is None else hit.value
     return FieldOrigin(
         path=path,
