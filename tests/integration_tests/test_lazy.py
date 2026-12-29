@@ -24,6 +24,7 @@ from pydantic import BaseModel
 from pydantic import Secret
 from pydantic import SecretStr
 from typing_extensions import TypedDict
+from typing_extensions import assert_type
 
 from confiq import ArgparseSource
 from confiq import FileSource
@@ -777,3 +778,28 @@ def test_not_bound_message_mentions_all_binding_methods() -> None:
     assert "bind()" in _NOT_BOUND_MESSAGE
     assert "bind_value()" in _NOT_BOUND_MESSAGE
     assert "bound_to()" in _NOT_BOUND_MESSAGE
+
+
+def test_from_spec_infers_generic_type_without_explicit_annotation() -> None:
+    spec = ResolutionSpec(AppConfig, [MemorySource(_BASE_DATA)])
+    lazy = LazyConfig.from_spec(spec)
+    _ = assert_type(lazy, LazyConfig[AppConfig])
+    lazy.bind()
+
+    assert lazy.value.database.host == "base-host"
+
+
+def test_override_sibling_validation_error_on_secret_schema_keeps_safe_message() -> None:
+    lazy = LazyConfig(_SecretAppConfig, [MemorySource({"pin": 1234, "api_key": "top-secret"})])
+    lazy.bind()
+
+    with lazy.override({"debug": "not-a-bool"}), pytest.raises(ConfigValidationError) as exc_info:
+        _ = lazy.value.debug
+
+    error = exc_info.value
+    assert error.field_path == "debug"
+    assert error.sources == ("override",)
+    assert error.original is None
+    assert error.__cause__ is None
+    assert "top-secret" not in str(error)
+    assert "valid boolean" in str(error)

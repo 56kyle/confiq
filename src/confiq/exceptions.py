@@ -86,19 +86,28 @@ def join_error_location(location: Sequence[str | int]) -> str:
 
 @dataclass(frozen=True)
 class ErrorContext:
-    """Field path and winning source names for one configuration failure (ADR 0025, 0029)."""
+    """Field path, winning source names, and safe diagnostic message for one failure (ADR 0025, 0029)."""
 
     field_path: str
     sources: Sequence[str]
+    message: str = ""
 
     def __post_init__(self) -> None:
         """Coerce sources to a tuple so the frozen instance holds no mutable container."""
         object.__setattr__(self, "sources", tuple(self.sources))
 
 
+def _render_context(context: ErrorContext) -> str:
+    """Format one diagnostic context as ``<location>[ (from <sources>)][: <message>]``."""
+    location: str = context.field_path or "<root>"
+    origin: str = f" (from {', '.join(context.sources)})" if context.sources else ""
+    detail: str = f": {context.message}" if context.message else ""
+    return f"{location}{origin}{detail}"
+
+
 def _render_contexts(contexts: tuple[ErrorContext, ...]) -> str:
     """Format diagnostic contexts into a single semicolon-separated summary."""
-    return "; ".join(f"{context.field_path} (from {', '.join(context.sources)})" for context in contexts)
+    return "; ".join(_render_context(context) for context in contexts)
 
 
 class _AggregateError(ConfiqError):

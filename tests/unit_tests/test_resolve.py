@@ -14,6 +14,7 @@ from confiq import SchemalessConfig
 from confiq._field import ConfigField
 from confiq._resolve import _apply_parsers
 from confiq._resolve import _filter_by_profile
+from confiq._resolve import _sources_for
 from confiq._resolve import error_may_expose_secret
 from confiq._resolve import require_source_sequence
 from confiq._resolve import require_sync_sources
@@ -261,3 +262,17 @@ def test_resolve_rejects_broken_sync_and_async_source_payloads_with_source_error
     with pytest.raises(SourceError) as async_exc:
         _ = asyncio.run(resolve_async(SchemalessConfig, [_BrokenAsyncSource(payload)]))
     assert async_exc.value.source_name == "broken:async"
+
+
+def test__sources_for_ignores_empty_root_key_and_flat_dotted_keys() -> None:
+    provenance = {"": "bad-source", "db.host": "flat-source", "databse.host": "file:app.toml"}
+    segments = {
+        "": ("",),
+        "db.host": ("db.host",),
+        "databse.host": ("databse", "host"),
+    }
+
+    assert _sources_for(provenance, "", loc_segments=(), segments=segments) == ()
+    assert _sources_for(provenance, "db", loc_segments=("db",), segments=segments) == ()
+    assert _sources_for(provenance, "db.host", loc_segments=("db", "host"), segments=segments) == ()
+    assert _sources_for(provenance, "databse", loc_segments=("databse",), segments=segments) == ("file:app.toml",)

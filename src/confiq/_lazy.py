@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from typing import Any
 from typing import Generic
 from typing import NoReturn
+from typing import TypeVar
 from typing import cast
 from weakref import WeakKeyDictionary
 
@@ -32,6 +33,7 @@ from confiq._paths import expand_dotted_overrides
 from confiq._paths import validate_str_keyed_mapping
 from confiq._resolve import error_may_expose_secret
 from confiq._resolve import require_sync_sources
+from confiq._resolve import safe_validation_message
 from confiq._schemaless import SchemalessConfig
 from confiq._types import Plugins
 from confiq._types import T
@@ -57,6 +59,7 @@ if TYPE_CHECKING:
     from confiq.source._source import SyncCapable
 
 
+_SchemaT = TypeVar("_SchemaT")
 _NOT_BOUND_MESSAGE: str = (
     "LazyConfig is not bound: call bind(), bind_value(), or bound_to() before dereferencing config."
 )
@@ -172,13 +175,20 @@ class _BoundState(Generic[T]):
         try:
             return self.adapter.validate(merged)
         except ValidationError as error:
-            contexts: tuple[ErrorContext, ...] = tuple(
-                ErrorContext(field_path=join_error_location(detail["loc"]), sources=(_OVERRIDE_SOURCE_NAME,))
-                for detail in error.errors()
-            )
-            if any(error_may_expose_secret(context.field_path, self.secrets) for context in contexts):
-                raise ConfigValidationError(contexts, original=None) from None
-            raise ConfigValidationError(contexts, original=error) from error
+            contexts: list[ErrorContext] = []
+            for detail in error.errors():
+                field_path: str = join_error_location(detail["loc"])
+                contexts.append(
+                    ErrorContext(
+                        field_path=field_path,
+                        sources=(_OVERRIDE_SOURCE_NAME,),
+                        message=safe_validation_message(detail, field_path, self.secrets),
+                    ),
+                )
+            context_tuple: tuple[ErrorContext, ...] = tuple(contexts)
+            if any(error_may_expose_secret(context.field_path, self.secrets) for context in context_tuple):
+                raise ConfigValidationError(context_tuple, original=None) from None
+            raise ConfigValidationError(context_tuple, original=error) from error
 
 
 class LazyConfig(Generic[T]):
@@ -228,7 +238,7 @@ class LazyConfig(Generic[T]):
         self._init_from_spec(ResolutionSpec(schema, sources, profile, plugins))
 
     @classmethod
-    def from_spec(cls, spec: ResolutionSpec[T]) -> LazyConfig[T]:
+    def from_spec(cls: type[LazyConfig[Any]], spec: ResolutionSpec[_SchemaT]) -> LazyConfig[_SchemaT]:
         """Create an unbound LazyConfig from a prebuilt *spec* (ADR 0059, 0061).
 
         Refuses non-ResolutionSpec inputs with TypeError and schemaless or TypedDict
@@ -236,7 +246,7 @@ class LazyConfig(Generic[T]):
         """
         require_resolution_spec(spec, caller="LazyConfig.from_spec()")
         _require_attribute_schema(spec.schema)
-        instance: LazyConfig[T] = cls.__new__(cls)
+        instance: LazyConfig[_SchemaT] = cls.__new__(cls)
         instance._init_from_spec(spec)
         return instance
 
