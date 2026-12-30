@@ -21,6 +21,7 @@ from tests.helpers import FakeParam
 
 
 if TYPE_CHECKING:
+
     class _TypeCheckingOnlyContext:
         pass
 

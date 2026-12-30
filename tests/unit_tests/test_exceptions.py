@@ -102,10 +102,14 @@ def test_config_validation_error_original_defaults_to_none() -> None:
     ("context", "expected"),
     [
         pytest.param(ErrorContext("port", ("env:APP",), "invalid int"), "port (from env:APP): invalid int", id="full"),
-        pytest.param(ErrorContext("db.password", (), "Field required"), "db.password: Field required", id="missing-no-sources"),
+        pytest.param(
+            ErrorContext("db.password", (), "Field required"), "db.password: Field required", id="missing-no-sources"
+        ),
         pytest.param(ErrorContext("db.password", ()), "db.password", id="no-sources-no-message"),
         pytest.param(ErrorContext("port", ("env:APP",)), "port (from env:APP)", id="sources-no-message"),
-        pytest.param(ErrorContext("", (), "tls_cert_path required"), "<root>: tls_cert_path required", id="root-message"),
+        pytest.param(
+            ErrorContext("", (), "tls_cert_path required"), "<root>: tls_cert_path required", id="root-message"
+        ),
         pytest.param(ErrorContext("", ()), "<root>", id="root-empty"),
     ],
 )

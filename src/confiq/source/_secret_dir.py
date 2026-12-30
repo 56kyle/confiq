@@ -22,9 +22,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
-_NO_SELECTOR_MESSAGE: str = (
-    "SecretDirSource requires a prefix or at least one alias when prefix is None."
-)
+_NO_SELECTOR_MESSAGE: str = "SecretDirSource requires a prefix or at least one alias when prefix is None."
 
 
 class SecretDirSource:

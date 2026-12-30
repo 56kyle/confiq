@@ -260,9 +260,7 @@ def _raise_parser_errors(
         ErrorContext(
             field_path=failure.path,
             sources=_sources_for(provenance, failure.path),
-            message=(
-                _REDACTED_ERROR_MESSAGE if _touches_secret(failure.path, secrets) else str(failure.error)
-            ),
+            message=(_REDACTED_ERROR_MESSAGE if _touches_secret(failure.path, secrets) else str(failure.error)),
         )
         for failure in failures
     )

@@ -225,9 +225,7 @@ def _resolve_leaf_origin(
 
 def _collapse_subtree_origin(path: str, snapshot: ResolvedSnapshot) -> _LeafOrigin:
     """Aggregate winning source and shadowed trail across a collapsed secret mapping subtree."""
-    child_paths: list[str] = [
-        key for key in snapshot.provenance if path in _snapshot_ancestors((key,), snapshot)
-    ]
+    child_paths: list[str] = [key for key in snapshot.provenance if path in _snapshot_ancestors((key,), snapshot)]
     if not child_paths:
         return _LeafOrigin(source=None)
     winner: str = snapshot.provenance[child_paths[-1]]

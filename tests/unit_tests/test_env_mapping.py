@@ -22,13 +22,17 @@ def test_flat_to_nested_splits_prefixed_key_and_lowercases_segments() -> None:
 
 
 def test_flat_to_nested_ignores_keys_outside_the_prefix_boundary() -> None:
-    result = flat_to_nested({"APP__PORT": "5432", "APPLE__PORT": "9999", "OTHER__PORT": "8000"}, prefix="APP", delimiter="__", aliases={})
+    result = flat_to_nested(
+        {"APP__PORT": "5432", "APPLE__PORT": "9999", "OTHER__PORT": "8000"}, prefix="APP", delimiter="__", aliases={}
+    )
 
     assert result == {"port": "5432"}
 
 
 def test_flat_to_nested_replaces_scalar_intermediate_with_deeper_key() -> None:
-    result = flat_to_nested({"APP__DB": "connstr", "APP__DB__HOST": "localhost"}, prefix="APP", delimiter="__", aliases={})
+    result = flat_to_nested(
+        {"APP__DB": "connstr", "APP__DB__HOST": "localhost"}, prefix="APP", delimiter="__", aliases={}
+    )
 
     assert result == {"db": {"host": "localhost"}}
 

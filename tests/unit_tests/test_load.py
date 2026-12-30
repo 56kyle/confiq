@@ -448,4 +448,6 @@ def test_public_namespace_exports_focus_root_and_route_extension_types_to_subpac
         "SchemaAdapter",
         "hookimpl",
     } == set(confiq.plugins.__all__)
-    assert {"AliasedSource", "CommandContext", "SecretDirSource", "SyncCapableSource"}.issubset(set(confiq.source.__all__))
+    assert {"AliasedSource", "CommandContext", "SecretDirSource", "SyncCapableSource"}.issubset(
+        set(confiq.source.__all__)
+    )

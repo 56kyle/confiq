@@ -277,7 +277,9 @@ def test_resolve_with_sibling_type_error_on_secret_model_keeps_safe_message_with
 
 
 def test_resolve_with_extra_forbidden_section_typo_attributes_descendant_source() -> None:
-    source = MemorySource({"db": {"host": "localhost", "port": 5432}, "databse": {"host": "prod"}}, name="file:app.toml")
+    source = MemorySource(
+        {"db": {"host": "localhost", "port": 5432}, "databse": {"host": "prod"}}, name="file:app.toml"
+    )
 
     with pytest.raises(ConfigValidationError) as exc_info:
         resolve(StrictDbWrapper, [source])
