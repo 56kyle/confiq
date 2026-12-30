@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import functools
 import inspect
 import weakref
 from typing import TYPE_CHECKING
@@ -160,7 +161,7 @@ class ConfigHandle(Generic[T]):
         subscriber object is garbage-collected, even while the disconnect callable is retained).
         Coroutine subscribers route to the async signal and run only under ``reload_async()``.
         """
-        signal: Signal = self._async_signal if inspect.iscoroutinefunction(subscriber) else self._sync_signal
+        signal: Signal = self._async_signal if _is_async_callable(subscriber) else self._sync_signal
         _ = signal.connect(subscriber, weak=weak)
         if weak:
             return _make_weak_disconnect(signal, subscriber)
@@ -180,6 +181,18 @@ class ConfigHandle(Generic[T]):
     def _live_async_receivers(self) -> list[Callable[..., Any]]:
         """Return currently live async subscribers (blinker prunes dead weak references)."""
         return list(self._async_signal.receivers_for(self))
+
+
+def _is_async_callable(subscriber: object) -> bool:
+    """Report whether invoking *subscriber* returns a coroutine (functions, methods, partials, async __call__)."""
+    target: object = subscriber
+    while isinstance(target, functools.partial):
+        target = target.func
+    if inspect.iscoroutinefunction(target):
+        return True
+    if isinstance(target, type) or not callable(target):
+        return False
+    return inspect.iscoroutinefunction(type(target).__call__)
 
 
 def _make_weak_disconnect(

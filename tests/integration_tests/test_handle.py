@@ -10,6 +10,7 @@ sync tests, matching the repo convention (no pytest-asyncio).
 from __future__ import annotations
 
 import asyncio
+import functools
 import gc
 import re
 from dataclasses import dataclass
@@ -33,6 +34,7 @@ from confiq.exceptions import SchemaError
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from collections.abc import Mapping
     from typing import Any
     from typing import ClassVar
@@ -504,3 +506,66 @@ def test_create_async_infers_generic_type_without_explicit_annotation() -> None:
         return handle.current.port
 
     assert asyncio.run(scenario()) == 7
+
+
+class _AsyncCallableObserver:
+    def __init__(self, events: list[tuple[int, int]]) -> None:
+        self._events: list[tuple[int, int]] = events
+
+    async def __call__(self, old: FrozenPort, new: FrozenPort) -> None:
+        await asyncio.sleep(0)
+        self._events.append((old.port, new.port))
+
+
+class _TaggedAsyncCallableObserver:
+    def __init__(self, events: list[tuple[int, int]]) -> None:
+        self._events: list[tuple[int, int]] = events
+
+    async def __call__(self, _tag: str, old: FrozenPort, new: FrozenPort) -> None:
+        await asyncio.sleep(0)
+        self._events.append((old.port, new.port))
+
+
+@pytest.mark.parametrize("use_partial", [pytest.param(False, id="direct-callable"), pytest.param(True, id="partial-callable")])
+def test_on_reload_detects_async_callable_instance_and_partial(use_partial: bool) -> None:
+    source = MutableMemorySource({"port": 1})
+    handle = _frozen_handle(source)
+    events: list[tuple[int, int]] = []
+    subscriber: Callable[[FrozenPort, FrozenPort], object] = (
+        functools.partial(_TaggedAsyncCallableObserver(events), "p")
+        if use_partial
+        else _AsyncCallableObserver(events)
+    )
+    disconnect = handle.on_reload(subscriber)
+
+    with pytest.raises(RuntimeError, match=re.escape(_ASYNC_SUBSCRIBER_MESSAGE)):
+        _ = handle.reload()
+
+    async def scenario() -> None:
+        source.replace({"port": 2})
+        _ = await handle.reload_async()
+
+    asyncio.run(scenario())
+    assert events == [(1, 2)]
+
+    disconnect()
+    source.replace({"port": 3})
+    assert handle.reload().port == 3
+
+
+def test_on_reload_weak_async_callable_instance_auto_unsubscribes_after_gc() -> None:
+    source = MutableMemorySource({"port": 1})
+    handle = _frozen_handle(source)
+    events: list[tuple[int, int]] = []
+    observer: _AsyncCallableObserver | None = _AsyncCallableObserver(events)
+    disconnect = handle.on_reload(observer, weak=True)
+
+    with pytest.raises(RuntimeError, match=re.escape(_ASYNC_SUBSCRIBER_MESSAGE)):
+        _ = handle.reload()
+
+    observer = None
+    _ = gc.collect()
+
+    source.replace({"port": 2})
+    assert handle.reload().port == 2
+    disconnect()
