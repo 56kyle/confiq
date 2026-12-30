@@ -30,8 +30,8 @@ Built-in sources:
 - `MutableMemorySource(data=None, *, name="memory", profile=None)` — thread-safe mutable in-memory mapping (`replace()`, deep-merging `update()`, `clear()`) for dynamic overrides and `ConfigHandle` reload tests.
 - `FileSource(path, loader=None, *, required=True, profile=None, storage_options=None)` — reads local files via `pathlib` (JSON built in; TOML built in via `tomllib` on Python 3.11+ or `confiq[toml]` on 3.10; YAML via `confiq[yaml]`) or remote URIs via `fsspec` (`[remote]`, `[s3]`, `[gcs]`, `[adl]`).
 - `EnvSource(prefix=None, delimiter="__", *, aliases=None, profile=None)` — reads `os.environ` variables starting with `<prefix><delimiter>` (for example, `EnvSource("MYAPP")` maps `MYAPP__DATABASE__HOST` to `database.host`), or pass `prefix=None` with `aliases` (or call `EnvSource.from_vars("DATABASE_URL", "PORT", ...)`) to read only named unprefixed variables without scanning ambient host variables. Empty `prefix=""` is rejected. Passing a trailing delimiter character such as `EnvSource("MYAPP_")` emits a `UserWarning`.
-- `DotenvSource(path=".env", *, prefix="", delimiter="__", aliases=None, required=False, profile=None)` — reads `.env` files (`confiq[dotenv]`) with optional `prefix` (`""` for all keys, a namespace prefix such as `"APP"`, or `None` with `aliases` for shared `.env` files), custom `delimiter`, and `aliases` matching `EnvSource`.
-- `SecretDirSource(path="/run/secrets", *, prefix="", delimiter="__", aliases=None, required=False, strip_newlines=True, encoding="utf-8", profile=None)` — reads Docker/Kubernetes file-mounted secrets using stdlib `pathlib` (lowercases convention filenames, follows file symlinks, skips dot-prefixed metadata such as Kubernetes `..data`, strips trailing `\r\n` by default, and supports `prefix`, `delimiter`, and `aliases`).
+- `DotenvSource(path=".env", *, prefix="", delimiter="__", aliases=None, required=False, profile=None)` — reads `.env` files (`confiq[dotenv]`) with optional `prefix` (`""` for all keys, a namespace prefix such as `"APP"`, or `None` with `aliases` — or `DotenvSource.from_vars("DATABASE_URL", "PORT", path=".env")` — for shared `.env` files), custom `delimiter`, and `aliases` matching `EnvSource`.
+- `SecretDirSource(path="/run/secrets", *, prefix="", delimiter="__", aliases=None, required=False, strip_newlines=True, encoding="utf-8", profile=None)` — reads Docker/Kubernetes file-mounted secrets using stdlib `pathlib` (lowercases convention filenames, follows file symlinks, skips dot-prefixed metadata such as Kubernetes `..data`, strips trailing `\r\n` by default, and supports `prefix`, including `prefix=None` with `aliases` for shared directories, custom `delimiter`, and `aliases`).
 - `AwsSecretsManagerSource(secret_id, ...)` — reads a structured secret from AWS Secrets Manager (`confiq[aws]`).
 - `ArgparseSource`, `ClickSource` (`confiq[click]`), and `TyperSource` (`confiq[typer]`) — capture only CLI arguments the user explicitly set.
 
@@ -52,21 +52,22 @@ sources = [
     EnvSource("MYAPP", aliases={"database.url": "DATABASE_URL", "port": "PORT"}),
 ]
 
-# Unprefixed 12-factor apps: use EnvSource.from_vars(...) or EnvSource(aliases=...)
-# to read only declared vars without scanning ambient host os.environ (safe with extra="forbid"):
+# Unprefixed 12-factor apps: use EnvSource.from_vars(...) / DotenvSource.from_vars(...)
+# or prefix=None with explicit aliases to read only declared vars without scanning ambient
+# host os.environ or unrelated shared .env entries (safe with extra="forbid"):
 env_only = EnvSource.from_vars("DATABASE_URL", "PORT", "DATABASE__HOST")
-shared_dotenv = DotenvSource(".env", prefix=None, aliases={"database.url": "DATABASE_URL"})
+shared_dotenv = DotenvSource.from_vars("DATABASE_URL", "PORT", path=".env")
 ```
 
 Alias targets are validated against the schema path table so typos fail loudly during resolution. Aliased external names are excluded from the convention scan (so they do not emit duplicate extra keys), and if both an alias and a prefixed variable target the same path, the explicit alias wins.
 
 ### Profiles
 
-Every source accepts an optional `profile` tag. Untagged sources (`profile=None`) always participate, while profile-tagged sources (such as `profile="prod"`) participate **only** when that matching profile is passed to `load(..., profile="prod")` / `ResolutionSpec(..., profile="prod")`. Calling `load(..., profile=None)` drops all profile-tagged sources before fetching.
+Every source accepts an optional `profile` tag. Untagged sources (`profile=None`) always participate, while profile-tagged sources (such as `profile="prod"`) participate **only** when that matching profile is passed to `load(..., profile="prod")` / `ResolutionSpec(..., profile="prod")`. Calling `load(..., profile=None)` drops all profile-tagged sources before fetching. Profile-excluded `AsyncSource`s are dropped before sync validation: statically typed code holding mixed `Sequence[Source]` lists with profile-scoped `AsyncSource`s can run synchronously via `ResolutionSpec(...).load()`, `spec.explain()`, `ConfigHandle(spec)`, or `LazyConfig.from_spec(spec)` (and `load()` / `explain()` apply the same profile filter at runtime).
 
 ## Custom Parsers and Secrets
 
-`EnvSource`, `DotenvSource`, and `SecretDirSource` pass raw string values to validation without guessing JSON or TOML encoding. Attach a custom string parser to a field with `typing.Annotated` and `ConfigField` when an environment variable or `.env` entry encodes a structured value (such as CSV or JSON lists) or custom duration syntax. `ConfigField` runs only on raw string values from sources (and `with_overrides()` / `LazyConfig.override()`) before Pydantic validation:
+`EnvSource`, `DotenvSource`, and `SecretDirSource` pass raw string values to validation without guessing JSON or TOML encoding. Attach a custom string parser to a field with `typing.Annotated` and `ConfigField` when an environment variable or `.env` entry encodes a structured value (such as CSV or JSON lists) or a format Pydantic does not parse from strings (for example, bare numeric strings like `"45"` for `datetime.timedelta`, where Pydantic expects ISO 8601 durations such as `"PT45S"`). `ConfigField` runs only on raw string values from sources (and `with_overrides()` / `LazyConfig.override()`) before Pydantic validation:
 
 ```python
 from typing import Annotated
@@ -131,7 +132,7 @@ def main(
 
 `TyperSource` reads Typer's active context (`typer._click` on Typer >= 0.26, or `click.globals` on older releases) and captures explicitly set options across both parent callbacks/groups and the active subcommand (subcommand options override parent options on collision). You can also pass `ctx: typer.Context` explicitly via `TyperSource(context=ctx)`.
 
-Both `TyperSource()` and `ClickSource()` snapshot the active command context eagerly in `__init__`, so instantiate them **inside** an active command invocation rather than at module import time. Unmatched CLI flags that do not correspond to any schema leaf are silently skipped; use `ConfigBind(None)` whenever a CLI-only flag shares a name with a schema field.
+Both `TyperSource()` and `ClickSource()` snapshot the active command context eagerly in `__init__` (raising `RuntimeError` if instantiated outside an active command), so instantiate them **inside** an active command invocation rather than at module import time. Unmatched CLI flags that do not correspond to any schema leaf are silently skipped; use `ConfigBind(None)` whenever a CLI-only flag shares a name with a schema field.
 
 Because `TyperSource` and `ClickSource` read option values from the framework context rather than local variables, strict linters or type checkers may flag config-bound parameters as unused; silence that with `_ = (database_host, db_port)` in the command body.
 
@@ -171,7 +172,13 @@ Bundle a schema, source list, profile, and plugins into an immutable `Resolution
 `spec.with_overrides()` accepts nested dictionaries (`{"database": {"host": "test-db"}}`) or top-level dotted shorthand (`{"database.host": "test-db"}`). Keys inside nested dictionaries stay untouched so literal dots in mapping fields (such as Kubernetes labels) are preserved:
 
 ```python
-from confiq import EnvSource, FileSource, ResolutionSpec
+from confiq import (
+    EnvSource,
+    Explanation,
+    FieldOrigin,
+    FileSource,
+    ResolutionSpec,
+)
 
 spec = ResolutionSpec(
     Settings,
@@ -182,17 +189,17 @@ spec = ResolutionSpec(
 )
 
 settings = spec.load()
-report = spec.explain()  # Explanation[Settings]
+report: Explanation[Settings] = spec.explain()
 print(report)
 
-host_origin = report["database.host"]  # O(1) lookup by exact FieldOrigin.path (supports dotted dict keys)
+host_origin: FieldOrigin = report["database.host"]  # O(1) lookup by exact FieldOrigin.path (supports dotted dict keys)
 maybe_origin = report.get("database.port")
 if "debug" in report:
     ...
 
 for entry in report.entries:  # tuple[FieldOrigin, ...]
     # entry.path: str
-    # entry.value: object (masked with "**********" when entry.is_secret is True)
+    # entry.value: object (masked with "**********" when entry.is_secret is True and value is not None; unset optional secrets remain None)
     # entry.source: str | None (None when the schema default won, rendered as <default>)
     # entry.shadowed: tuple[str, ...] (overridden sources from lowest to highest precedence)
     # entry.is_secret: bool
@@ -237,10 +244,10 @@ settings = await load_async(Settings, sources=[source])
 
 ## Async Loading and Live Reload
 
-- Use `await load_async(...)` / `await spec.load_async()` or `await explain_async(...)` / `await spec.explain_async()` whenever the source list includes an `AsyncSource`. Sync entry points reject async-only sources with `AsyncRequiredError` (a `ConfiqError` subclass) pointing to their async counterparts.
+- Use `await load_async(...)` / `await spec.load_async()` or `await explain_async(...)` / `await spec.explain_async()` whenever the participating sources for the active profile include an `AsyncSource`. Sync entry points reject participating async-only sources with `AsyncRequiredError` (a `ConfiqError` subclass) pointing to their async counterparts.
 - Use `ConfigHandle(spec)` (or `await ConfigHandle.create_async(spec)`) from `confiq[reload]` for runtime reload. `ConfigHandle` requires a recursively frozen schema (`ConfigDict(frozen=True)` or `@dataclass(frozen=True)` on the root and all nested schema structs).
 - Read the active immutable snapshot via `handle.current`. Failed reloads roll back atomically (leaving `handle.current` unchanged and firing zero subscribers). Overlapping or re-entrant `reload()` / `reload_async()` calls raise `RuntimeError`, so serialize concurrent reload triggers externally if multiple triggers can fire at once.
-- Register reload callbacks with `disconnect = handle.on_reload(subscriber)`, where `subscriber(old, new)` receives the previous and new snapshots. `on_reload()` accepts both sync callables (run inline) and async callables (`async def` functions, bound methods, `functools.partial` / `partialmethod` wrappers, callable instances defining `async def __call__`, or sync wrappers returning an awaitable — awaited concurrently under `reload_async()`; registering or invoking an async subscriber under sync `reload()` raises `AsyncRequiredError` pointing to `reload_async()`). Callbacks are held strongly by default so lambdas and local closures stay active until `disconnect()` runs; pass `weak=True` for opt-in weak-reference auto-unsubscription. Registrations deduplicate by subscriber identity (set semantics).
+- Register reload callbacks with `disconnect = handle.on_reload(subscriber)`, where `subscriber(old, new)` receives the previous and new snapshots. `on_reload()` never raises on async callables; it accepts sync callables (run inline) and async callables (`async def` functions, bound methods, `functools.partial` / `partialmethod` wrappers, callable instances defining `async def __call__`, or sync wrappers returning an awaitable — awaited concurrently via `asyncio.gather()` under `reload_async()`). Calling sync `reload()` with a registered async subscriber fails before swapping with `AsyncRequiredError`; if a sync wrapper (such as a `lambda`) returns an awaitable during sync `reload()`, the coroutine is closed and `AsyncRequiredError` is raised after `handle.current` has already swapped. If any subscriber raises after the swap, `handle.current` remains updated, and `reload_async()` propagates the first exception raised by `asyncio.gather()`. Callbacks are held strongly by default so lambdas and local closures stay active until `disconnect()` runs; pass `weak=True` for opt-in weak-reference auto-unsubscription. Registrations deduplicate by subscriber identity (set semantics), and each `disconnect()` handle is one-shot (calling a disconnect handle again after disconnecting does not affect later re-registrations).
 
 ## Ambient Access (`LazyConfig`)
 
@@ -270,13 +277,13 @@ with config_handle.bound_to(Settings(database=Database(host="test-host"))):
 
 ## Error Handling and Diagnostics
 
-All runtime configuration errors inherit from `ConfiqError` (exported from `confiq` and `confiq.exceptions`):
+All runtime configuration errors inherit from `ConfiqError` (exported from `confiq` and `confiq.exceptions`, for example `from confiq import ConfigValidationError, ConfiqError, MissingConfigError`):
 
 - `SourceError(source_name, message)` — a source failed to read or decode its input (`SourceNotFoundError(source_name, message)` when a required source is absent).
 - `SchemaError` — invalid or unclaimed schema, unfrozen `ConfigHandle` schema, or CLI/alias binding errors (`AmbiguousBindingError`, `UnknownBindTargetError`, `IntermediateBindTargetError`).
-- `MissingConfigError` — every validation failure was a missing required field (sibling to `ConfigValidationError`, not a subclass).
+- `MissingConfigError` — every validation failure was a missing required field (sibling to `ConfigValidationError`, not a subclass). When no source supplies any key inside a required nested model without a default, Pydantic reports the parent struct path (for example, `database`) rather than individual inner fields.
 - `ConfigValidationError` — type, coercion, extra-field, or cross-field validation failed. Carries `.original` when conservatively safe without risking secret exposure (set to `None` when a failing path touches or shares a container with a schema `Secret*` field, while `str(exc)` and `exc.contexts` still carry safe error messages).
-- `AsyncRequiredError` — a sync entry point (`load()`, `explain()`, `ConfigHandle`, `reload()`, `LazyConfig.bind()`) encountered an async-only source or an async reload subscriber.
+- `AsyncRequiredError` — a sync entry point (`load()`, `explain()`, `ConfigHandle`, `reload()`, `LazyConfig.bind()`) encountered a participating async-only source or an async reload subscriber.
 - `UnboundConfigError` — an unbound `LazyConfig` proxy was dereferenced (inherits from both `AttributeError` and `ConfiqError`).
 
 Both `MissingConfigError` and `ConfigValidationError` carry `contexts: tuple[ErrorContext, ...]` (`field_path`, `sources`, `message`) and forward `.field_path` and `.sources` to the first context.

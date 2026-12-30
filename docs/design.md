@@ -315,7 +315,7 @@ class Loader(Protocol):
 | Source                                                                | Purpose                                      | Dependency / extra                                                                                                                        |
 | --------------------------------------------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | `EnvSource(prefix=None, delimiter="__", *, aliases=...)` / `EnvSource.from_vars(*names)` | environment variables (prefixed and/or explicit aliases; ADR 0065, 0066) | core (stdlib)                                                                                                                             |
-| `DotenvSource(path=".env", *, prefix="", delimiter="__", aliases=..., required=False)` | `.env` files (`prefix=None` + `aliases` supported; ADR 0066) | `[dotenv]` (python-dotenv)                                                                                                                |
+| `DotenvSource(path=".env", *, prefix="", delimiter="__", aliases=..., required=False)` / `DotenvSource.from_vars(*names, path=".env")` | `.env` files (`prefix=None` + `aliases` supported; ADR 0066, 0067) | `[dotenv]` (python-dotenv)                                                                                                                |
 | `SecretDirSource(path="/run/secrets", *, prefix="", delimiter="__", aliases=..., required=False)` | Docker/Kubernetes file-mounted secrets (ADR 0065) | core (stdlib)                                                                                                                             |
 | `FileSource(path, loader=..., *, required=True, storage_options=...)` | local + remote files                         | core for local I/O; `[remote]` (fsspec) for remote URIs — per-backend extras `[s3]`, `[gcs]`, `[adl]` pull the matching fsspec filesystem |
 | `MemorySource(mapping)`                                               | immutable in-process data; testing & overrides | core                                                                                                                                      |
@@ -347,8 +347,9 @@ flat→nested translation (`prefix`, `delimiter="__"`, and `aliases`, ADR 0048, 
 or `EnvSource.from_vars("DATABASE_URL", "PORT")`, `name == "env:aliases"`); `EnvSource` stays
 strictly bound to `os.environ` without an in-memory override parameter. `DotenvSource` and
 `SecretDirSource` default `prefix=""` because their file or directory is application-owned, and
-both also accept `prefix=None` with `aliases` for shared `.env` files or secret mounts (ADR 0065,
-0066). Because these sources append `delimiter` after a non-empty `prefix` automatically
+both also accept `prefix=None` with `aliases` (plus `DotenvSource.from_vars(*names, path=".env")`)
+for shared `.env` files or secret mounts (ADR 0065,
+0066, 0067). Because these sources append `delimiter` after a non-empty `prefix` automatically
 (`EnvSource("APP")` matches `APP__DATABASE__HOST`), passing a non-empty `prefix` that ends with
 delimiter characters (such as `EnvSource("APP_")`) emits a `UserWarning` pointing to the intended
 prefix (ADR 0064). `aliases` maps a dotted config path to the external name that fills it —
@@ -554,8 +555,10 @@ Pass `SchemalessConfig` for untyped resolution (`load(SchemalessConfig, sources)
 0062).
 
 `load()` builds a `ResolutionSpec` internally; both `load(schema, sources, ...)` and `spec.load()`
-run the same resolver (§6.2). Sync loading accepts only synchronous sources. Handed an
-`AsyncSource`, it raises a clear error directing the caller to `load_async()`. There is no
+run the same resolver (§6.2). Sync loading accepts only synchronous participating sources (profile-excluded
+sources are dropped before sync validation; statically typed mixed `Sequence[Source]` lists with
+profile-scoped `AsyncSource`s route through `ResolutionSpec(...).load()`, ADR 0067). Handed a participating
+`AsyncSource`, it raises `AsyncRequiredError` directing the caller to `load_async()`. There is no
 `ThreadPoolExecutor` + `asyncio.run()` bridge — that approach is explicitly rejected for its
 event-loop and `ContextVar`-propagation hazards.
 
@@ -655,8 +658,8 @@ non-blocking startup inside an event loop, ADR 0057), so it shares the resolutio
   pointing to `reload_async()` (registering one commits the handle to the async path) rather than
   silently skipping it — the dispatch conditions only on facts knowable at each call site
   (ADR 0051, amended by ADR 0066). Likewise, calling sync `reload()` on a handle created via
-  `create_async()` whose spec includes an `AsyncSource` refuses with `AsyncRequiredError` and
-  points to `reload_async()` (ADR 0057, 0066). There is no
+  `create_async()` whose spec includes a participating `AsyncSource` refuses with `AsyncRequiredError` and
+  points to `reload_async()` (ADR 0057, 0066, 0067). There is no
   scheduling of async subscribers from sync `reload()` (§9.3).
 
 ### 8.3 Ambient access (user-owned)
@@ -839,8 +842,13 @@ releases the lock, then runs sync subscribers **inline in the caller's thread**;
 a hot path, so no daemon thread is needed. `reload_async()` performs the swap and then awaits
 async subscribers (gathered) on the running loop, running any sync subscribers inline. An async subscriber registered on a handle that is only ever driven by sync `reload()` raises
 `AsyncRequiredError(ConfiqError)` rather than silently skipping or spinning a background loop
-(ADR 0066). No subscriber may call `reload()` synchronously (the `ReentrancyGuard` fast-fails with
-`RuntimeError`). Duplicate registrations deduplicate by subscriber identity (blinker set semantics).
+(ADR 0066, 0067; if a sync-registered wrapper such as a `lambda` returns an awaitable during sync
+`reload()`, the coroutine is closed and `AsyncRequiredError` notes that the snapshot already
+swapped). No subscriber may call `reload()` synchronously (the `ReentrancyGuard` fast-fails with
+`RuntimeError`). Duplicate registrations deduplicate by subscriber identity (blinker set semantics),
+and each returned disconnect callable is one-shot (releasing its captured signal and subscriber
+references on disconnect and ignoring repeat calls so spent handles cannot unsubscribe later
+re-registrations, ADR 0067).
 
 ### 9.4 Async entry points
 
@@ -848,7 +856,7 @@ Async is a clean second entry point, not a colored twin of every method. `SyncSo
 `AsyncSource` share the read-only base `Source`; `load`/`explain`/`ConfigHandle(spec)`/`reload`
 accept `Sequence[SyncCapableSource]` (`SyncSource | BindingSource` — the synchronously-drivable
 sources); `load_async`/`explain_async`/`ConfigHandle.create_async(spec)`/`reload_async` accept
-`Sequence[Source]` (the shared base, covering both sync and async sources). Sync entry points reject async sources with `AsyncRequiredError(ConfiqError)` rather than bridging them (ADR 0066).
+`Sequence[Source]` (the shared base, covering both sync and async sources). Sync entry points reject participating async sources with `AsyncRequiredError(ConfiqError)` rather than bridging them (ADR 0066, 0067).
 
 Implementation requirement: the resolver pipeline (§6.2) is **color-agnostic except at
 the fetch step** — profile filtering, adapter resolution, bind, merge, provenance, coercion,
