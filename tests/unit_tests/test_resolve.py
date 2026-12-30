@@ -188,6 +188,26 @@ def test_require_sync_sources_with_unfetchable_source_raises_confiq_error() -> N
         _ = require_sync_sources([_UnfetchableSource()], alternative="load_async()")
 
 
+def test_require_sync_sources_skips_profile_excluded_async_source_and_rejects_matching_profile() -> None:
+    base = MemorySource({}, name="base")
+    dev_async = AsyncMemorySource(name="dev-vault", profile="dev")
+
+    assert require_sync_sources([base, dev_async], profile="prod", alternative="load_async()") == (base,)
+    assert require_sync_sources([base, dev_async], profile=None, alternative="load_async()") == (base,)
+
+    with pytest.raises(AsyncRequiredError, match=r"dev-vault.*load_async\(\)"):
+        _ = require_sync_sources([base, dev_async], profile="dev", alternative="load_async()")
+
+
+def test_require_sync_sources_validates_all_source_entries_before_profile_filtering() -> None:
+    with pytest.raises(TypeError, match="expected a Source in sources"):
+        _ = require_sync_sources(
+            [MemorySource({}, profile="dev"), "not-a-source"],  # pyright: ignore[reportArgumentType]  # exercising runtime guard
+            profile="prod",
+            alternative="load_async()",
+        )
+
+
 @pytest.mark.parametrize(
     "bad_sources",
     [

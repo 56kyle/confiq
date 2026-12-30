@@ -187,6 +187,23 @@ def test_bind_and_bind_spec_reject_async_only_spec_pointing_to_bind_value() -> N
     assert lazy.value.database.host == "base-host"
 
 
+def test_bind_and_bind_spec_skip_profile_excluded_async_source() -> None:
+    base = MemorySource(_BASE_DATA, name="base")
+    dev_async = AsyncMemorySource({"name": "dev-async"}, name="dev-vault", profile="dev")
+    prod_spec = ResolutionSpec(AppConfig, [base, dev_async], profile="prod")
+    dev_spec = ResolutionSpec(AppConfig, [base, dev_async], profile="dev")
+
+    lazy = LazyConfig.from_spec(prod_spec)
+    lazy.bind()
+    assert lazy.value.name == "base-name"
+
+    lazy.bind_spec(ResolutionSpec(AppConfig, [base, dev_async]))
+    assert lazy.value.name == "base-name"
+
+    with pytest.raises(AsyncRequiredError, match=r"dev-vault.*bound synchronously.*bind_value\(await spec\.load_async\(\)\)"):
+        lazy.bind_spec(dev_spec)
+
+
 def test_bind_spec_refuses_non_resolution_spec_input() -> None:
     lazy = _make_lazy()
 

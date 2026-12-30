@@ -3,10 +3,19 @@
 from __future__ import annotations
 
 import functools
+import gc
+import weakref
+from typing import TYPE_CHECKING
 
 import pytest
 
 from confiq._handle import _is_async_callable
+from confiq._handle import _make_strong_disconnect
+from confiq._handle import _make_weak_disconnect
+
+
+if TYPE_CHECKING:
+    from blinker import Signal
 
 
 async def _async_fn(_old: object, _new: object) -> None:
@@ -78,3 +87,69 @@ def _make_shadowed_sync_callable() -> _SyncCallable:
 )
 def test__is_async_callable_classifies_callables_accurately(subscriber: object, expected: bool) -> None:
     assert _is_async_callable(subscriber) is expected
+
+
+def test__make_strong_disconnect_is_oneshot_and_releases_signal_and_subscriber() -> None:
+    blinker = pytest.importorskip("blinker")
+    signal: Signal | None = blinker.Signal()
+    signal_ref = weakref.ref(signal)
+    observer: _SyncCallable | None = _SyncCallable()
+    observer_ref = weakref.ref(observer)
+
+    _ = signal.connect(observer, weak=False)
+    disconnect = _make_strong_disconnect(signal, observer)
+    disconnect()
+    assert not signal.receivers
+
+    _ = signal.connect(observer, weak=False)
+    disconnect()
+    assert bool(signal.receivers)
+
+    signal.disconnect(observer)
+    signal = None
+    observer = None
+    _ = gc.collect()
+
+    assert signal_ref() is None
+    assert observer_ref() is None
+
+
+def test__make_weak_disconnect_is_oneshot_and_releases_signal_without_pinning_subscriber() -> None:
+    blinker = pytest.importorskip("blinker")
+    signal: Signal | None = blinker.Signal()
+    signal_ref = weakref.ref(signal)
+    holder: _SyncMethodHolder | None = _SyncMethodHolder()
+    holder_ref = weakref.ref(holder)
+
+    _ = signal.connect(holder.on_reload, weak=True)
+    disconnect = _make_weak_disconnect(signal, holder.on_reload)
+    disconnect()
+    assert not signal.receivers
+
+    _ = signal.connect(holder.on_reload, weak=True)
+    disconnect()
+    assert bool(signal.receivers)
+
+    holder = None
+    _ = gc.collect()
+    assert holder_ref() is None
+
+    signal = None
+    _ = gc.collect()
+    assert signal_ref() is None
+
+
+def test__make_weak_disconnect_noops_after_subscriber_gc() -> None:
+    blinker = pytest.importorskip("blinker")
+    signal: Signal = blinker.Signal()
+    observer: _SyncCallable | None = _SyncCallable()
+    observer_ref = weakref.ref(observer)
+
+    _ = signal.connect(observer, weak=True)
+    disconnect = _make_weak_disconnect(signal, observer)
+    observer = None
+    _ = gc.collect()
+
+    assert observer_ref() is None
+    disconnect()
+    assert not signal.receivers

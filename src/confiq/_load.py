@@ -86,11 +86,12 @@ class ResolutionSpec(Generic[T]):
     def load(self) -> T:
         """Resolve this spec synchronously and return the validated config (ADR 0061).
 
-        Raises AsyncRequiredError if any source is async-only; propagates MissingConfigError and
-        ConfigValidationError on validation failure.
+        Raises AsyncRequiredError if any participating source is async-only; propagates
+        MissingConfigError and ConfigValidationError on validation failure.
         """
         sync_sources: tuple[SyncCapableSource, ...] = require_sync_sources(
             self.sources,
+            profile=self.profile,
             alternative="spec.load_async()",
         )
         return resolve(
@@ -115,11 +116,12 @@ class ResolutionSpec(Generic[T]):
     def explain(self) -> Explanation[T]:
         """Resolve this spec synchronously and return a frozen Explanation[T] (ADR 0056, 0061).
 
-        Raises AsyncRequiredError if any source is async-only; propagates MissingConfigError and
-        ConfigValidationError on validation failure.
+        Raises AsyncRequiredError if any participating source is async-only; propagates
+        MissingConfigError and ConfigValidationError on validation failure.
         """
         sync_sources: tuple[SyncCapableSource, ...] = require_sync_sources(
             self.sources,
+            profile=self.profile,
             alternative="spec.explain_async()",
         )
         return resolve_with_explanation(
@@ -191,12 +193,15 @@ def load(
     *sources* merge from **lowest to highest precedence** (later entries win). Pass
     ``SchemalessConfig`` as *schema* for untyped resolution. Raises TypeError for a
     non-type *schema* or invalid *sources*, *profile*, or *plugins*, and AsyncRequiredError if
-    any source is async-only; propagates MissingConfigError and ConfigValidationError on
-    validation failure. For a prebuilt ResolutionSpec, call ``spec.load()``.
+    any participating source is async-only; propagates MissingConfigError and
+    ConfigValidationError on validation failure. For a prebuilt ResolutionSpec, call
+    ``spec.load()``.
     """
     require_schema_type(schema, caller="load()", schemaless_hint=_ENTRY_SCHEMALESS_HINT)
+    _require_profile(profile)
     sync_sources: tuple[SyncCapableSource, ...] = require_sync_sources(
         sources,
+        profile=profile,
         alternative="load_async()",
     )
     return ResolutionSpec(schema, sync_sources, profile, plugins).load()
@@ -233,12 +238,15 @@ def explain(
     *sources* merge from **lowest to highest precedence** (later entries win). Pass
     ``SchemalessConfig`` as *schema* for untyped resolution. Raises TypeError for a
     non-type *schema* or invalid *sources*, *profile*, or *plugins*, and AsyncRequiredError if
-    any source is async-only; propagates MissingConfigError and ConfigValidationError on
-    validation failure. For a prebuilt ResolutionSpec, call ``spec.explain()``.
+    any participating source is async-only; propagates MissingConfigError and
+    ConfigValidationError on validation failure. For a prebuilt ResolutionSpec, call
+    ``spec.explain()``.
     """
     require_schema_type(schema, caller="explain()", schemaless_hint=_ENTRY_SCHEMALESS_HINT)
+    _require_profile(profile)
     sync_sources: tuple[SyncCapableSource, ...] = require_sync_sources(
         sources,
+        profile=profile,
         alternative="explain_async()",
     )
     return ResolutionSpec(schema, sync_sources, profile, plugins).explain()

@@ -393,13 +393,15 @@ def require_source_sequence(sources: object) -> tuple[Source, ...]:
 def require_sync_sources(
     sources: Sequence[Source],
     *,
+    profile: str | None = None,
     alternative: str,
     action: str = "resolved",
 ) -> tuple[SyncCapableSource, ...]:
-    """Narrow *sources* to SyncCapableSource, rejecting non-Source, async-only, or unfetchable entries upfront (design.md §13)."""
+    """Validate *sources*, filter by *profile*, and narrow participating sources to SyncCapableSource, rejecting non-Source, async-only, or unfetchable entries (design.md §13, ADR 0067)."""
     validated: tuple[Source, ...] = require_source_sequence(sources)
+    participating: list[Source] = _filter_by_profile(validated, profile)
     sync_sources: list[SyncCapableSource] = []
-    for source in validated:
+    for source in participating:
         if isinstance(source, (BindingSource, SyncSource)):
             sync_sources.append(source)
         elif isinstance(source, AsyncSource):

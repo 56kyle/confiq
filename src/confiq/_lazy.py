@@ -292,13 +292,14 @@ class LazyConfig(Generic[T]):
 
         Refuses non-ResolutionSpec inputs with TypeError, specs whose schema is
         unsupported or does not match the handle's configured schema with SchemaError,
-        and async-only sources with AsyncRequiredError pointing to bind_value(). All resolution
+        and participating async-only sources with AsyncRequiredError pointing to bind_value(). All resolution
         runs before state assignment, so a failed bind leaves prior state intact.
         """
         require_resolution_spec(spec, caller="LazyConfig.bind_spec()")
         _require_matching_schema(spec.schema, self._spec.schema)
         _ = require_sync_sources(
             spec.sources,
+            profile=spec.profile,
             alternative="bind_value(await spec.load_async())",
             action="bound",
         )

@@ -12,7 +12,9 @@ from confiq import MemorySource
 from confiq import ResolutionSpec
 from confiq import SchemalessConfig
 from confiq import load
+from confiq.exceptions import AsyncRequiredError
 from confiq.exceptions import ConfigValidationError
+from tests.helpers import AsyncMemorySource
 from tests.helpers import DbConfig
 from tests.helpers import SinglePort
 
@@ -105,3 +107,29 @@ def test_load_with_invalid_field_raises_validation_error_naming_field_and_source
     assert error.field_path == "port"
     assert error.sources == ("primary",)
     assert "primary" in str(error)
+
+
+def test_load_and_spec_load_skip_profile_excluded_async_source() -> None:
+    base = MemorySource({"port": 1}, name="base")
+    dev_async = AsyncMemorySource({"port": 99}, name="dev-vault", profile="dev")
+
+    assert ResolutionSpec(SinglePort, [base, dev_async], profile="prod").load().port == 1
+    assert ResolutionSpec(SinglePort, [base, dev_async]).load().port == 1
+    assert load(SinglePort, [base, dev_async], profile="prod").port == 1  # pyright: ignore[reportArgumentType]  # exercising profile-filtered runtime sync guard
+
+
+def test_load_and_spec_load_reject_matching_profile_async_source() -> None:
+    base = MemorySource({"port": 1}, name="base")
+    dev_async = AsyncMemorySource({"port": 99}, name="dev-vault", profile="dev")
+
+    with pytest.raises(AsyncRequiredError, match=r"dev-vault.*spec\.load_async\(\)"):
+        _ = ResolutionSpec(SinglePort, [base, dev_async], profile="dev").load()
+    with pytest.raises(AsyncRequiredError, match=r"dev-vault.*load_async\(\)"):
+        _ = load(SinglePort, [base, dev_async], profile="dev")  # pyright: ignore[reportArgumentType]  # exercising profile-filtered runtime sync guard
+
+
+def test_load_rejects_non_str_profile_before_sync_source_check() -> None:
+    untagged_async = AsyncMemorySource({"port": 99}, name="vault")
+
+    with pytest.raises(TypeError, match=r"expected profile to be str or None"):
+        _ = load(SinglePort, [untagged_async], profile=123)  # pyright: ignore[reportArgumentType]  # exercising profile guard before sync narrowing

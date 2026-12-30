@@ -41,6 +41,10 @@ _ASYNC_SUBSCRIBER_MESSAGE: str = (
     "reload() cannot run: an async subscriber is registered on this handle and would be skipped; "
     "drive it with reload_async()."
 )
+_SYNC_RETURNED_AWAITABLE_MESSAGE: str = (
+    "reload() subscriber returned an awaitable after the snapshot swapped; "
+    "drive async subscribers with reload_async()."
+)
 
 
 class ConfigHandle(Generic[T]):
@@ -54,14 +58,15 @@ class ConfigHandle(Generic[T]):
         """Construct a handle from *spec* synchronously (ADR 0018, 0057).
 
         Raises ImportError without ``confiq[reload]``, TypeError for non-ResolutionSpec
-        inputs, SchemaError for unfrozen schemas, and AsyncRequiredError for async-only
-        sources (use ConfigHandle.create_async()).
+        inputs, SchemaError for unfrozen schemas, and AsyncRequiredError for participating
+        async-only sources (use ConfigHandle.create_async()).
         """
         blinker: ModuleType = import_optional("blinker", extra="reload")
         require_resolution_spec(spec, caller="ConfigHandle()")
         _require_frozen_schema(spec.schema)
         _ = require_sync_sources(
             spec.sources,
+            profile=spec.profile,
             alternative="ConfigHandle.create_async()",
             action="constructed",
         )
@@ -115,8 +120,8 @@ class ConfigHandle(Generic[T]):
         """Recompute, atomically swap, and notify sync subscribers inline (design.md §9.2-§9.3).
 
         Raises RuntimeError (via ReentrancyGuard) if called concurrently or re-entrantly,
-        and AsyncRequiredError pointing to reload_async() if the spec contains an async-only
-        source or if a live async subscriber is registered (or returns an awaitable).
+        and AsyncRequiredError pointing to reload_async() if the spec contains a participating
+        async-only source or if a live async subscriber is registered (or returns an awaitable).
 
         A failed recompute propagates and leaves current unchanged because the
         swap runs only after a successful load.
@@ -124,6 +129,7 @@ class ConfigHandle(Generic[T]):
         with self._guard:
             _ = require_sync_sources(
                 self._spec.sources,
+                profile=self._spec.profile,
                 alternative="reload_async()",
                 action="reloaded",
             )
@@ -167,14 +173,16 @@ class ConfigHandle(Generic[T]):
         Pass ``weak=True`` for blinker weak-reference semantics (auto-unsubscribing when the
         subscriber object is garbage-collected, even while the disconnect callable is retained).
         Registrations deduplicate by subscriber identity (set semantics), so disconnecting a
-        duplicate registration removes the subscriber. Coroutine subscribers route to the async
-        signal and run only under ``reload_async()``.
+        duplicate registration removes the subscriber. Each returned disconnect callable is
+        one-shot: calling a stale disconnect callable again does not affect later
+        re-registrations. Coroutine subscribers route to the async signal and run only under
+        ``reload_async()``.
         """
         signal: Signal = self._async_signal if _is_async_callable(subscriber) else self._sync_signal
         _ = signal.connect(subscriber, weak=weak)
         if weak:
             return _make_weak_disconnect(signal, subscriber)
-        return lambda: signal.disconnect(subscriber)
+        return _make_strong_disconnect(signal, subscriber)
 
     def _swap(self, updated: T) -> T:
         """Store *updated* as the current snapshot and return the previous one."""
@@ -189,7 +197,7 @@ class ConfigHandle(Generic[T]):
             if inspect.isawaitable(result):
                 if inspect.iscoroutine(result):
                     result.close()
-                raise AsyncRequiredError(_ASYNC_SUBSCRIBER_MESSAGE)
+                raise AsyncRequiredError(_SYNC_RETURNED_AWAITABLE_MESSAGE)
 
     def _collect_sync_awaitables(
         self,
@@ -250,19 +258,48 @@ def _unwrap_callable_step(target: object) -> object:
     return cast("object", inspect.getattr_static(type(target), "__call__", None))
 
 
+def _make_strong_disconnect(
+    signal: Signal,
+    subscriber: Callable[..., object],
+) -> Callable[[], None]:
+    """Build a one-shot disconnect callable that releases its references on disconnect (ADR 0067)."""
+    active_signal: Signal | None = signal
+    target: Callable[..., object] | None = subscriber
+
+    def _disconnect() -> None:
+        nonlocal active_signal, target
+        if active_signal is None or target is None:
+            return
+        current_signal: Signal = active_signal
+        current_target: Callable[..., object] = target
+        active_signal = None
+        target = None
+        current_signal.disconnect(current_target)
+
+    return _disconnect
+
+
 def _make_weak_disconnect(
     signal: Signal,
     subscriber: Callable[..., object],
 ) -> Callable[[], None]:
-    """Build a disconnect callable that does not hold a strong reference to *subscriber*."""
-    subscriber_ref: Callable[[], Callable[..., object] | None] = (
+    """Build a one-shot disconnect callable that holds only a weak reference to *subscriber* (ADR 0067)."""
+    active_signal: Signal | None = signal
+    subscriber_ref: Callable[[], Callable[..., object] | None] | None = (
         weakref.WeakMethod(subscriber) if inspect.ismethod(subscriber) else weakref.ref(subscriber)
     )
 
     def _disconnect() -> None:
-        target: Callable[..., object] | None = subscriber_ref()
+        nonlocal active_signal, subscriber_ref
+        if active_signal is None or subscriber_ref is None:
+            return
+        current_signal: Signal = active_signal
+        ref: Callable[[], Callable[..., object] | None] = subscriber_ref
+        active_signal = None
+        subscriber_ref = None
+        target: Callable[..., object] | None = ref()
         if target is not None:
-            signal.disconnect(target)
+            current_signal.disconnect(target)
 
     return _disconnect
 

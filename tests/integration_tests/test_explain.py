@@ -360,3 +360,29 @@ def test_explain_preserves_dotted_keys_in_schemaless_mapping() -> None:
     assert schemaless["labels.app.kubernetes.io/part-of"].value == "core"
     assert "labels.app.kubernetes.io/env" in schemaless
     assert schemaless.get("labels.missing") is None
+
+
+def test_explain_and_spec_explain_skip_profile_excluded_async_source() -> None:
+    base = MemorySource({"host": "sync-host"}, name="base")
+    dev_async = AsyncMemorySource({"host": "dev-host"}, name="dev-vault", profile="dev")
+
+    assert ResolutionSpec(_Db, [base, dev_async], profile="prod").explain().value.host == "sync-host"
+    assert ResolutionSpec(_Db, [base, dev_async]).explain().value.host == "sync-host"
+    assert explain(_Db, [base, dev_async], profile="prod").value.host == "sync-host"  # pyright: ignore[reportArgumentType]  # exercising profile-filtered runtime sync guard
+
+
+def test_explain_and_spec_explain_reject_matching_profile_async_source() -> None:
+    base = MemorySource({"host": "sync-host"}, name="base")
+    dev_async = AsyncMemorySource({"host": "dev-host"}, name="dev-vault", profile="dev")
+
+    with pytest.raises(AsyncRequiredError, match=r"dev-vault.*spec\.explain_async\(\)"):
+        _ = ResolutionSpec(_Db, [base, dev_async], profile="dev").explain()
+    with pytest.raises(AsyncRequiredError, match=r"dev-vault.*explain_async\(\)"):
+        _ = explain(_Db, [base, dev_async], profile="dev")  # pyright: ignore[reportArgumentType]  # exercising profile-filtered runtime sync guard
+
+
+def test_explain_rejects_non_str_profile_before_sync_source_check() -> None:
+    untagged_async = AsyncMemorySource({"host": "async-host"}, name="vault")
+
+    with pytest.raises(TypeError, match=r"expected profile to be str or None"):
+        _ = explain(_Db, [untagged_async], profile=123)  # pyright: ignore[reportArgumentType]  # exercising profile guard before sync narrowing

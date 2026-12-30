@@ -13,6 +13,7 @@ import asyncio
 import functools
 import gc
 import re
+import weakref
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -28,9 +29,11 @@ from confiq import MutableMemorySource
 from confiq import ResolutionSpec
 from confiq import SchemalessConfig
 from confiq._handle import _ASYNC_SUBSCRIBER_MESSAGE
+from confiq._handle import _SYNC_RETURNED_AWAITABLE_MESSAGE
 from confiq._locks import _REENTRY_MESSAGE
 from confiq.exceptions import AsyncRequiredError
 from confiq.exceptions import SchemaError
+from tests.helpers import AsyncMemorySource
 
 
 if TYPE_CHECKING:
@@ -585,12 +588,13 @@ def test_sync_reload_rejects_coroutine_returned_by_lambda_without_warning(
     disconnect = handle.on_reload(lambda old, new: _record(old, new))
     try:
         source.replace({"port": 2})
-        with pytest.raises(AsyncRequiredError, match=re.escape(_ASYNC_SUBSCRIBER_MESSAGE)):
+        with pytest.raises(AsyncRequiredError, match=re.escape(_SYNC_RETURNED_AWAITABLE_MESSAGE)):
             _ = handle.reload()
     finally:
         disconnect()
 
     _ = gc.collect()
+    assert handle.current.port == 2
     assert observed == []
     assert list(recwarn) == []
 
@@ -647,3 +651,74 @@ def test_reload_async_closes_collected_coroutines_when_later_sync_subscriber_rai
 
     _ = gc.collect()
     assert list(recwarn) == []
+
+
+@pytest.mark.parametrize("weak", [pytest.param(False, id="strong"), pytest.param(True, id="weak")])
+def test_stale_disconnect_does_not_unsubscribe_later_reregistration(weak: bool) -> None:
+    source = MutableMemorySource({"port": 1})
+    handle = _frozen_handle(source)
+    seen: list[tuple[int, int]] = []
+
+    def _subscriber(old: FrozenPort, new: FrozenPort) -> None:
+        seen.append((old.port, new.port))
+
+    first_disconnect = handle.on_reload(_subscriber, weak=weak)
+    first_disconnect()
+    second_disconnect = handle.on_reload(_subscriber, weak=weak)
+    first_disconnect()
+
+    source.replace({"port": 2})
+    _ = handle.reload()
+    assert seen == [(1, 2)]
+
+    second_disconnect()
+    source.replace({"port": 3})
+    _ = handle.reload()
+    assert seen == [(1, 2)]
+
+
+def test_strong_disconnect_releases_reference_to_subscriber() -> None:
+    source = MutableMemorySource({"port": 1})
+    handle = _frozen_handle(source)
+
+    class _Observer:
+        def __call__(self, _old: FrozenPort, _new: FrozenPort) -> None:
+            return None
+
+    observer: _Observer | None = _Observer()
+    observer_ref = weakref.ref(observer)
+    disconnect = handle.on_reload(observer)
+    disconnect()
+    observer = None
+    _ = gc.collect()
+
+    assert observer_ref() is None
+    disconnect()
+
+
+def test_sync_handle_skips_profile_excluded_async_source() -> None:
+    source = MutableMemorySource({"port": 1}, name="base")
+    dev_async = AsyncMemorySource({"port": 99}, name="dev-vault", profile="dev")
+
+    prod_handle = ConfigHandle(ResolutionSpec(FrozenPort, [source, dev_async], profile="prod"))
+    assert prod_handle.current.port == 1
+
+    source.replace({"port": 2})
+    assert prod_handle.reload().port == 2
+
+    default_handle = ConfigHandle(ResolutionSpec(FrozenPort, [source, dev_async]))
+    assert default_handle.current.port == 2
+
+
+def test_sync_handle_and_reload_reject_matching_profile_async_source() -> None:
+    source = MutableMemorySource({"port": 1}, name="base")
+    dev_async = AsyncMemorySource({"port": 99}, name="dev-vault", profile="dev")
+    dev_spec = ResolutionSpec(FrozenPort, [source, dev_async], profile="dev")
+
+    with pytest.raises(AsyncRequiredError, match=r"dev-vault.*ConfigHandle\.create_async\(\)"):
+        _ = ConfigHandle(dev_spec)
+
+    async_handle = asyncio.run(ConfigHandle.create_async(dev_spec))
+    assert async_handle.current.port == 99
+    with pytest.raises(AsyncRequiredError, match=r"dev-vault.*reload_async\(\)"):
+        _ = async_handle.reload()
