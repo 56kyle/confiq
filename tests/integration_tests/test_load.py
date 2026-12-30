@@ -70,6 +70,22 @@ def test_load_with_mismatched_profile_excludes_profiled_source() -> None:
     assert result.port == 1
 
 
+def test_load_with_profile_none_excludes_profiled_sources_without_fetching() -> None:
+    class _UnfetchedProdSource:
+        name: str = "prod-only"
+        profile: str | None = "prod"
+
+        def fetch(self) -> dict[str, int]:
+            raise AssertionError("profile-tagged source must not be fetched when profile is None")
+
+    unprofiled = MemorySource({"port": 1}, name="base")
+
+    result = load(SinglePort, [unprofiled, _UnfetchedProdSource()])
+
+    assert isinstance(result, SinglePort)
+    assert result.port == 1
+
+
 def test_load_with_overrides_splice_lets_override_win_over_base_sources() -> None:
     base = ResolutionSpec(SinglePort, (MemorySource({"port": 1}, name="base"),))
 

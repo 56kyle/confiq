@@ -12,9 +12,9 @@ from confiq import ArgparseSource
 from confiq import MemorySource
 from confiq import SchemalessConfig
 from confiq._field import ConfigField
-from confiq._resolve import _apply_parsers
 from confiq._resolve import _filter_by_profile
 from confiq._resolve import _sources_for
+from confiq._resolve import apply_parsers
 from confiq._resolve import error_may_expose_secret
 from confiq._resolve import require_source_sequence
 from confiq._resolve import require_sync_sources
@@ -28,14 +28,21 @@ from tests.helpers import AsyncMemorySource
 from tests.helpers import DualSource
 
 
-def test__filter_by_profile_with_none_keeps_all_including_profiled() -> None:
-    sources = [
-        MemorySource({}, name="plain"),
-        MemorySource({}, name="prod-scoped", profile="prod"),
-        MemorySource({}, name="dev-scoped", profile="dev"),
-    ]
+def test__filter_by_profile_with_none_drops_profiled_sources_and_keeps_untagged() -> None:
+    plain = MemorySource({}, name="plain")
+    prod = MemorySource({}, name="prod-scoped", profile="prod")
+    dev = MemorySource({}, name="dev-scoped", profile="dev")
+    empty = MemorySource({}, name="empty-scoped", profile="")
 
-    assert _filter_by_profile(sources, None) == sources
+    assert _filter_by_profile([plain, prod, dev, empty], None) == [plain]
+
+
+def test__filter_by_profile_with_empty_string_matches_only_untagged_and_empty_profile() -> None:
+    plain = MemorySource({}, name="plain")
+    prod = MemorySource({}, name="prod-scoped", profile="prod")
+    empty = MemorySource({}, name="empty-scoped", profile="")
+
+    assert _filter_by_profile([plain, prod, empty], "") == [plain, empty]
 
 
 def test__filter_by_profile_with_profile_keeps_unset_and_matching_drops_mismatched() -> None:
@@ -46,49 +53,63 @@ def test__filter_by_profile_with_profile_keeps_unset_and_matching_drops_mismatch
     assert _filter_by_profile([unset, matching, mismatched], "prod") == [unset, matching]
 
 
-def test__apply_parsers_with_str_leaf_coerces_through_parser() -> None:
-    coerced = _apply_parsers({"port": "8080"}, {"port": (ConfigField(parser=int),)}, {})
+def test_apply_parsers_only_source_skips_leaves_from_other_sources() -> None:
+    coerced = apply_parsers(
+        {"base_tag": "alpha", "overridden_tag": "beta"},
+        {
+            "base_tag": (ConfigField(parser=lambda raw: f"parsed:{raw}"),),
+            "overridden_tag": (ConfigField(parser=lambda raw: f"parsed:{raw}"),),
+        },
+        {"base_tag": "base", "overridden_tag": "override"},
+        only_source="override",
+    )
+
+    assert coerced == {"base_tag": "alpha", "overridden_tag": "parsed:beta"}
+
+
+def test_apply_parsers_with_str_leaf_coerces_through_parser() -> None:
+    coerced = apply_parsers({"port": "8080"}, {"port": (ConfigField(parser=int),)}, {})
 
     assert coerced == {"port": 8080}
 
 
-def test__apply_parsers_with_non_str_leaf_passes_through_untouched() -> None:
-    coerced = _apply_parsers({"port": 8080}, {"port": (ConfigField(parser=int),)}, {})
+def test_apply_parsers_with_non_str_leaf_passes_through_untouched() -> None:
+    coerced = apply_parsers({"port": 8080}, {"port": (ConfigField(parser=int),)}, {})
 
     assert coerced == {"port": 8080}
 
 
-def test__apply_parsers_with_absent_path_is_skipped() -> None:
-    coerced = _apply_parsers({}, {"port": (ConfigField(parser=int),)}, {})
+def test_apply_parsers_with_absent_path_is_skipped() -> None:
+    coerced = apply_parsers({}, {"port": (ConfigField(parser=int),)}, {})
 
     assert coerced == {}
 
 
-def test__apply_parsers_with_nested_path_coerces_leaf() -> None:
-    coerced = _apply_parsers({"db": {"port": "5432"}}, {"db.port": (ConfigField(parser=int),)}, {})
+def test_apply_parsers_with_nested_path_coerces_leaf() -> None:
+    coerced = apply_parsers({"db": {"port": "5432"}}, {"db.port": (ConfigField(parser=int),)}, {})
 
     assert coerced == {"db": {"port": 5432}}
 
 
-def test__apply_parsers_does_not_mutate_input_mapping() -> None:
+def test_apply_parsers_does_not_mutate_input_mapping() -> None:
     merged = {"db": {"port": "5432"}}
 
-    _apply_parsers(merged, {"db.port": (ConfigField(parser=int),)}, {})
+    apply_parsers(merged, {"db.port": (ConfigField(parser=int),)}, {})
 
     assert merged == {"db": {"port": "5432"}}
 
 
-def test__apply_parsers_without_parsers_returns_input_mapping_without_copying() -> None:
+def test_apply_parsers_without_parsers_returns_input_mapping_without_copying() -> None:
     merged = {"db": {"port": 5432}}
 
-    coerced = _apply_parsers(merged, {"db.port": ()}, {})
+    coerced = apply_parsers(merged, {"db.port": ()}, {})
 
     assert coerced is merged
 
 
-def test__apply_parsers_with_raising_parser_raises_validation_error_with_provenance() -> None:
+def test_apply_parsers_with_raising_parser_raises_validation_error_with_provenance() -> None:
     with pytest.raises(ConfigValidationError) as exc_info:
-        _apply_parsers(
+        apply_parsers(
             {"db": {"port": "notanint"}},
             {"db.port": (ConfigField(parser=int),)},
             {"db.port": "primary"},
@@ -211,9 +232,9 @@ def test_require_source_sequence_names_missing_source_protocol_attributes(
         _ = require_source_sequence([bad_source])
 
 
-def test__apply_parsers_with_duplicate_config_fields_raises_schema_error() -> None:
+def test_apply_parsers_with_duplicate_config_fields_raises_schema_error() -> None:
     with pytest.raises(SchemaError, match="multiple ConfigField"):
-        _ = _apply_parsers(
+        _ = apply_parsers(
             {"port": "8080"},
             {"port": (ConfigField(parser=int), ConfigField(parser=str))},
             {},

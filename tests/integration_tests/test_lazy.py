@@ -18,15 +18,18 @@ from contextlib import AbstractAsyncContextManager
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from typing import Annotated
 
 import pytest
 from pydantic import BaseModel
 from pydantic import Secret
 from pydantic import SecretStr
+from pydantic import TypeAdapter
 from typing_extensions import TypedDict
 from typing_extensions import assert_type
 
 from confiq import ArgparseSource
+from confiq import ConfigField
 from confiq import FileSource
 from confiq import LazyConfig
 from confiq import MemorySource
@@ -38,6 +41,7 @@ from confiq import load
 from confiq._lazy import _NOT_BOUND_MESSAGE
 from confiq._lazy import _REENTRANT_OVERRIDE_MESSAGE
 from confiq._lazy import _UNSUPPORTED_SCHEMA_MESSAGE
+from confiq._resolve import _REDACTED_ERROR_MESSAGE
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
 from confiq.exceptions import SchemaError
@@ -806,3 +810,130 @@ def test_override_sibling_validation_error_on_secret_schema_keeps_safe_message()
     assert error.__cause__ is None
     assert "top-secret" not in str(error)
     assert "valid boolean" in str(error)
+
+
+def test_lazy_config_defaults_sources_to_empty_for_bind_spec_and_bound_to() -> None:
+    lazy = LazyConfig(AppConfig)
+    spec = ResolutionSpec(AppConfig, [MemorySource(_BASE_DATA)])
+    assert lazy.bound is False
+
+    lazy.bind_spec(spec)
+    assert lazy.value.database.host == "base-host"
+    lazy.reset()
+    assert lazy.bound is False
+
+    with lazy.bound_to(spec):
+        assert lazy.value.database.host == "base-host"
+        assert lazy.value.name == "base-name"
+
+    assert lazy.bound is False
+
+
+def _parse_csv(raw: str) -> list[str]:
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+def _prefix_tag(raw: str) -> str:
+    return f"v1:{raw}"
+
+
+def _parse_secret_pin(raw: str) -> int:
+    if raw.startswith("bad"):
+        raise ValueError(f"rejected secret input {raw!r}")
+    return int(raw)
+
+
+def _parse_positive_int(raw: str) -> int:
+    parsed = int(raw)
+    if parsed <= 0:
+        raise ValueError("must be positive")
+    return parsed
+
+
+_STR_MAP_ADAPTER: TypeAdapter[dict[str, str]] = TypeAdapter(dict[str, str])
+_INT_KEY_MAP_ADAPTER: TypeAdapter[dict[int, str]] = TypeAdapter(dict[int, str])
+
+
+class _ParsedNestedSection(BaseModel):
+    allowed_queues: Annotated[list[str], ConfigField(parser=_parse_csv)] = ["default"]
+    retries: Annotated[int, ConfigField(parser=_parse_positive_int)] = 1
+
+
+class _ParsedWorkerConfig(BaseModel):
+    worker: _ParsedNestedSection = _ParsedNestedSection()
+    tag: Annotated[str, ConfigField(parser=_prefix_tag)] = "init"
+    labels: Annotated[dict[str, str], ConfigField(parser=_STR_MAP_ADAPTER.validate_json)] = {}
+    code_names: Annotated[dict[int, str], ConfigField(parser=_INT_KEY_MAP_ADAPTER.validate_json)] = {}
+    pin: Annotated[Secret[int], ConfigField(parser=_parse_secret_pin)] = Secret(0)
+    debug: bool = False
+
+
+def test_override_applies_config_field_parsers_on_nested_paths_and_nested_scopes_without_double_parsing_base() -> None:
+    lazy = LazyConfig(
+        _ParsedWorkerConfig,
+        [MemorySource({"worker": {"allowed_queues": "a, b"}, "tag": "alpha", "pin": "1234"})],
+    )
+    lazy.bind()
+
+    assert lazy.value.worker.allowed_queues == ["a", "b"]
+    assert lazy.value.tag == "v1:alpha"
+
+    with lazy.override({"worker.allowed_queues": "q1, q2", "debug": True}):
+        assert lazy.value.worker.allowed_queues == ["q1", "q2"]
+        assert lazy.value.tag == "v1:alpha"
+        assert lazy.value.debug is True
+        with lazy.override({"tag": "beta"}):
+            assert lazy.value.worker.allowed_queues == ["q1", "q2"]
+            assert lazy.value.tag == "v1:beta"
+
+    with lazy.override({"worker.allowed_queues": ["direct"]}):
+        assert lazy.value.worker.allowed_queues == ["direct"]
+
+
+def test_override_with_mapping_returning_parser_replaces_base_mapping_and_supports_non_str_keys() -> None:
+    lazy = LazyConfig(
+        _ParsedWorkerConfig,
+        [MemorySource({"labels": '{"a": "1", "b": "2"}'})],
+    )
+    lazy.bind()
+    assert lazy.value.labels == {"a": "1", "b": "2"}
+    assert lazy.value.code_names == {}
+
+    with lazy.override({"labels": '{"a": "new"}'}):
+        assert lazy.value.labels == {"a": "new"}
+
+    with lazy.override({"labels": "{}"}):
+        assert lazy.value.labels == {}
+
+    with lazy.override({"code_names": '{"2": "updated"}'}):
+        assert lazy.value.code_names == {2: "updated"}
+
+
+def test_override_non_secret_parser_failure_reports_override_source_and_original() -> None:
+    lazy = LazyConfig(_ParsedWorkerConfig, [MemorySource({})])
+    lazy.bind()
+
+    with lazy.override({"worker.retries": "-5"}), pytest.raises(ConfigValidationError) as exc_info:
+        _ = lazy.value.worker.retries
+
+    error = exc_info.value
+    assert error.field_path == "worker.retries"
+    assert error.sources == ("override",)
+    assert isinstance(error.original, ValueError)
+    assert "must be positive" in str(error)
+
+
+def test_override_secret_parser_failure_reports_override_source_and_redacts_secrets() -> None:
+    lazy = LazyConfig(_ParsedWorkerConfig, [MemorySource({"pin": "1234"})])
+    lazy.bind()
+
+    with lazy.override({"pin": "bad-secret-999"}), pytest.raises(ConfigValidationError) as exc_info:
+        _ = lazy.value.pin
+
+    error = exc_info.value
+    assert error.field_path == "pin"
+    assert error.sources == ("override",)
+    assert error.original is None
+    assert error.__cause__ is None
+    assert "bad-secret-999" not in str(error)
+    assert _REDACTED_ERROR_MESSAGE in str(error)

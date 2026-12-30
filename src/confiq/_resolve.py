@@ -194,7 +194,7 @@ def _resolve_from_fetched(
         validate_source_aliases(contributed, metadata)
     bound: list[FetchedEntry] = bind_sources(contributed, metadata)
     snapshot: ResolvedSnapshot = merge_sources(bound)
-    coerced: Mapping[str, Any] = _apply_parsers(snapshot.merged, metadata, snapshot.provenance, secrets)
+    coerced: Mapping[str, Any] = apply_parsers(snapshot.merged, metadata, snapshot.provenance, secrets)
     value: T = _validate(adapter, coerced, snapshot.provenance, secrets, segments=snapshot.segments)
     return ResolutionOutcome(
         schema=schema,
@@ -206,25 +206,31 @@ def _resolve_from_fetched(
 
 
 def _filter_by_profile(sources: Sequence[_SourceT], profile: str | None) -> list[_SourceT]:
-    """Keep every source when *profile* is None, else keep only untagged and matching-profile sources."""
-    if profile is None:
-        return list(sources)
+    """Keep untagged sources and sources matching *profile*; drop tagged sources when *profile* is None (ADR 0015)."""
     return [source for source in sources if source.profile is None or source.profile == profile]
 
 
-def _apply_parsers(
+def apply_parsers(
     merged: Mapping[str, Any],
     metadata: FieldAnnotations,
     provenance: Provenance,
     secrets: frozenset[str] = _EMPTY_SECRETS,
+    *,
+    only_source: str | None = None,
 ) -> Mapping[str, Any]:
-    """Coerce string leaves via ConfigField parsers on a deep copy, aggregating all failures (ADR 0029, 0045)."""
+    """Coerce string leaves via ConfigField parsers on a deep copy, aggregating all failures (ADR 0029, 0045).
+
+    When *only_source* is provided, only paths whose winning *provenance* equals *only_source*
+    are coerced so already-validated base values are never double-parsed.
+    """
     parsers: tuple[_FieldParser, ...] = _collect_parsers(metadata)
     if not parsers:
         return merged
     coerced: dict[str, Any] = deepcopy(dict(merged))
     failures: list[_ParserFailure] = []
     for entry in parsers:
+        if only_source is not None and provenance.get(entry.path) != only_source:
+            continue
         segments: list[str] = entry.path.split(".")
         hit: LookupHit | None = read_mapping_path(coerced, segments)
         if hit is None or not isinstance(hit.value, str):

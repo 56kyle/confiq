@@ -31,6 +31,7 @@ from confiq._merge import FetchedEntry
 from confiq._merge import merge_sources
 from confiq._paths import expand_dotted_overrides
 from confiq._paths import validate_str_keyed_mapping
+from confiq._resolve import apply_parsers
 from confiq._resolve import error_may_expose_secret
 from confiq._resolve import require_sync_sources
 from confiq._resolve import safe_validation_message
@@ -56,6 +57,8 @@ if TYPE_CHECKING:
 
     import pluggy
 
+    from confiq._merge import ResolvedSnapshot
+    from confiq._types import FieldAnnotations
     from confiq.adapter._schema_adapter import SchemaAdapter
     from confiq.source._source import SyncCapableSource
 
@@ -144,6 +147,7 @@ class _BoundState(Generic[T]):
 
     base: T
     adapter: SchemaAdapter[T]
+    metadata: FieldAnnotations
     secrets: frozenset[str]
     base_mapping: dict[str, Any]
     override_cache: WeakKeyDictionary[_OverrideFrame, T] = field(default_factory=WeakKeyDictionary)
@@ -158,15 +162,22 @@ class _BoundState(Generic[T]):
         return snapshot
 
     def _validate_overlay(self, overlay: Mapping[str, Any]) -> T:
-        """Merge *overlay* over the base mapping at highest precedence and validate (ADR 0031)."""
-        merged: Mapping[str, Any] = merge_sources(
+        """Merge *overlay* over the base mapping, coerce overridden leaves, and validate (ADR 0031)."""
+        snapshot: ResolvedSnapshot = merge_sources(
             [
                 FetchedEntry(_BASE_SOURCE_NAME, self.base_mapping),
                 FetchedEntry(_OVERRIDE_SOURCE_NAME, dict(overlay)),
             ],
-        ).merged
+        )
+        coerced: Mapping[str, Any] = apply_parsers(
+            snapshot.merged,
+            self.metadata,
+            snapshot.provenance,
+            self.secrets,
+            only_source=_OVERRIDE_SOURCE_NAME,
+        )
         try:
-            return self.adapter.validate(merged)
+            return self.adapter.validate(coerced)
         except ValidationError as error:
             contexts: list[ErrorContext] = []
             for detail in error.errors():
@@ -217,15 +228,17 @@ class LazyConfig(Generic[T]):
     def __init__(
         self,
         schema: type[T],
-        sources: Sequence[SyncCapableSource],
+        sources: Sequence[SyncCapableSource] = (),
         *,
         profile: str | None = None,
         plugins: Plugins = (),
     ) -> None:
-        """Create an unbound LazyConfig from *schema* and *sources* (ADR 0059, 0061).
+        """Create an unbound LazyConfig from *schema* and optional *sources* (ADR 0059, 0061).
 
-        Refuses non-type schemas upfront with TypeError and schemaless or TypedDict schemas
-        with SchemaError. For a prebuilt ResolutionSpec, call ``LazyConfig.from_spec(spec)``.
+        *sources* defaults to ``()`` for applications that bind exclusively via
+        ``bind_spec()`` or ``bound_to()``. Refuses non-type schemas upfront with TypeError
+        and schemaless or TypedDict schemas with SchemaError. For a prebuilt ResolutionSpec,
+        call ``LazyConfig.from_spec(spec)``.
         """
         _require_attribute_schema(schema)
         self._init_from_spec(ResolutionSpec(schema, sources, profile, plugins))
@@ -388,6 +401,7 @@ def _build_bound_state(base: T, schema: type[T], plugins: Plugins) -> _BoundStat
     return _BoundState(
         base=base,
         adapter=adapter,
+        metadata=adapter.field_metadata(),
         secrets=secret_paths(schema),
         base_mapping=base_mapping,
     )
