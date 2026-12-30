@@ -1,3 +1,19 @@
+## v0.5.0 (2026-12-29)
+
+### Feat
+
+- export SyncCapableSource, SecretDirSource, and UnboundConfigError
+- **explain**: add keyed path lookup to Explanation
+- **source**: add SecretDirSource for file-mounted container secrets
+- **source**: forbid empty EnvSource prefix and add aliases-only mode
+
+### Fix
+
+- **source**: deduplicate not-found paths and guard prefix types
+- **cli**: capture parent contexts and unwrap callback type hints
+- **resolve**: preserve safe error messages and factory inference
+- **explain**: track exact key segments for dotted mapping keys
+
 ## v0.4.0 (2026-12-28)
 
 ### Feat
