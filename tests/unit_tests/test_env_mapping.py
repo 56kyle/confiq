@@ -11,7 +11,6 @@ from confiq.source._env_mapping import flat_to_nested
 from confiq.source._env_mapping import parse_aliases
 from confiq.source._env_mapping import validate_delimiter
 from confiq.source._env_mapping import validate_optional_prefix
-from confiq.source._env_mapping import validate_str_prefix
 from confiq.source._env_mapping import warn_trailing_prefix_delimiter
 
 
@@ -179,8 +178,6 @@ def test_parse_aliases_rejects_non_mapping_and_non_string_entries() -> None:
 def test_prefix_and_delimiter_validators_reject_invalid_types() -> None:
     with pytest.raises(TypeError, match="delimiter must be str"):
         validate_delimiter(None)
-    with pytest.raises(TypeError, match="prefix must be str"):
-        validate_str_prefix(None)
     with pytest.raises(TypeError, match="prefix must be str or None"):
         validate_optional_prefix(123)
 

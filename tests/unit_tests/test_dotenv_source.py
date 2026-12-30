@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 import pytest
 
 from confiq.exceptions import SourceError
 from confiq.exceptions import SourceNotFoundError
+from confiq.source._dotenv import _NO_SELECTOR_MESSAGE
 from confiq.source._dotenv import DotenvSource
 from confiq.source._env_mapping import EMPTY_DELIMITER_MESSAGE
 
@@ -70,17 +72,30 @@ def test_dotenv_source_fetch_with_non_utf8_file_raises_source_error(tmp_path: Pa
     assert str(path) in str(exc_info.value)
 
 
-def test_dotenv_source_init_rejects_empty_path_and_malformed_alias() -> None:
-    with pytest.raises(ValueError, match="path must not be empty"):
-        _ = DotenvSource("")
-    with pytest.raises(ValueError, match="alias target path"):
-        _ = DotenvSource(".env", aliases={"db..host": "DB_HOST"})
-    with pytest.raises(ValueError, match=EMPTY_DELIMITER_MESSAGE):
-        _ = DotenvSource(".env", delimiter="")
-    with pytest.raises(TypeError, match="prefix must be str"):
-        _ = DotenvSource(".env", prefix=None)  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
-    with pytest.raises(TypeError, match="delimiter must be str"):
-        _ = DotenvSource(".env", delimiter=None)  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
+@pytest.mark.parametrize(
+    ("kwargs", "exc_type", "pattern"),
+    [
+        pytest.param({"path": ""}, ValueError, "path must not be empty", id="empty-path"),
+        pytest.param({"aliases": {"db..host": "DB_HOST"}}, ValueError, "alias target path", id="malformed-alias"),
+        pytest.param({"delimiter": ""}, ValueError, EMPTY_DELIMITER_MESSAGE, id="empty-delimiter"),
+        pytest.param({"prefix": 123}, TypeError, "prefix must be str or None", id="int-prefix"),
+        pytest.param({"prefix": None}, ValueError, re.escape(_NO_SELECTOR_MESSAGE), id="none-prefix-no-aliases"),
+        pytest.param(
+            {"prefix": None, "aliases": {}},
+            ValueError,
+            re.escape(_NO_SELECTOR_MESSAGE),
+            id="none-prefix-empty-aliases",
+        ),
+        pytest.param({"delimiter": None}, TypeError, "delimiter must be str", id="none-delimiter"),
+    ],
+)
+def test_dotenv_source_init_rejects_invalid_arguments(
+    kwargs: dict[str, object],
+    exc_type: type[Exception],
+    pattern: str,
+) -> None:
+    with pytest.raises(exc_type, match=pattern):
+        _ = DotenvSource(**kwargs)  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guards
 
 
 def test_dotenv_source_fetch_with_prefix_filters_and_strips_prefix(tmp_path: Path) -> None:
@@ -141,3 +156,13 @@ def test_dotenv_source_exposes_aliases_mapping(tmp_path: Path) -> None:
     source = DotenvSource(tmp_path / ".env", aliases={"database.url": "DATABASE_URL"})
 
     assert dict(source.aliases) == {"database.url": "DATABASE_URL"}
+
+
+def test_dotenv_source_prefix_none_reads_only_explicit_aliases(tmp_path: Path) -> None:
+    pytest.importorskip("dotenv")
+    path = tmp_path / ".env"
+    _ = path.write_text("DATABASE_URL=pg://prod\nCOMPOSE_PROJECT_NAME=demo\nNODE_ENV=production\n")
+
+    fetched = DotenvSource(path, prefix=None, aliases={"database.url": "DATABASE_URL"}).fetch()
+
+    assert fetched == {"database": {"url": "pg://prod"}}

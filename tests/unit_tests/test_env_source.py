@@ -145,3 +145,76 @@ def test_env_source_does_not_warn_for_clean_prefix_or_aliases_only(
     _ = EnvSource(**kwargs)  # pyright: ignore[reportArgumentType]  # parametrized clean kwargs
 
     assert list(recwarn) == []
+
+
+def test_env_source_from_vars_derives_aliases_and_reads_only_declared_vars(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgres://prod")
+    monkeypatch.setenv("DATABASE__HOST", "db.internal")
+    monkeypatch.setenv("LEGACY_KEY", "secret-key")
+    monkeypatch.setenv("UNRELATED_HOST_VAR", "ignored")
+
+    source = EnvSource.from_vars(
+        "DATABASE_URL",
+        "DATABASE__HOST",
+        aliases={"api_key": "LEGACY_KEY"},
+        profile="prod",
+    )
+
+    assert source.name == "env:aliases"
+    assert source.profile == "prod"
+    assert dict(source.aliases) == {
+        "database_url": "DATABASE_URL",
+        "database.host": "DATABASE__HOST",
+        "api_key": "LEGACY_KEY",
+    }
+    assert source.fetch() == {
+        "database_url": "postgres://prod",
+        "database": {"host": "db.internal"},
+        "api_key": "secret-key",
+    }
+
+
+def test_env_source_from_vars_allows_explicit_alias_to_override_derived_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PORT", "5432")
+    monkeypatch.setenv("CUSTOM_PORT", "6432")
+
+    source = EnvSource.from_vars("PORT", aliases={"port": "CUSTOM_PORT"})
+
+    assert source.fetch() == {"port": "6432"}
+
+
+def test_env_source_from_vars_supports_custom_delimiter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DB_HOST", "db.internal")
+    monkeypatch.setenv("DB.PORT", "5432")
+
+    assert EnvSource.from_vars("DB_HOST", delimiter="_").fetch() == {"db": {"host": "db.internal"}}
+    assert EnvSource.from_vars("DB.PORT", delimiter=".").fetch() == {"db": {"port": "5432"}}
+
+
+@pytest.mark.parametrize(
+    ("names", "kwargs", "exc_type", "pattern"),
+    [
+        pytest.param((), {}, ValueError, re.escape(_NO_SELECTOR_MESSAGE), id="empty-names"),
+        pytest.param((123,), {}, TypeError, "variable name must be str", id="non-str-name"),
+        pytest.param(("",), {}, ValueError, "empty segments", id="empty-name"),
+        pytest.param(("DB____HOST",), {}, ValueError, "empty segments", id="empty-middle-segment"),
+        pytest.param(("__PORT",), {}, ValueError, "empty segments", id="leading-delimiter"),
+        pytest.param(("PORT__",), {}, ValueError, "empty segments", id="trailing-delimiter"),
+        pytest.param(("PORT", "port"), {}, ValueError, "duplicate config path 'port'", id="duplicate-path"),
+        pytest.param(("PORT",), {"delimiter": ""}, ValueError, EMPTY_DELIMITER_MESSAGE, id="empty-delimiter"),
+        pytest.param(("APP.PORT",), {}, ValueError, r"contains '\.' outside delimiter", id="literal-dot-in-segment"),
+        pytest.param(("APP..PORT",), {}, ValueError, r"contains '\.' outside delimiter", id="double-dot-in-segment"),
+    ],
+)
+def test_env_source_from_vars_rejects_invalid_inputs(
+    names: tuple[object, ...],
+    kwargs: dict[str, object],
+    exc_type: type[Exception],
+    pattern: str,
+) -> None:
+    with pytest.raises(exc_type, match=pattern):
+        _ = EnvSource.from_vars(*names, **kwargs)  # pyright: ignore[reportArgumentType]  # exercising runtime guards

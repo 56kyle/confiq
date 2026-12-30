@@ -13,7 +13,7 @@ from confiq.exceptions import SourceNotFoundError
 from confiq.source._env_mapping import flat_to_nested
 from confiq.source._env_mapping import parse_aliases
 from confiq.source._env_mapping import validate_delimiter
-from confiq.source._env_mapping import validate_str_prefix
+from confiq.source._env_mapping import validate_optional_prefix
 from confiq.source._env_mapping import warn_trailing_prefix_delimiter
 
 
@@ -23,21 +23,26 @@ if TYPE_CHECKING:
     from types import ModuleType
 
 
+_NO_SELECTOR_MESSAGE: str = (
+    "DotenvSource requires a prefix or at least one alias when prefix is None."
+)
+
+
 class DotenvSource:
     """Read a ``.env`` file via ``python-dotenv`` (``confiq[dotenv]``) and nest keys by delimiter.
 
     By default, ``prefix=""`` and ``delimiter="__"`` map unprefixed entries such as
     ``DATABASE__HOST=localhost`` to ``database.host``. Pass ``prefix="APP"`` to read a
-    prefixed ``.env`` file (``APP__DATABASE__HOST=localhost``), and ``aliases`` to map
-    dotted config leaf paths to explicit ``.env`` variable names
-    (``{"database.url": "DATABASE_URL"}``).
+    prefixed ``.env`` file (``APP__DATABASE__HOST=localhost``), or pass ``prefix=None``
+    with explicit ``aliases`` (``{"database.url": "DATABASE_URL"}``) to read only declared
+    keys from a shared ``.env`` file.
     """
 
     def __init__(
         self,
         path: str | Path = ".env",
         *,
-        prefix: str = "",
+        prefix: str | None = "",
         delimiter: str = "__",
         aliases: Mapping[str, str] | None = None,
         required: bool = False,
@@ -49,8 +54,10 @@ class DotenvSource:
             path: Path to the ``.env`` file (defaults to ``".env"``). Raises ValueError if
                 empty or whitespace-only.
             prefix: Optional namespace prefix matched before *delimiter* (defaults to ``""``
-                for unprefixed ``.env`` files). Emits a UserWarning if *prefix* ends with
-                delimiter characters such as ``"APP_"``.
+                for unprefixed ``.env`` files). Pass None with *aliases* to read only
+                explicitly named variables from a shared ``.env`` file; raises ValueError
+                if None without *aliases*. Emits a UserWarning if a non-empty *prefix* ends
+                with delimiter characters such as ``"APP_"``.
             delimiter: Non-empty nesting separator (defaults to ``"__"``). Raises ValueError
                 if empty.
             aliases: Optional mapping from dotted config leaf paths to ``.env`` variable
@@ -63,13 +70,16 @@ class DotenvSource:
         """
         if not str(path).strip():
             raise ValueError("DotenvSource path must not be empty")
-        validate_str_prefix(prefix)
+        validate_optional_prefix(prefix)
         validate_delimiter(delimiter)
-        self._path: Path = Path(path)
-        self._prefix: str = prefix
-        self._delimiter: str = delimiter
-        self._aliases: dict[str, str] = parse_aliases(aliases)
+        copied_aliases: dict[str, str] = parse_aliases(aliases)
+        if prefix is None and not copied_aliases:
+            raise ValueError(_NO_SELECTOR_MESSAGE)
         warn_trailing_prefix_delimiter(prefix, delimiter)
+        self._path: Path = Path(path)
+        self._prefix: str | None = prefix
+        self._delimiter: str = delimiter
+        self._aliases: dict[str, str] = copied_aliases
         self._required: bool = required
         self.profile: str | None = profile
 

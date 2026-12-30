@@ -27,12 +27,6 @@ def validate_delimiter(delimiter: object) -> None:
         raise ValueError(EMPTY_DELIMITER_MESSAGE)
 
 
-def validate_str_prefix(prefix: object) -> None:
-    """Refuse a non-str *prefix* for sources requiring a string prefix."""
-    if not isinstance(prefix, str):
-        raise TypeError(f"prefix must be str, got {type(prefix).__name__}")
-
-
 def validate_optional_prefix(prefix: object) -> None:
     """Refuse a *prefix* that is neither str nor None."""
     if prefix is not None and not isinstance(prefix, str):

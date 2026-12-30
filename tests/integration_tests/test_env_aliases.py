@@ -17,6 +17,7 @@ from pydantic import ConfigDict
 from pydantic import SecretStr
 
 from confiq import ArgparseSource
+from confiq import DotenvSource
 from confiq import EnvSource
 from confiq import FileSource
 from confiq import LazyConfig
@@ -74,6 +75,38 @@ def test_load_with_aliases_only_env_source_works_under_extra_forbid(monkeypatch:
     assert report.value.port == 8080
     assert report["database.url"].source == "env:aliases"
     assert report["port"].source == "env:aliases"
+
+
+def test_load_with_env_source_from_vars_and_dotenv_prefix_none_works_under_extra_forbid(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("dotenv")
+    dotenv_path = tmp_path / ".env"
+    _ = dotenv_path.write_text("DATABASE_URL=postgres://dotenv\nCOMPOSE_PROJECT_NAME=ignored\n", encoding="utf-8")
+    monkeypatch.setenv("DATABASE__URL", "postgres://env-from-vars")
+    monkeypatch.setenv("PORT", "9090")
+    monkeypatch.setenv("UNRELATED_HOST_VAR", "must-not-trigger-extra-forbid")
+
+    report = explain(
+        AliasSchema,
+        [
+            DotenvSource(dotenv_path, prefix=None, aliases={"database.url": "DATABASE_URL"}),
+            EnvSource.from_vars("DATABASE__URL", "PORT"),
+        ],
+    )
+
+    assert report.value.database.url == "postgres://env-from-vars"
+    assert report.value.port == 9090
+    assert report["database.url"].source == "env:aliases"
+    assert report["database.url"].shadowed == (f"dotenv:{dotenv_path}",)
+
+
+def test_load_with_env_source_from_vars_rejects_unknown_schema_target() -> None:
+    with pytest.raises(UnknownBindTargetError) as exc_info:
+        _ = load(AliasSchema, [EnvSource.from_vars("DATABASE__URL", "PORTT")])
+
+    assert exc_info.value.target == "portt"
 
 
 def test_load_with_unknown_alias_target_raises_unknown_bind_target(monkeypatch: pytest.MonkeyPatch) -> None:
