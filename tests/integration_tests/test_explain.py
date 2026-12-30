@@ -23,8 +23,8 @@ from confiq import SchemalessConfig
 from confiq import explain
 from confiq import explain_async
 from confiq._explain import SECRET_MASK
+from confiq.exceptions import AsyncRequiredError
 from confiq.exceptions import ConfigValidationError
-from confiq.exceptions import ConfiqError
 from tests.helpers import AsyncMemorySource
 
 
@@ -250,7 +250,7 @@ def test_explain_schemaless_with_env_aliases_returns_merged_entries(monkeypatch:
 
 
 def test_explain_rejects_async_only_source_pointing_to_explain_async() -> None:
-    with pytest.raises(ConfiqError) as exc_info:
+    with pytest.raises(AsyncRequiredError) as exc_info:
         explain(_Db, [AsyncMemorySource({"host": "async-host"}, name="vault")])  # pyright: ignore[reportArgumentType]  # exercising sync rejection guard
 
     message = str(exc_info.value)
@@ -262,7 +262,7 @@ def test_explain_rejects_async_only_source_pointing_to_explain_async() -> None:
 def test_resolution_spec_explain_rejects_async_only_source_pointing_to_spec_explain_async() -> None:
     spec = ResolutionSpec(_Db, [AsyncMemorySource({"host": "async-host"}, name="vault")])
 
-    with pytest.raises(ConfiqError) as exc_info:
+    with pytest.raises(AsyncRequiredError) as exc_info:
         _ = spec.explain()
 
     message = str(exc_info.value)

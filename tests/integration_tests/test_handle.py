@@ -29,7 +29,7 @@ from confiq import ResolutionSpec
 from confiq import SchemalessConfig
 from confiq._handle import _ASYNC_SUBSCRIBER_MESSAGE
 from confiq._locks import _REENTRY_MESSAGE
-from confiq.exceptions import ConfiqError
+from confiq.exceptions import AsyncRequiredError
 from confiq.exceptions import SchemaError
 
 
@@ -210,7 +210,7 @@ def test_reload_refuses_when_a_live_async_subscriber_is_registered() -> None:
 
     handle.on_reload(_async_subscriber)
 
-    with pytest.raises(RuntimeError, match=re.escape(_ASYNC_SUBSCRIBER_MESSAGE)):
+    with pytest.raises(AsyncRequiredError, match=re.escape(_ASYNC_SUBSCRIBER_MESSAGE)):
         handle.reload()
 
 
@@ -411,7 +411,7 @@ def test_sync_reload_on_async_source_handle_refuses_pointing_to_reload_async() -
     source = _MutableAsyncSource({"port": 1})
     handle = asyncio.run(ConfigHandle.create_async(ResolutionSpec(FrozenPort, [source])))
 
-    with pytest.raises(ConfiqError) as exc_info:
+    with pytest.raises(AsyncRequiredError) as exc_info:
         handle.reload()
 
     message = str(exc_info.value)
@@ -422,7 +422,7 @@ def test_sync_reload_on_async_source_handle_refuses_pointing_to_reload_async() -
 def test_sync_construction_on_async_source_refuses_pointing_to_create_async() -> None:
     source = _MutableAsyncSource({"port": 1})
 
-    with pytest.raises(ConfiqError) as exc_info:
+    with pytest.raises(AsyncRequiredError) as exc_info:
         ConfigHandle(ResolutionSpec(FrozenPort, [source]))
 
     message = str(exc_info.value)
@@ -538,7 +538,7 @@ def test_on_reload_detects_async_callable_instance_and_partial(use_partial: bool
     )
     disconnect = handle.on_reload(subscriber)
 
-    with pytest.raises(RuntimeError, match=re.escape(_ASYNC_SUBSCRIBER_MESSAGE)):
+    with pytest.raises(AsyncRequiredError, match=re.escape(_ASYNC_SUBSCRIBER_MESSAGE)):
         _ = handle.reload()
 
     async def scenario() -> None:
@@ -560,7 +560,7 @@ def test_on_reload_weak_async_callable_instance_auto_unsubscribes_after_gc() -> 
     observer: _AsyncCallableObserver | None = _AsyncCallableObserver(events)
     disconnect = handle.on_reload(observer, weak=True)
 
-    with pytest.raises(RuntimeError, match=re.escape(_ASYNC_SUBSCRIBER_MESSAGE)):
+    with pytest.raises(AsyncRequiredError, match=re.escape(_ASYNC_SUBSCRIBER_MESSAGE)):
         _ = handle.reload()
 
     observer = None
@@ -569,3 +569,81 @@ def test_on_reload_weak_async_callable_instance_auto_unsubscribes_after_gc() -> 
     source.replace({"port": 2})
     assert handle.reload().port == 2
     disconnect()
+
+
+def test_sync_reload_rejects_coroutine_returned_by_lambda_without_warning(
+    recwarn: pytest.WarningsRecorder,
+) -> None:
+    source = MutableMemorySource({"port": 1})
+    handle = _frozen_handle(source)
+    observed: list[tuple[int, int]] = []
+
+    async def _record(old: FrozenPort, new: FrozenPort) -> None:
+        await asyncio.sleep(0)
+        observed.append((old.port, new.port))
+
+    disconnect = handle.on_reload(lambda old, new: _record(old, new))
+    try:
+        source.replace({"port": 2})
+        with pytest.raises(AsyncRequiredError, match=re.escape(_ASYNC_SUBSCRIBER_MESSAGE)):
+            _ = handle.reload()
+    finally:
+        disconnect()
+
+    _ = gc.collect()
+    assert observed == []
+    assert list(recwarn) == []
+
+
+def test_reload_async_awaits_coroutine_returned_by_lambda() -> None:
+    source = MutableMemorySource({"port": 1})
+    handle = _frozen_handle(source)
+    observed: list[tuple[int, int]] = []
+
+    async def _record(old: FrozenPort, new: FrozenPort) -> None:
+        await asyncio.sleep(0)
+        observed.append((old.port, new.port))
+
+    disconnect = handle.on_reload(lambda old, new: _record(old, new))
+    try:
+
+        async def scenario() -> FrozenPort:
+            source.replace({"port": 3})
+            return await handle.reload_async()
+
+        updated = asyncio.run(scenario())
+    finally:
+        disconnect()
+
+    assert updated.port == 3
+    assert observed == [(1, 3)]
+
+
+def test_reload_async_closes_collected_coroutines_when_later_sync_subscriber_raises(
+    recwarn: pytest.WarningsRecorder,
+) -> None:
+    source = MutableMemorySource({"port": 1})
+    handle = _frozen_handle(source)
+
+    async def _record(_old: FrozenPort, _new: FrozenPort) -> None:
+        await asyncio.sleep(0)
+
+    def _boom(_old: FrozenPort, _new: FrozenPort) -> None:
+        raise ValueError("subscriber failed")
+
+    disconnect_lambda = handle.on_reload(lambda old, new: _record(old, new))
+    disconnect_boom = handle.on_reload(_boom)
+    try:
+
+        async def scenario() -> None:
+            source.replace({"port": 2})
+            _ = await handle.reload_async()
+
+        with pytest.raises(ValueError, match="subscriber failed"):
+            asyncio.run(scenario())
+    finally:
+        disconnect_lambda()
+        disconnect_boom()
+
+    _ = gc.collect()
+    assert list(recwarn) == []

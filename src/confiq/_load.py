@@ -86,7 +86,7 @@ class ResolutionSpec(Generic[T]):
     def load(self) -> T:
         """Resolve this spec synchronously and return the validated config (ADR 0061).
 
-        Raises ConfiqError if any source is async-only; propagates MissingConfigError and
+        Raises AsyncRequiredError if any source is async-only; propagates MissingConfigError and
         ConfigValidationError on validation failure.
         """
         sync_sources: tuple[SyncCapableSource, ...] = require_sync_sources(
@@ -115,7 +115,7 @@ class ResolutionSpec(Generic[T]):
     def explain(self) -> Explanation[T]:
         """Resolve this spec synchronously and return a frozen Explanation[T] (ADR 0056, 0061).
 
-        Raises ConfiqError if any source is async-only; propagates MissingConfigError and
+        Raises AsyncRequiredError if any source is async-only; propagates MissingConfigError and
         ConfigValidationError on validation failure.
         """
         sync_sources: tuple[SyncCapableSource, ...] = require_sync_sources(
@@ -190,7 +190,7 @@ def load(
 
     *sources* merge from **lowest to highest precedence** (later entries win). Pass
     ``SchemalessConfig`` as *schema* for untyped resolution. Raises TypeError for a
-    non-type *schema* or invalid *sources*, *profile*, or *plugins*, and ConfiqError if
+    non-type *schema* or invalid *sources*, *profile*, or *plugins*, and AsyncRequiredError if
     any source is async-only; propagates MissingConfigError and ConfigValidationError on
     validation failure. For a prebuilt ResolutionSpec, call ``spec.load()``.
     """
@@ -232,7 +232,7 @@ def explain(
 
     *sources* merge from **lowest to highest precedence** (later entries win). Pass
     ``SchemalessConfig`` as *schema* for untyped resolution. Raises TypeError for a
-    non-type *schema* or invalid *sources*, *profile*, or *plugins*, and ConfiqError if
+    non-type *schema* or invalid *sources*, *profile*, or *plugins*, and AsyncRequiredError if
     any source is async-only; propagates MissingConfigError and ConfigValidationError on
     validation failure. For a prebuilt ResolutionSpec, call ``spec.explain()``.
     """

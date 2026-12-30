@@ -20,6 +20,7 @@ from confiq._resolve import require_source_sequence
 from confiq._resolve import require_sync_sources
 from confiq._resolve import resolve
 from confiq._resolve import resolve_async
+from confiq.exceptions import AsyncRequiredError
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
 from confiq.exceptions import SchemaError
@@ -163,7 +164,7 @@ def test_require_sync_sources_narrows_sync_and_binding_sources_in_order() -> Non
 
 
 def test_require_sync_sources_with_async_only_source_raises_naming_source_action_and_alternative() -> None:
-    with pytest.raises(ConfiqError) as exc_info:
+    with pytest.raises(AsyncRequiredError) as exc_info:
         _ = require_sync_sources(
             [AsyncMemorySource(name="vault")],
             alternative="spec.load_async()",

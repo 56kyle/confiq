@@ -16,6 +16,7 @@ from confiq._load import load
 from confiq._load import load_async
 from confiq._schemaless import SchemalessConfig
 from confiq.exceptions import AmbiguousBindingError
+from confiq.exceptions import AsyncRequiredError
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
 from confiq.exceptions import ErrorContext
@@ -45,6 +46,7 @@ from confiq.source._typer import TyperSource
 __all__: list[str] = [
     "AmbiguousBindingError",
     "ArgparseSource",
+    "AsyncRequiredError",
     "AsyncSource",
     "AwsSecretsManagerSource",
     "ClickSource",

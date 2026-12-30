@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
 __all__: list[str] = [
     "AmbiguousBindingError",
+    "AsyncRequiredError",
     "ConfigValidationError",
     "ConfiqError",
     "ErrorContext",
@@ -27,6 +28,10 @@ __all__: list[str] = [
 
 class ConfiqError(Exception):
     """Base exception for all runtime configuration errors raised by confiq (design.md §13)."""
+
+
+class AsyncRequiredError(ConfiqError):
+    """Raised when a synchronous entry point encounters an async source or subscriber (ADR 0066)."""
 
 
 class UnboundConfigError(AttributeError, ConfiqError):  # pyright: ignore[reportUnsafeMultipleInheritance]  # diamond over shared BaseException; ConfiqError defines no __init__/__new__

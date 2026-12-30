@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from typing import Any
 from typing import Generic
 from typing import TypeVar
+from typing import cast
 
 from confiq._imports import import_optional
 from confiq._load import require_resolution_spec
@@ -20,12 +21,14 @@ from confiq._schemaless import SchemalessConfig
 from confiq._types import T
 from confiq.adapter._kinds import is_base_model
 from confiq.adapter._path_table import iter_nested_schemas
+from confiq.exceptions import AsyncRequiredError
 from confiq.exceptions import SchemaError
 
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable
     from collections.abc import Callable
+    from collections.abc import Sequence
     from types import ModuleType
 
     from blinker import Signal
@@ -51,8 +54,8 @@ class ConfigHandle(Generic[T]):
         """Construct a handle from *spec* synchronously (ADR 0018, 0057).
 
         Raises ImportError without ``confiq[reload]``, TypeError for non-ResolutionSpec
-        inputs, SchemaError for unfrozen schemas, and ConfiqError for async-only sources
-        (use ConfigHandle.create_async()).
+        inputs, SchemaError for unfrozen schemas, and AsyncRequiredError for async-only
+        sources (use ConfigHandle.create_async()).
         """
         blinker: ModuleType = import_optional("blinker", extra="reload")
         require_resolution_spec(spec, caller="ConfigHandle()")
@@ -111,10 +114,9 @@ class ConfigHandle(Generic[T]):
     def reload(self) -> T:
         """Recompute, atomically swap, and notify sync subscribers inline (design.md §9.2-§9.3).
 
-        Raises RuntimeError (via ReentrancyGuard) if called from within a reload
-        subscriber, or if a live async subscriber is registered — an async
-        subscriber commits the handle to reload_async(). Raises ConfiqError
-        pointing to reload_async() if the spec contains an async-only source.
+        Raises RuntimeError (via ReentrancyGuard) if called concurrently or re-entrantly,
+        and AsyncRequiredError pointing to reload_async() if the spec contains an async-only
+        source or if a live async subscriber is registered (or returns an awaitable).
 
         A failed recompute propagates and leaves current unchanged because the
         swap runs only after a successful load.
@@ -126,24 +128,29 @@ class ConfigHandle(Generic[T]):
                 action="reloaded",
             )
             if self._live_async_receivers():
-                raise RuntimeError(_ASYNC_SUBSCRIBER_MESSAGE)
+                raise AsyncRequiredError(_ASYNC_SUBSCRIBER_MESSAGE)
             updated: T = self._spec.load()
             previous: T = self._swap(updated)
-            self._notify_sync(previous, updated)
+            self._notify_sync_strict(previous, updated)
             return updated
 
     async def reload_async(self) -> T:
         """Recompute asynchronously, swap atomically, and await async subscribers.
 
-        Sync subscribers still run inline (design.md §9.3).
+        Sync subscribers still run inline (design.md §9.3). If a sync-registered wrapper
+        (such as a lambda) returns an awaitable, it is awaited alongside async subscribers.
         """
         with self._guard:
             updated: T = await self._spec.load_async()
             previous: T = self._swap(updated)
-            self._notify_sync(previous, updated)
-            pending: list[Awaitable[object]] = [
-                receiver(previous, updated) for receiver in self._live_async_receivers()
-            ]
+            pending: list[Awaitable[object]] = []
+            try:
+                self._collect_sync_awaitables(previous, updated, pending)
+                for receiver in self._live_async_receivers():
+                    pending.append(receiver(previous, updated))  # pyright: ignore[reportAny]  # blinker receiver returns Any
+            except BaseException:
+                _close_coroutines(pending)
+                raise
             _ = await asyncio.gather(*pending)
             return updated
 
@@ -159,7 +166,9 @@ class ConfigHandle(Generic[T]):
         local closures stay active until the returned disconnect callable is invoked (ADR 0063).
         Pass ``weak=True`` for blinker weak-reference semantics (auto-unsubscribing when the
         subscriber object is garbage-collected, even while the disconnect callable is retained).
-        Coroutine subscribers route to the async signal and run only under ``reload_async()``.
+        Registrations deduplicate by subscriber identity (set semantics), so disconnecting a
+        duplicate registration removes the subscriber. Coroutine subscribers route to the async
+        signal and run only under ``reload_async()``.
         """
         signal: Signal = self._async_signal if _is_async_callable(subscriber) else self._sync_signal
         _ = signal.connect(subscriber, weak=weak)
@@ -173,26 +182,72 @@ class ConfigHandle(Generic[T]):
         self._current = updated
         return previous
 
-    def _notify_sync(self, previous: T, updated: T) -> None:
-        """Invoke every live sync subscriber inline with ``(previous, updated)`` (ADR 0035)."""
+    def _notify_sync_strict(self, previous: T, updated: T) -> None:
+        """Invoke sync subscribers inline, closing and rejecting any returned awaitable (ADR 0035, 0066)."""
         for receiver in self._sync_signal.receivers_for(self):
-            _ = receiver(previous, updated)  # pyright: ignore[reportAny]  # blinker receiver returns Any
+            result: object = receiver(previous, updated)  # pyright: ignore[reportAny]  # blinker receiver returns Any
+            if inspect.isawaitable(result):
+                if inspect.iscoroutine(result):
+                    result.close()
+                raise AsyncRequiredError(_ASYNC_SUBSCRIBER_MESSAGE)
+
+    def _collect_sync_awaitables(
+        self,
+        previous: T,
+        updated: T,
+        pending: list[Awaitable[object]],
+    ) -> None:
+        """Invoke sync subscribers inline, appending any returned awaitables to *pending*."""
+        for receiver in self._sync_signal.receivers_for(self):
+            result: object = receiver(previous, updated)  # pyright: ignore[reportAny]  # blinker receiver returns Any
+            if inspect.isawaitable(result):
+                pending.append(result)
 
     def _live_async_receivers(self) -> list[Callable[..., Any]]:
         """Return currently live async subscribers (blinker prunes dead weak references)."""
         return list(self._async_signal.receivers_for(self))
 
 
+def _close_coroutines(pending: Sequence[Awaitable[object]]) -> None:
+    """Close any unawaited coroutine objects in *pending* after a partial notification failure."""
+    for item in pending:
+        if inspect.iscoroutine(item):
+            item.close()
+
+
 def _is_async_callable(subscriber: object) -> bool:
     """Report whether invoking *subscriber* returns a coroutine (functions, methods, partials, async __call__)."""
-    target: object = subscriber
-    while isinstance(target, functools.partial):
-        target = target.func
-    if inspect.iscoroutinefunction(target):
-        return True
-    if isinstance(target, type) or not callable(target):
+    if not callable(subscriber):
         return False
-    return inspect.iscoroutinefunction(type(target).__call__)
+    target: object = subscriber
+    seen: set[int] = set()
+    retained: list[object] = []
+    while target is not None and id(target) not in seen:
+        seen.add(id(target))
+        retained.append(target)
+        if inspect.iscoroutinefunction(target):
+            return True
+        target = _unwrap_callable_step(target)
+    return False
+
+
+_PARTIAL_WRAPPER_TYPES: tuple[type[object], ...] = (functools.partial, functools.partialmethod)
+_METHOD_DESCRIPTOR_TYPES: tuple[type[object], ...] = (staticmethod, classmethod)
+
+
+def _unwrap_callable_step(target: object) -> object:
+    """Advance one wrapper hop (partial, partialmethod, staticmethod, classmethod, or static __call__)."""
+    if isinstance(target, _PARTIAL_WRAPPER_TYPES):
+        return getattr(target, "func", None)
+    if isinstance(target, _METHOD_DESCRIPTOR_TYPES):
+        return getattr(target, "__func__", None)
+    partial_owner: object = getattr(target, "_partialmethod", None)
+    if isinstance(partial_owner, _PARTIAL_WRAPPER_TYPES):
+        return getattr(partial_owner, "func", None)
+    if isinstance(target, type) or not callable(target):
+        return None
+    # inspect.getattr_static is typed as Any in typeshed; narrow immediately to object.
+    return cast("object", inspect.getattr_static(type(target), "__call__", None))
 
 
 def _make_weak_disconnect(

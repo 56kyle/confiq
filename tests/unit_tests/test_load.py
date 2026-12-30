@@ -24,7 +24,7 @@ from confiq import explain_async
 from confiq import load
 from confiq import load_async
 from confiq._load import _OVERRIDES_SOURCE_NAME
-from confiq.exceptions import ConfiqError
+from confiq.exceptions import AsyncRequiredError
 from tests.helpers import AsyncMemorySource
 from tests.helpers import SinglePort
 
@@ -384,7 +384,7 @@ def test_explain_async_convenience_form_routes_through_resolver() -> None:
 
 
 def test_load_with_async_only_source_refuses_pointing_to_load_async() -> None:
-    with pytest.raises(ConfiqError) as exc_info:
+    with pytest.raises(AsyncRequiredError) as exc_info:
         load(SinglePort, [AsyncMemorySource(name="vault")])  # pyright: ignore[reportArgumentType]  # async-only source deliberately violates SyncSource to exercise the guard
 
     message = str(exc_info.value)
@@ -396,7 +396,7 @@ def test_load_with_async_only_source_refuses_pointing_to_load_async() -> None:
 def test_resolution_spec_load_with_async_only_source_points_to_spec_load_async() -> None:
     spec = ResolutionSpec(SinglePort, [AsyncMemorySource(name="vault")])
 
-    with pytest.raises(ConfiqError) as exc_info:
+    with pytest.raises(AsyncRequiredError) as exc_info:
         _ = spec.load()
 
     message = str(exc_info.value)
@@ -407,7 +407,7 @@ def test_resolution_spec_load_with_async_only_source_points_to_spec_load_async()
 def test_resolution_spec_explain_with_async_only_source_points_to_spec_explain_async() -> None:
     spec = ResolutionSpec(SinglePort, [AsyncMemorySource(name="vault")])
 
-    with pytest.raises(ConfiqError) as exc_info:
+    with pytest.raises(AsyncRequiredError) as exc_info:
         _ = spec.explain()
 
     message = str(exc_info.value)
@@ -421,6 +421,7 @@ def test_public_namespace_exports_focus_root_and_route_extension_types_to_subpac
     import confiq.source
 
     assert {
+        "AsyncRequiredError",
         "OverrideScope",
         "SecretDirSource",
         "Source",

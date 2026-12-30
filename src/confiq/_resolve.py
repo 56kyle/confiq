@@ -26,6 +26,7 @@ from confiq._paths import read_mapping_path
 from confiq._paths import validate_str_keyed_mapping
 from confiq._schemaless import SchemalessConfig
 from confiq.adapter._path_table import secret_paths
+from confiq.exceptions import AsyncRequiredError
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
 from confiq.exceptions import ErrorContext
@@ -402,7 +403,7 @@ def require_sync_sources(
         if isinstance(source, (BindingSource, SyncSource)):
             sync_sources.append(source)
         elif isinstance(source, AsyncSource):
-            raise ConfiqError(
+            raise AsyncRequiredError(
                 f"{source.name}: source is async-only and cannot be {action} synchronously; "
                 + f"call {alternative} instead.",
             )

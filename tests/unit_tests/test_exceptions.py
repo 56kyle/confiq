@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from confiq.exceptions import AsyncRequiredError
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
 from confiq.exceptions import ErrorContext
@@ -128,3 +129,11 @@ def test_unbound_config_error_inherits_from_confiq_error_and_attribute_error() -
     assert isinstance(error, ConfiqError)
     assert isinstance(error, AttributeError)
     assert str(error) == "not bound"
+
+
+def test_async_required_error_inherits_from_confiq_error() -> None:
+    error = AsyncRequiredError("use load_async()")
+
+    assert isinstance(error, ConfiqError)
+    assert not isinstance(error, RuntimeError)
+    assert str(error) == "use load_async()"
