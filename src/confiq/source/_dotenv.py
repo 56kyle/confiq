@@ -11,8 +11,9 @@ from confiq._paths import is_object_mapping
 from confiq.exceptions import SourceError
 from confiq.exceptions import SourceNotFoundError
 from confiq.source._env_mapping import flat_to_nested
-from confiq.source._env_mapping import validate_aliases
-from confiq.source._env_mapping import validate_prefix_and_delimiter
+from confiq.source._env_mapping import parse_aliases
+from confiq.source._env_mapping import validate_delimiter
+from confiq.source._env_mapping import validate_str_prefix
 from confiq.source._env_mapping import warn_trailing_prefix_delimiter
 
 
@@ -53,19 +54,21 @@ class DotenvSource:
             delimiter: Non-empty nesting separator (defaults to ``"__"``). Raises ValueError
                 if empty.
             aliases: Optional mapping from dotted config leaf paths to ``.env`` variable
-                names, e.g. ``{"database.url": "DATABASE_URL"}``.
+                names, e.g. ``{"database.url": "DATABASE_URL"}``. Aliased variables are
+                excluded from the convention scan and win over prefix-matched variables
+                at the same path.
             required: If True, raise SourceNotFoundError when *path* is absent; defaults to
                 False (absent ``.env`` contributes ``{}``).
             profile: Optional profile tag restricting participation to that profile.
         """
         if not str(path).strip():
             raise ValueError("DotenvSource path must not be empty")
-        validate_prefix_and_delimiter(prefix, delimiter)
+        validate_str_prefix(prefix)
+        validate_delimiter(delimiter)
         self._path: Path = Path(path)
         self._prefix: str = prefix
         self._delimiter: str = delimiter
-        self._aliases: dict[str, str] = dict(aliases or {})
-        validate_aliases(self._aliases)
+        self._aliases: dict[str, str] = parse_aliases(aliases)
         warn_trailing_prefix_delimiter(prefix, delimiter)
         self._required: bool = required
         self.profile: str | None = profile

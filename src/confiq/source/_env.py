@@ -1,4 +1,4 @@
-"""Environment variable configuration source."""
+"""Environment variable configuration source (ADR 0048, 0064, 0065)."""
 
 from __future__ import annotations
 
@@ -7,8 +7,9 @@ from typing import TYPE_CHECKING
 from typing import Any
 
 from confiq.source._env_mapping import flat_to_nested
-from confiq.source._env_mapping import validate_aliases
-from confiq.source._env_mapping import validate_prefix_and_delimiter
+from confiq.source._env_mapping import parse_aliases
+from confiq.source._env_mapping import validate_delimiter
+from confiq.source._env_mapping import validate_optional_prefix
 from confiq.source._env_mapping import warn_trailing_prefix_delimiter
 
 
@@ -17,18 +18,29 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
-class EnvSource:
-    """Read environment variables matching ``<PREFIX><delimiter><SECTION><delimiter><FIELD>``.
+_EMPTY_PREFIX_MESSAGE: str = (
+    "EnvSource prefix must not be empty; pass a non-empty prefix (e.g. EnvSource('APP')) "
+    "or prefix=None with explicit aliases to avoid scanning ambient host environment variables."
+)
+_NO_SELECTOR_MESSAGE: str = (
+    "EnvSource requires a non-empty prefix or at least one alias; "
+    "pass a prefix (e.g. EnvSource('APP')) or aliases (e.g. EnvSource(aliases={'port': 'PORT'}))."
+)
 
-    With the default ``delimiter="__"`` and ``prefix="APP"``, ``APP__HOST`` maps to ``host``
-    and ``APP__DATABASE__HOST`` maps to ``database.host``. Use ``aliases`` to bind legacy
-    unprefixed environment variables (``{"database.url": "DATABASE_URL"}`` — dotted config
-    path to environment variable name).
+
+class EnvSource:
+    """Read environment variables from ``os.environ`` via a namespace prefix, explicit aliases, or both.
+
+    With ``prefix="APP"`` and the default ``delimiter="__"``, ``APP__HOST`` maps to ``host``
+    and ``APP__DATABASE__HOST`` maps to ``database.host``. Pass ``prefix=None`` (the default)
+    with explicit ``aliases`` (``{"database.url": "DATABASE_URL"}``) to read only named
+    unprefixed environment variables without scanning ambient host variables. Empty prefixes
+    (``prefix=""``) are rejected to prevent accidental ingestion of unrelated OS variables.
     """
 
     def __init__(
         self,
-        prefix: str,
+        prefix: str | None = None,
         delimiter: str = "__",
         *,
         aliases: Mapping[str, str] | None = None,
@@ -38,27 +50,35 @@ class EnvSource:
 
         Args:
             prefix: Namespace prefix matched before *delimiter* (e.g. ``"APP"`` matches
-                ``APP__FIELD``). Pass ``""`` to inspect all variables. Emits a UserWarning
-                if *prefix* ends with delimiter characters such as ``"APP_"``.
+                ``APP__FIELD``), or None to read only declared *aliases* without scanning
+                ambient ``os.environ``. Raises ValueError if ``""``, or if None without
+                *aliases*. Emits a UserWarning if *prefix* ends with delimiter characters
+                such as ``"APP_"``.
             delimiter: Non-empty separator between prefix and nested path segments
                 (defaults to ``"__"``). Raises ValueError if empty.
             aliases: Optional mapping from dotted config leaf paths to external env var
-                names, e.g. ``{"database.url": "DATABASE_URL"}``. Applied after prefixed
-                variables so aliases win at the same path.
+                names, e.g. ``{"database.url": "DATABASE_URL"}``. Aliased variables are
+                excluded from the convention scan and win over prefix-matched variables
+                at the same path.
             profile: Optional profile tag restricting participation to that profile.
         """
-        validate_prefix_and_delimiter(prefix, delimiter)
-        self._prefix: str = prefix
-        self._delimiter: str = delimiter
-        self._aliases: dict[str, str] = dict(aliases or {})
-        validate_aliases(self._aliases)
+        validate_optional_prefix(prefix)
+        validate_delimiter(delimiter)
+        if prefix == "":
+            raise ValueError(_EMPTY_PREFIX_MESSAGE)
+        copied_aliases: dict[str, str] = parse_aliases(aliases)
+        if prefix is None and not copied_aliases:
+            raise ValueError(_NO_SELECTOR_MESSAGE)
         warn_trailing_prefix_delimiter(prefix, delimiter)
+        self._prefix: str | None = prefix
+        self._delimiter: str = delimiter
+        self._aliases: dict[str, str] = copied_aliases
         self.profile: str | None = profile
 
     @property
     def name(self) -> str:
         """Return the source identifier."""
-        return f"env:{self._prefix}"
+        return "env:aliases" if self._prefix is None else f"env:{self._prefix}"
 
     @property
     def aliases(self) -> Mapping[str, str]:
@@ -71,11 +91,22 @@ class EnvSource:
         return tuple(self._aliases)
 
     def fetch(self) -> Mapping[str, Any]:
-        """Read os.environ, nest prefixed variables, and apply alias overrides (ADR 0048)."""
-        environment: dict[str, str] = dict(os.environ)
+        """Read matching variables from os.environ and translate them into nested paths (ADR 0048, 0065)."""
+        environment: dict[str, str] = self._read_environment()
         return flat_to_nested(
             environment,
             prefix=self._prefix,
             delimiter=self._delimiter,
             aliases=self._aliases,
         )
+
+    def _read_environment(self) -> dict[str, str]:
+        """Read only declared alias names when prefix is None, otherwise snapshot os.environ."""
+        if self._prefix is None:
+            selected: dict[str, str] = {}
+            for env_name in self._aliases.values():
+                value: str | None = os.environ.get(env_name)
+                if value is not None:
+                    selected[env_name] = value
+            return selected
+        return dict(os.environ)

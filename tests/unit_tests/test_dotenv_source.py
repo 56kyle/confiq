@@ -42,7 +42,6 @@ def test_dotenv_source_fetch_with_alias_reads_named_var_into_declared_path(tmp_p
 
     assert fetched == {
         "server": {"host": "localhost"},
-        "database_url": "pg://x",
         "database": {"url": "pg://x"},
     }
 
