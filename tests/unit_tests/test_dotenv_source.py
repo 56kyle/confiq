@@ -75,6 +75,8 @@ def test_dotenv_source_fetch_with_non_utf8_file_raises_source_error(tmp_path: Pa
 @pytest.mark.parametrize(
     ("kwargs", "exc_type", "pattern"),
     [
+        pytest.param({"path": None}, TypeError, "path must be str or Path", id="none-path"),
+        pytest.param({"path": 123}, TypeError, "path must be str or Path", id="int-path"),
         pytest.param({"path": ""}, ValueError, "path must not be empty", id="empty-path"),
         pytest.param({"aliases": {"db..host": "DB_HOST"}}, ValueError, "alias target path", id="malformed-alias"),
         pytest.param({"delimiter": ""}, ValueError, EMPTY_DELIMITER_MESSAGE, id="empty-delimiter"),
@@ -166,3 +168,82 @@ def test_dotenv_source_prefix_none_reads_only_explicit_aliases(tmp_path: Path) -
     fetched = DotenvSource(path, prefix=None, aliases={"database.url": "DATABASE_URL"}).fetch()
 
     assert fetched == {"database": {"url": "pg://prod"}}
+
+
+def test_dotenv_source_from_vars_derives_aliases_and_reads_only_declared_vars(tmp_path: Path) -> None:
+    pytest.importorskip("dotenv")
+    path = tmp_path / ".env"
+    _ = path.write_text(
+        "DATABASE_URL=pg://prod\nDATABASE__HOST=db.internal\nLEGACY_KEY=secret-key\nCOMPOSE_PROJECT_NAME=ignored\n",
+    )
+
+    source = DotenvSource.from_vars(
+        "DATABASE_URL",
+        "DATABASE__HOST",
+        path=path,
+        aliases={"api_key": "LEGACY_KEY"},
+        profile="prod",
+    )
+
+    assert source.name == f"dotenv:{path}"
+    assert source.profile == "prod"
+    assert dict(source.aliases) == {
+        "database_url": "DATABASE_URL",
+        "database.host": "DATABASE__HOST",
+        "api_key": "LEGACY_KEY",
+    }
+    assert source.fetch() == {
+        "database_url": "pg://prod",
+        "database": {"host": "db.internal"},
+        "api_key": "secret-key",
+    }
+
+
+def test_dotenv_source_from_vars_defaults_path_and_honors_required(tmp_path: Path) -> None:
+    assert DotenvSource.from_vars("PORT").name == "dotenv:.env"
+
+    missing = tmp_path / "missing.env"
+    assert DotenvSource.from_vars("PORT", path=missing).fetch() == {}
+    with pytest.raises(SourceNotFoundError):
+        _ = DotenvSource.from_vars("PORT", path=missing, required=True).fetch()
+
+
+def test_dotenv_source_from_vars_allows_explicit_alias_to_override_derived_path(tmp_path: Path) -> None:
+    pytest.importorskip("dotenv")
+    path = tmp_path / ".env"
+    _ = path.write_text("PORT=5432\nCUSTOM_PORT=6432\n")
+
+    assert DotenvSource.from_vars("PORT", path=path, aliases={"port": "CUSTOM_PORT"}).fetch() == {"port": "6432"}
+
+
+def test_dotenv_source_from_vars_supports_custom_delimiter(tmp_path: Path) -> None:
+    pytest.importorskip("dotenv")
+    path = tmp_path / ".env"
+    _ = path.write_text("DB_HOST=db.internal\nDB.PORT=7432\n")
+
+    assert DotenvSource.from_vars("DB_HOST", path=path, delimiter="_").fetch() == {"db": {"host": "db.internal"}}
+    assert DotenvSource.from_vars("DB.PORT", path=path, delimiter=".").fetch() == {"db": {"port": "7432"}}
+
+
+@pytest.mark.parametrize(
+    ("names", "kwargs", "exc_type", "pattern"),
+    [
+        pytest.param((), {}, ValueError, re.escape(_NO_SELECTOR_MESSAGE), id="empty-names"),
+        pytest.param(("PORT",), {"path": None}, TypeError, "path must be str or Path", id="none-path"),
+        pytest.param(("PORT",), {"path": 123}, TypeError, "path must be str or Path", id="int-path"),
+        pytest.param(("PORT",), {"path": ""}, ValueError, "path must not be empty", id="empty-path"),
+        pytest.param((123,), {}, TypeError, "variable name must be str", id="non-str-name"),
+        pytest.param(("DB____HOST",), {}, ValueError, "empty segments", id="empty-segment"),
+        pytest.param(("PORT", "port"), {}, ValueError, "duplicate config path 'port'", id="duplicate-path"),
+        pytest.param(("PORT",), {"delimiter": ""}, ValueError, EMPTY_DELIMITER_MESSAGE, id="empty-delimiter"),
+        pytest.param(("APP.PORT",), {}, ValueError, r"contains '\.' outside delimiter", id="literal-dot"),
+    ],
+)
+def test_dotenv_source_from_vars_rejects_invalid_inputs(
+    names: tuple[object, ...],
+    kwargs: dict[str, object],
+    exc_type: type[Exception],
+    pattern: str,
+) -> None:
+    with pytest.raises(exc_type, match=pattern):
+        _ = DotenvSource.from_vars(*names, **kwargs)  # pyright: ignore[reportArgumentType]  # exercising runtime guards

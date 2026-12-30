@@ -13,6 +13,7 @@ from confiq._paths import is_object_mapping
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from collections.abc import Sequence
 
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
@@ -49,6 +50,28 @@ def parse_aliases(aliases: object) -> dict[str, str]:
             )
         validated[target_path] = external_name
     return validated
+
+
+def derive_var_aliases(names: Sequence[object], *, delimiter: str) -> dict[str, str]:
+    """Derive ``{dotted_config_path: external_var_name}`` aliases from explicit variable *names* (ADR 0066, 0067)."""
+    validate_delimiter(delimiter)
+    derived: dict[str, str] = {}
+    for var_name in names:
+        if not isinstance(var_name, str):
+            raise TypeError(f"variable name must be str, got {type(var_name).__name__}")
+        segments: list[str] = [segment.lower() for segment in var_name.split(delimiter)]
+        if not var_name or "" in segments:
+            raise ValueError(f"variable name must not be empty or contain empty segments, got {var_name!r}")
+        if any("." in segment for segment in segments):
+            raise ValueError(
+                f"variable name {var_name!r} contains '.' outside delimiter {delimiter!r}; "
+                + f"pass explicit aliases={{'dotted.path': {var_name!r}}} instead.",
+            )
+        target_path: str = ".".join(segments)
+        if target_path in derived:
+            raise ValueError(f"duplicate config path {target_path!r} derived from variable {var_name!r}")
+        derived[target_path] = var_name
+    return derived
 
 
 def warn_trailing_prefix_delimiter(prefix: str | None, delimiter: str, *, stacklevel: int = 3) -> None:

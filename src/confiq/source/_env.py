@@ -6,6 +6,7 @@ import os
 from typing import TYPE_CHECKING
 from typing import Any
 
+from confiq.source._env_mapping import derive_var_aliases
 from confiq.source._env_mapping import flat_to_nested
 from confiq.source._env_mapping import parse_aliases
 from confiq.source._env_mapping import validate_delimiter
@@ -91,8 +92,7 @@ class EnvSource:
         to ``database.host``). Optional *aliases* override derived entries at the same path
         or add non-matching mappings. Never scans ambient ``os.environ``.
         """
-        validate_delimiter(delimiter)
-        derived: dict[str, str] = _derive_var_aliases(names, delimiter=delimiter)
+        derived: dict[str, str] = derive_var_aliases(names, delimiter=delimiter)
         explicit: dict[str, str] = parse_aliases(aliases)
         combined: dict[str, str] = {**derived, **explicit}
         return cls(prefix=None, delimiter=delimiter, aliases=combined, profile=profile)
@@ -132,24 +132,3 @@ class EnvSource:
                     selected[env_name] = value
             return selected
         return dict(os.environ)
-
-
-def _derive_var_aliases(names: Sequence[object], *, delimiter: str) -> dict[str, str]:
-    """Derive ``{dotted_config_path: env_var_name}`` aliases from explicit variable *names*."""
-    derived: dict[str, str] = {}
-    for var_name in names:
-        if not isinstance(var_name, str):
-            raise TypeError(f"variable name must be str, got {type(var_name).__name__}")
-        segments: list[str] = [segment.lower() for segment in var_name.split(delimiter)]
-        if not var_name or "" in segments:
-            raise ValueError(f"variable name must not be empty or contain empty segments, got {var_name!r}")
-        if any("." in segment for segment in segments):
-            raise ValueError(
-                f"variable name {var_name!r} contains '.' outside delimiter {delimiter!r}; "
-                + f"pass explicit aliases={{'dotted.path': {var_name!r}}} instead.",
-            )
-        target_path: str = ".".join(segments)
-        if target_path in derived:
-            raise ValueError(f"duplicate config path {target_path!r} derived from variable {var_name!r}")
-        derived[target_path] = var_name
-    return derived

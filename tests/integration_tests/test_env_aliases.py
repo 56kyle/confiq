@@ -109,6 +109,35 @@ def test_load_with_env_source_from_vars_rejects_unknown_schema_target() -> None:
     assert exc_info.value.target == "portt"
 
 
+def test_load_with_dotenv_source_from_vars_works_under_extra_forbid(tmp_path: Path) -> None:
+    pytest.importorskip("dotenv")
+    dotenv_path = tmp_path / ".env"
+    _ = dotenv_path.write_text(
+        "DATABASE__URL=postgres://dotenv-from-vars\nPORT=5432\nCOMPOSE_PROJECT_NAME=ignored\n",
+        encoding="utf-8",
+    )
+
+    report = explain(
+        AliasSchema,
+        [DotenvSource.from_vars("DATABASE__URL", "PORT", path=dotenv_path)],
+    )
+
+    assert report.value.database.url == "postgres://dotenv-from-vars"
+    assert report.value.port == 5432
+    assert report["database.url"].source == f"dotenv:{dotenv_path}"
+
+
+def test_load_with_dotenv_source_from_vars_rejects_unknown_schema_target(tmp_path: Path) -> None:
+    pytest.importorskip("dotenv")
+    dotenv_path = tmp_path / ".env"
+    _ = dotenv_path.write_text("DATABASE__URL=postgres://dotenv-from-vars\nPORTT=5432\n", encoding="utf-8")
+
+    with pytest.raises(UnknownBindTargetError) as exc_info:
+        _ = load(AliasSchema, [DotenvSource.from_vars("DATABASE__URL", "PORTT", path=dotenv_path)])
+
+    assert exc_info.value.target == "portt"
+
+
 def test_load_with_unknown_alias_target_raises_unknown_bind_target(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgres://x")
 

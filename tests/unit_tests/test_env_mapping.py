@@ -7,6 +7,7 @@ import logging
 import pytest
 
 from confiq.source._env_mapping import EMPTY_DELIMITER_MESSAGE
+from confiq.source._env_mapping import derive_var_aliases
 from confiq.source._env_mapping import flat_to_nested
 from confiq.source._env_mapping import parse_aliases
 from confiq.source._env_mapping import validate_delimiter
@@ -218,3 +219,33 @@ def test_warn_trailing_prefix_delimiter_stays_silent_for_clean_inputs(
     warn_trailing_prefix_delimiter(prefix, delimiter, stacklevel=2)
 
     assert list(recwarn) == []
+
+
+def test_derive_var_aliases_splits_delimiter_and_lowercases_names() -> None:
+    assert derive_var_aliases(["DATABASE_URL", "DATABASE__HOST"], delimiter="__") == {
+        "database_url": "DATABASE_URL",
+        "database.host": "DATABASE__HOST",
+    }
+    assert derive_var_aliases(["DB.PORT"], delimiter=".") == {"db.port": "DB.PORT"}
+
+
+@pytest.mark.parametrize(
+    ("names", "delimiter", "exc_type", "pattern"),
+    [
+        pytest.param([], "", ValueError, EMPTY_DELIMITER_MESSAGE, id="empty-delimiter"),
+        pytest.param([], None, TypeError, "delimiter must be str", id="none-delimiter"),
+        pytest.param([123], "__", TypeError, "variable name must be str", id="non-str"),
+        pytest.param([""], "__", ValueError, "empty segments", id="empty"),
+        pytest.param(["DB____HOST"], "__", ValueError, "empty segments", id="empty-segment"),
+        pytest.param(["APP.PORT"], "__", ValueError, r"contains '\.' outside delimiter", id="literal-dot"),
+        pytest.param(["PORT", "port"], "__", ValueError, "duplicate config path 'port'", id="duplicate-path"),
+    ],
+)
+def test_derive_var_aliases_rejects_invalid_names(
+    names: list[object],
+    delimiter: object,
+    exc_type: type[Exception],
+    pattern: str,
+) -> None:
+    with pytest.raises(exc_type, match=pattern):
+        _ = derive_var_aliases(names, delimiter=delimiter)  # pyright: ignore[reportArgumentType]  # exercising runtime guards

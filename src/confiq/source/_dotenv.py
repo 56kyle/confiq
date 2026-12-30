@@ -10,6 +10,7 @@ from confiq._imports import import_optional
 from confiq._paths import is_object_mapping
 from confiq.exceptions import SourceError
 from confiq.exceptions import SourceNotFoundError
+from confiq.source._env_mapping import derive_var_aliases
 from confiq.source._env_mapping import flat_to_nested
 from confiq.source._env_mapping import parse_aliases
 from confiq.source._env_mapping import validate_delimiter
@@ -34,8 +35,8 @@ class DotenvSource:
     By default, ``prefix=""`` and ``delimiter="__"`` map unprefixed entries such as
     ``DATABASE__HOST=localhost`` to ``database.host``. Pass ``prefix="APP"`` to read a
     prefixed ``.env`` file (``APP__DATABASE__HOST=localhost``), or pass ``prefix=None``
-    with explicit ``aliases`` (``{"database.url": "DATABASE_URL"}``) to read only declared
-    keys from a shared ``.env`` file.
+    with explicit ``aliases`` (or call ``DotenvSource.from_vars("DATABASE_URL", "PORT", ...)``)
+    to read only declared keys from a shared ``.env`` file.
     """
 
     def __init__(
@@ -68,20 +69,51 @@ class DotenvSource:
                 False (absent ``.env`` contributes ``{}``).
             profile: Optional profile tag restricting participation to that profile.
         """
-        if not str(path).strip():
-            raise ValueError("DotenvSource path must not be empty")
+        validated_path: Path = _validate_dotenv_path(path)
         validate_optional_prefix(prefix)
         validate_delimiter(delimiter)
         copied_aliases: dict[str, str] = parse_aliases(aliases)
         if prefix is None and not copied_aliases:
             raise ValueError(_NO_SELECTOR_MESSAGE)
         warn_trailing_prefix_delimiter(prefix, delimiter)
-        self._path: Path = Path(path)
+        self._path: Path = validated_path
         self._prefix: str | None = prefix
         self._delimiter: str = delimiter
         self._aliases: dict[str, str] = copied_aliases
         self._required: bool = required
         self.profile: str | None = profile
+
+    @classmethod
+    def from_vars(
+        cls,
+        *names: str,
+        path: str | Path = ".env",
+        delimiter: str = "__",
+        aliases: Mapping[str, str] | None = None,
+        required: bool = False,
+        profile: str | None = None,
+    ) -> DotenvSource:
+        """Create an aliases-only DotenvSource from explicit variable *names* (ADR 0067).
+
+        Each name splits on *delimiter* and lowercases into a dotted config path (for
+        example, ``"DATABASE_URL"`` maps to ``database_url`` and ``"DATABASE__HOST"`` maps
+        to ``database.host``). *path* is keyword-only (defaulting to ``".env"``) so
+        positional variable names are never mistaken for a file path. Optional *aliases*
+        override derived entries at the same path or add non-matching mappings; *required*
+        and *profile* forward directly to ``DotenvSource(...)``. Unlisted entries in the
+        ``.env`` file are ignored.
+        """
+        derived: dict[str, str] = derive_var_aliases(names, delimiter=delimiter)
+        explicit: dict[str, str] = parse_aliases(aliases)
+        combined: dict[str, str] = {**derived, **explicit}
+        return cls(
+            path,
+            prefix=None,
+            delimiter=delimiter,
+            aliases=combined,
+            required=required,
+            profile=profile,
+        )
 
     @property
     def name(self) -> str:
@@ -139,3 +171,12 @@ class DotenvSource:
                 )
             validated[key] = value
         return validated
+
+
+def _validate_dotenv_path(path: object) -> Path:
+    """Verify *path* is a non-empty str or Path and return it as a Path."""
+    if not isinstance(path, (str, Path)):
+        raise TypeError(f"DotenvSource path must be str or Path, got {type(path).__name__}")
+    if not str(path).strip():
+        raise ValueError("DotenvSource path must not be empty")
+    return Path(path)
