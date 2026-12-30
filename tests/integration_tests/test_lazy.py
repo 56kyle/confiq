@@ -33,11 +33,11 @@ from confiq import MemorySource
 from confiq import OverrideScope
 from confiq import ResolutionSpec
 from confiq import SchemalessConfig
+from confiq import UnboundConfigError
 from confiq import load
 from confiq._lazy import _NOT_BOUND_MESSAGE
 from confiq._lazy import _REENTRANT_OVERRIDE_MESSAGE
 from confiq._lazy import _UNSUPPORTED_SCHEMA_MESSAGE
-from confiq._lazy import _UnboundConfigError
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
 from confiq.exceptions import SchemaError
@@ -207,9 +207,12 @@ def test_deref_before_bind_raises_the_not_bound_error() -> None:
     lazy = _make_lazy()
     config = lazy.value
 
-    with pytest.raises(_UnboundConfigError, match=re.escape(_NOT_BOUND_MESSAGE)) as exc_info:
+    assert hasattr(config, "name") is False
+    assert getattr(config, "name", "fallback") == "fallback"
+    with pytest.raises(UnboundConfigError, match=re.escape(_NOT_BOUND_MESSAGE)) as exc_info:
         _ = config.name
 
+    assert isinstance(exc_info.value, ConfiqError)
     assert isinstance(exc_info.value, AttributeError)
 
 
@@ -395,7 +398,7 @@ def test_deref_while_unbound_even_under_override_raises_not_bound_error() -> Non
     lazy = _make_lazy()
     config = lazy.value
 
-    with lazy.override({"name": "overridden"}), pytest.raises(_UnboundConfigError, match=re.escape(_NOT_BOUND_MESSAGE)):
+    with lazy.override({"name": "overridden"}), pytest.raises(UnboundConfigError, match=re.escape(_NOT_BOUND_MESSAGE)):
         _ = config.name
 
 

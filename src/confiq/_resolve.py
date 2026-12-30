@@ -58,7 +58,7 @@ if TYPE_CHECKING:
     from confiq._types import Provenance
     from confiq._types import T
     from confiq.adapter._schema_adapter import SchemaAdapter
-    from confiq.source._source import SyncCapable
+    from confiq.source._source import SyncCapableSource
 
 
 _SourceT = TypeVar("_SourceT", bound=Source)
@@ -84,7 +84,7 @@ class _ParserFailure:
 
 def resolve(
     schema: type[T],
-    sources: Sequence[SyncCapable],
+    sources: Sequence[SyncCapableSource],
     *,
     profile: str | None = None,
     plugins: Plugins = (),
@@ -108,7 +108,7 @@ async def resolve_async(
 
 def resolve_with_explanation(
     schema: type[T],
-    sources: Sequence[SyncCapable],
+    sources: Sequence[SyncCapableSource],
     *,
     profile: str | None = None,
     plugins: Plugins = (),
@@ -131,11 +131,11 @@ async def resolve_with_explanation_async(
 
 
 def _fetch_sync(
-    sources: Sequence[SyncCapable],
+    sources: Sequence[SyncCapableSource],
     profile: str | None,
 ) -> list[ContributedEntry]:
     """Filter sync-capable *sources* by *profile* and fetch every remaining source synchronously."""
-    filtered: list[SyncCapable] = _filter_by_profile(sources, profile)
+    filtered: list[SyncCapableSource] = _filter_by_profile(sources, profile)
     return [_fetch_one_sync(source) for source in filtered]
 
 
@@ -148,7 +148,7 @@ async def _fetch_async(sources: Sequence[Source], profile: str | None) -> list[C
     return results
 
 
-def _fetch_one_sync(source: SyncCapable) -> ContributedEntry:
+def _fetch_one_sync(source: SyncCapableSource) -> ContributedEntry:
     """Fetch one sync-capable source, deferring BindingSources to the bind step (ADR 0049)."""
     if isinstance(source, BindingSource):
         return ContributedEntry(source, None)
@@ -390,10 +390,10 @@ def require_sync_sources(
     *,
     alternative: str,
     action: str = "resolved",
-) -> tuple[SyncCapable, ...]:
-    """Narrow *sources* to SyncCapable, rejecting non-Source, async-only, or unfetchable entries upfront (design.md §13)."""
+) -> tuple[SyncCapableSource, ...]:
+    """Narrow *sources* to SyncCapableSource, rejecting non-Source, async-only, or unfetchable entries upfront (design.md §13)."""
     validated: tuple[Source, ...] = require_source_sequence(sources)
-    sync_sources: list[SyncCapable] = []
+    sync_sources: list[SyncCapableSource] = []
     for source in validated:
         if isinstance(source, (BindingSource, SyncSource)):
             sync_sources.append(source)

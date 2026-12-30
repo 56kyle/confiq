@@ -420,7 +420,15 @@ def test_public_namespace_exports_focus_root_and_route_extension_types_to_subpac
     import confiq.plugins
     import confiq.source
 
-    assert {"OverrideScope", "Source", "SyncSource", "AsyncSource"}.issubset(set(confiq.__all__))
+    assert {
+        "OverrideScope",
+        "SecretDirSource",
+        "Source",
+        "SyncCapableSource",
+        "SyncSource",
+        "AsyncSource",
+        "UnboundConfigError",
+    }.issubset(set(confiq.__all__))
     assert {
         "context",
         "hookimpl",
@@ -440,4 +448,4 @@ def test_public_namespace_exports_focus_root_and_route_extension_types_to_subpac
         "SchemaAdapter",
         "hookimpl",
     } == set(confiq.plugins.__all__)
-    assert {"AliasedSource", "CommandContext"}.issubset(set(confiq.source.__all__))
+    assert {"AliasedSource", "CommandContext", "SecretDirSource", "SyncCapableSource"}.issubset(set(confiq.source.__all__))

@@ -79,5 +79,5 @@ class AliasedSource(Source, Protocol):
         ...
 
 
-# Sources admitted by sync entry points: fetch() or binding sources, excluding async-only sources (ADR 0049).
-SyncCapable: TypeAlias = SyncSource | BindingSource
+# Sources admitted by sync entry points: fetch() or binding sources, excluding async-only sources (ADR 0049, 0065).
+SyncCapableSource: TypeAlias = SyncSource | BindingSource

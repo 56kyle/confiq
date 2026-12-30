@@ -42,6 +42,7 @@ from confiq.adapter._path_table import secret_paths
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ErrorContext
 from confiq.exceptions import SchemaError
+from confiq.exceptions import UnboundConfigError
 from confiq.exceptions import join_error_location
 
 
@@ -56,7 +57,7 @@ if TYPE_CHECKING:
     import pluggy
 
     from confiq.adapter._schema_adapter import SchemaAdapter
-    from confiq.source._source import SyncCapable
+    from confiq.source._source import SyncCapableSource
 
 
 _SchemaT = TypeVar("_SchemaT")
@@ -135,14 +136,6 @@ class OverrideScope(AbstractContextManager[None], AbstractAsyncContextManager[No
         traceback: TracebackType | None,
     ) -> None:
         self.__exit__(exc_type, exc_value, traceback)
-
-
-class _UnboundConfigError(AttributeError):
-    """Raised on dereference of an unbound LazyConfig proxy (design.md §8.4).
-
-    Subclasses AttributeError so that hasattr()/getattr()-with-default probes on an
-    unbound proxy degrade normally, while a direct value read still raises loudly.
-    """
 
 
 @dataclass(frozen=True)
@@ -224,7 +217,7 @@ class LazyConfig(Generic[T]):
     def __init__(
         self,
         schema: type[T],
-        sources: Sequence[SyncCapable],
+        sources: Sequence[SyncCapableSource],
         *,
         profile: str | None = None,
         plugins: Plugins = (),
@@ -269,7 +262,7 @@ class LazyConfig(Generic[T]):
         """
         return cast("T", self._proxy)
 
-    def bind(self, *extra_sources: SyncCapable) -> None:
+    def bind(self, *extra_sources: SyncCapableSource) -> None:
         """Resolve and bind the base config from the configured spec plus any *extra_sources* (ADR 0059).
 
         Any *extra_sources* (such as ``TyperSource()`` or ``ClickSource()``) are appended at
@@ -350,7 +343,7 @@ class LazyConfig(Generic[T]):
         """Return the active base or override-overlaid snapshot, or refuse if unbound."""
         state: _BoundState[T] | None = self._state
         if state is None:
-            raise _UnboundConfigError(_NOT_BOUND_MESSAGE)
+            raise UnboundConfigError(_NOT_BOUND_MESSAGE)
         active_frame: _OverrideFrame | None = self._override_var.get()
         return state.base if active_frame is None else state.snapshot_for(active_frame)
 

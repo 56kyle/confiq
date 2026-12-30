@@ -9,6 +9,7 @@ from confiq.exceptions import ConfiqError
 from confiq.exceptions import ErrorContext
 from confiq.exceptions import MissingConfigError
 from confiq.exceptions import SourceError
+from confiq.exceptions import UnboundConfigError
 
 
 def test_source_error_exposes_source_name() -> None:
@@ -115,3 +116,11 @@ def test_aggregate_error_renders_contexts_without_empty_from_clause(
     error = ConfigValidationError([context])
 
     assert str(error) == expected
+
+
+def test_unbound_config_error_inherits_from_confiq_error_and_attribute_error() -> None:
+    error = UnboundConfigError("not bound")
+
+    assert isinstance(error, ConfiqError)
+    assert isinstance(error, AttributeError)
+    assert str(error) == "not bound"

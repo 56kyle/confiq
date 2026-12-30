@@ -20,12 +20,22 @@ __all__: list[str] = [
     "SchemaError",
     "SourceError",
     "SourceNotFoundError",
+    "UnboundConfigError",
     "UnknownBindTargetError",
 ]
 
 
 class ConfiqError(Exception):
     """Base exception for all runtime configuration errors raised by confiq (design.md §13)."""
+
+
+class UnboundConfigError(AttributeError, ConfiqError):  # pyright: ignore[reportUnsafeMultipleInheritance]  # diamond over shared BaseException; ConfiqError defines no __init__/__new__
+    """Raised on dereference of an unbound LazyConfig proxy (design.md §8.4, ADR 0065).
+
+    Inherits from both AttributeError (preserving ``hasattr()`` and ``getattr(..., default)``
+    safety on an unbound module-level proxy) and ConfiqError (keeping all runtime errors
+    under confiq's exception hierarchy).
+    """
 
 
 class SourceError(ConfiqError):
