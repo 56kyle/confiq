@@ -29,8 +29,8 @@ Built-in sources:
 - `MemorySource(data, *, name="memory", profile=None)` — immutable in-memory mapping for defaults, overrides, and tests.
 - `MutableMemorySource(data=None, *, name="memory", profile=None)` — thread-safe mutable in-memory mapping (`replace()`, deep-merging `update()`, `clear()`) for dynamic overrides and `ConfigHandle` reload tests.
 - `FileSource(path, loader=None, *, required=True, profile=None, storage_options=None)` — reads local files via `pathlib` (JSON built in; TOML built in via `tomllib` on Python 3.11+ or `confiq[toml]` on 3.10; YAML via `confiq[yaml]`) or remote URIs via `fsspec` (`[remote]`, `[s3]`, `[gcs]`, `[adl]`).
-- `EnvSource(prefix=None, delimiter="__", *, aliases=None, profile=None)` — reads `os.environ` variables starting with `<prefix><delimiter>` (for example, `EnvSource("MYAPP")` maps `MYAPP__DATABASE__HOST` to `database.host`), or pass `prefix=None` with `aliases` to read only named unprefixed variables without scanning ambient host variables. Empty `prefix=""` is rejected. Passing a trailing delimiter character such as `EnvSource("MYAPP_")` emits a `UserWarning`.
-- `DotenvSource(path=".env", *, prefix="", delimiter="__", aliases=None, required=False, profile=None)` — reads `.env` files (`confiq[dotenv]`) with optional `prefix`, custom `delimiter`, and `aliases` matching `EnvSource`.
+- `EnvSource(prefix=None, delimiter="__", *, aliases=None, profile=None)` — reads `os.environ` variables starting with `<prefix><delimiter>` (for example, `EnvSource("MYAPP")` maps `MYAPP__DATABASE__HOST` to `database.host`), or pass `prefix=None` with `aliases` (or call `EnvSource.from_vars("DATABASE_URL", "PORT", ...)`) to read only named unprefixed variables without scanning ambient host variables. Empty `prefix=""` is rejected. Passing a trailing delimiter character such as `EnvSource("MYAPP_")` emits a `UserWarning`.
+- `DotenvSource(path=".env", *, prefix="", delimiter="__", aliases=None, required=False, profile=None)` — reads `.env` files (`confiq[dotenv]`) with optional `prefix` (`""` for all keys, a namespace prefix such as `"APP"`, or `None` with `aliases` for shared `.env` files), custom `delimiter`, and `aliases` matching `EnvSource`.
 - `SecretDirSource(path="/run/secrets", *, prefix="", delimiter="__", aliases=None, required=False, strip_newlines=True, encoding="utf-8", profile=None)` — reads Docker/Kubernetes file-mounted secrets using stdlib `pathlib` (lowercases convention filenames, follows file symlinks, skips dot-prefixed metadata such as Kubernetes `..data`, strips trailing `\r\n` by default, and supports `prefix`, `delimiter`, and `aliases`).
 - `AwsSecretsManagerSource(secret_id, ...)` — reads a structured secret from AWS Secrets Manager (`confiq[aws]`).
 - `ArgparseSource`, `ClickSource` (`confiq[click]`), and `TyperSource` (`confiq[typer]`) — capture only CLI arguments the user explicitly set.
@@ -52,9 +52,10 @@ sources = [
     EnvSource("MYAPP", aliases={"database.url": "DATABASE_URL", "port": "PORT"}),
 ]
 
-# Unprefixed 12-factor apps: omit prefix (defaults to None) to read only declared vars
-# without scanning ambient host os.environ (safe with ConfigDict(extra="forbid")):
-env_only = EnvSource(aliases={"database.url": "DATABASE_URL", "port": "PORT"})
+# Unprefixed 12-factor apps: use EnvSource.from_vars(...) or EnvSource(aliases=...)
+# to read only declared vars without scanning ambient host os.environ (safe with extra="forbid"):
+env_only = EnvSource.from_vars("DATABASE_URL", "PORT", "DATABASE__HOST")
+shared_dotenv = DotenvSource(".env", prefix=None, aliases={"database.url": "DATABASE_URL"})
 ```
 
 Alias targets are validated against the schema path table so typos fail loudly during resolution. Aliased external names are excluded from the convention scan (so they do not emit duplicate extra keys), and if both an alias and a prefixed variable target the same path, the explicit alias wins.
@@ -236,16 +237,16 @@ settings = await load_async(Settings, sources=[source])
 
 ## Async Loading and Live Reload
 
-- Use `await load_async(...)` / `await spec.load_async()` or `await explain_async(...)` / `await spec.explain_async()` whenever the source list includes an `AsyncSource`. Sync entry points reject async-only sources with `ConfiqError` pointing to their async counterparts.
+- Use `await load_async(...)` / `await spec.load_async()` or `await explain_async(...)` / `await spec.explain_async()` whenever the source list includes an `AsyncSource`. Sync entry points reject async-only sources with `AsyncRequiredError` (a `ConfiqError` subclass) pointing to their async counterparts.
 - Use `ConfigHandle(spec)` (or `await ConfigHandle.create_async(spec)`) from `confiq[reload]` for runtime reload. `ConfigHandle` requires a recursively frozen schema (`ConfigDict(frozen=True)` or `@dataclass(frozen=True)` on the root and all nested schema structs).
 - Read the active immutable snapshot via `handle.current`. Failed reloads roll back atomically (leaving `handle.current` unchanged and firing zero subscribers). Overlapping or re-entrant `reload()` / `reload_async()` calls raise `RuntimeError`, so serialize concurrent reload triggers externally if multiple triggers can fire at once.
-- Register reload callbacks with `disconnect = handle.on_reload(subscriber)`, where `subscriber(old, new)` receives the previous and new snapshots. `on_reload()` accepts both sync callables (run inline) and async callables (`async def` functions, bound methods, `functools.partial` wrappers, or callable instances defining `async def __call__`, awaited concurrently under `reload_async()`; registering an async subscriber causes sync `reload()` to raise `RuntimeError` pointing to `reload_async()`). Callbacks are held strongly by default so lambdas and local closures stay active until `disconnect()` runs; pass `weak=True` for opt-in weak-reference auto-unsubscription.
+- Register reload callbacks with `disconnect = handle.on_reload(subscriber)`, where `subscriber(old, new)` receives the previous and new snapshots. `on_reload()` accepts both sync callables (run inline) and async callables (`async def` functions, bound methods, `functools.partial` / `partialmethod` wrappers, callable instances defining `async def __call__`, or sync wrappers returning an awaitable — awaited concurrently under `reload_async()`; registering or invoking an async subscriber under sync `reload()` raises `AsyncRequiredError` pointing to `reload_async()`). Callbacks are held strongly by default so lambdas and local closures stay active until `disconnect()` runs; pass `weak=True` for opt-in weak-reference auto-unsubscription. Registrations deduplicate by subscriber identity (set semantics).
 
 ## Ambient Access (`LazyConfig`)
 
 Applications that want a module-level `config` name while still binding CLI arguments in an entry point can use `LazyConfig`. `sources` defaults to `()` for apps that bind exclusively through `bind_spec()` or `bound_to()`. `LazyConfig` does not auto-load on first attribute access; dereferencing `config` while unbound raises `UnboundConfigError` (which inherits from both `AttributeError` and `ConfiqError`, so `hasattr()` / `getattr(..., default)` probes stay safe). Bind it with `bind(*extra_sources)`, `bind_spec(spec)`, `bind_value(value)`, or the scoped context manager `bound_to(value_or_spec)`. Check binding status via `config_handle.bound` and clear bound state with `config_handle.reset()`.
 
-Use `config_handle.override(data)` for scoped test overrides. It supports both `with` and `async with`, accepts top-level dotted keys, runs `ConfigField` parsers on overridden string leaves, validates on first attribute read inside the block (memoized per override frame), stacks nested override blocks, and stays isolated to that handle and thread/task:
+Use `config_handle.override(data)` for scoped test overrides. It supports both `with` and `async with`, accepts top-level dotted keys, runs `ConfigField` parsers on overridden string leaves, validates eagerly on entry when the handle is already bound (or lazily on first read if entered while unbound, memoized per override frame), stacks nested override blocks, and stays isolated to that handle and thread/task. Because mappings deep-merge (so `override({"labels": {}})` preserves existing keys), use `bound_to(...)` when a test needs to replace a dict field wholesale:
 
 ```python
 from confiq import ClickSource, EnvSource, FileSource, LazyConfig
@@ -275,6 +276,7 @@ All runtime configuration errors inherit from `ConfiqError` (exported from `conf
 - `SchemaError` — invalid or unclaimed schema, unfrozen `ConfigHandle` schema, or CLI/alias binding errors (`AmbiguousBindingError`, `UnknownBindTargetError`, `IntermediateBindTargetError`).
 - `MissingConfigError` — every validation failure was a missing required field (sibling to `ConfigValidationError`, not a subclass).
 - `ConfigValidationError` — type, coercion, extra-field, or cross-field validation failed. Carries `.original` when conservatively safe without risking secret exposure (set to `None` when a failing path touches or shares a container with a schema `Secret*` field, while `str(exc)` and `exc.contexts` still carry safe error messages).
+- `AsyncRequiredError` — a sync entry point (`load()`, `explain()`, `ConfigHandle`, `reload()`, `LazyConfig.bind()`) encountered an async-only source or an async reload subscriber.
 - `UnboundConfigError` — an unbound `LazyConfig` proxy was dereferenced (inherits from both `AttributeError` and `ConfiqError`).
 
 Both `MissingConfigError` and `ConfigValidationError` carry `contexts: tuple[ErrorContext, ...]` (`field_path`, `sources`, `message`) and forward `.field_path` and `.sources` to the first context.

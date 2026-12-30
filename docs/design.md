@@ -314,8 +314,8 @@ class Loader(Protocol):
 
 | Source                                                                | Purpose                                      | Dependency / extra                                                                                                                        |
 | --------------------------------------------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `EnvSource(prefix=None, delimiter="__", *, aliases=...)`              | environment variables (prefixed and/or explicit aliases; ADR 0065) | core (stdlib)                                                                                                                             |
-| `DotenvSource(path=".env", *, prefix="", delimiter="__", aliases=..., required=False)` | `.env` files                                 | `[dotenv]` (python-dotenv)                                                                                                                |
+| `EnvSource(prefix=None, delimiter="__", *, aliases=...)` / `EnvSource.from_vars(*names)` | environment variables (prefixed and/or explicit aliases; ADR 0065, 0066) | core (stdlib)                                                                                                                             |
+| `DotenvSource(path=".env", *, prefix="", delimiter="__", aliases=..., required=False)` | `.env` files (`prefix=None` + `aliases` supported; ADR 0066) | `[dotenv]` (python-dotenv)                                                                                                                |
 | `SecretDirSource(path="/run/secrets", *, prefix="", delimiter="__", aliases=..., required=False)` | Docker/Kubernetes file-mounted secrets (ADR 0065) | core (stdlib)                                                                                                                             |
 | `FileSource(path, loader=..., *, required=True, storage_options=...)` | local + remote files                         | core for local I/O; `[remote]` (fsspec) for remote URIs — per-backend extras `[s3]`, `[gcs]`, `[adl]` pull the matching fsspec filesystem |
 | `MemorySource(mapping)`                                               | immutable in-process data; testing & overrides | core                                                                                                                                      |
@@ -342,13 +342,13 @@ Loaders: JSON (core), YAML (`[yaml]`), TOML (stdlib `tomllib` on 3.11+, `[toml]`
 
 `EnvSource`, `DotenvSource`, and `SecretDirSource` share the same flat key-value shape (differing
 only in input — `os.environ`, a parsed `.env` file, or a directory of secret files) and one
-flat→nested translation (`prefix`, `delimiter="__"`, and `aliases`, ADR 0048, 0065). To prevent
-accidental ingestion of ambient host environment variables, `EnvSource` forbids `prefix=""` and
-defaults `prefix=None` for explicit aliases-only selection (`EnvSource(aliases=...)`, `name == "env:aliases"`);
-`EnvSource` stays strictly bound to `os.environ` without an in-memory override parameter.
-`DotenvSource` and `SecretDirSource` default `prefix=""` because their file or directory is
-application-owned (`SecretDirSource` also accepts `prefix=None` with `aliases` for shared secret
-mounts). Because these sources append `delimiter` after a non-empty `prefix` automatically
+flat→nested translation (`prefix`, `delimiter="__"`, and `aliases`, ADR 0048, 0065). To prevent accidental ingestion of ambient host environment variables, `EnvSource` forbids
+`prefix=""` and defaults `prefix=None` for explicit aliases-only selection (`EnvSource(aliases=...)`
+or `EnvSource.from_vars("DATABASE_URL", "PORT")`, `name == "env:aliases"`); `EnvSource` stays
+strictly bound to `os.environ` without an in-memory override parameter. `DotenvSource` and
+`SecretDirSource` default `prefix=""` because their file or directory is application-owned, and
+both also accept `prefix=None` with `aliases` for shared `.env` files or secret mounts (ADR 0065,
+0066). Because these sources append `delimiter` after a non-empty `prefix` automatically
 (`EnvSource("APP")` matches `APP__DATABASE__HOST`), passing a non-empty `prefix` that ends with
 delimiter characters (such as `EnvSource("APP_")`) emits a `UserWarning` pointing to the intended
 prefix (ADR 0064). `aliases` maps a dotted config path to the external name that fills it —
@@ -651,11 +651,12 @@ non-blocking startup inside an event loop, ADR 0057), so it shares the resolutio
 - **No `loop` parameter and no per-handle plugin registry.** Plugins come from the spec
   (§7.1) and persist across reloads because the spec persists. `reload()`/`reload_async()`
   return the freshly-computed snapshot (ADR 0051). Async subscribers are driven by
-  `reload_async()`; a live async subscriber makes sync `reload()` refuse with a `RuntimeError`
+  `reload_async()`; a live async subscriber makes sync `reload()` refuse with `AsyncRequiredError`
   pointing to `reload_async()` (registering one commits the handle to the async path) rather than
   silently skipping it — the dispatch conditions only on facts knowable at each call site
-  (ADR 0051). Likewise, calling sync `reload()` on a handle created via `create_async()` whose
-  spec includes an `AsyncSource` refuses and points to `reload_async()` (ADR 0057). There is no
+  (ADR 0051, amended by ADR 0066). Likewise, calling sync `reload()` on a handle created via
+  `create_async()` whose spec includes an `AsyncSource` refuses with `AsyncRequiredError` and
+  points to `reload_async()` (ADR 0057, 0066). There is no
   scheduling of async subscribers from sync `reload()` (§9.3).
 
 ### 8.3 Ambient access (user-owned)
@@ -756,9 +757,10 @@ on every call; you grab it once, import it everywhere, and binding/override chan
 handle's active `override()` `ContextVar` (§11, ADR 0063); if an override is in scope it overlays
 it, otherwise it returns the base value set by `bind(...)`. The overlay is a **snapshot
 overlay**: the override mapping (accepting nested dicts or top-level dotted shorthand, ADR 0064) is
-deep-merged (§6.3 semantics) over the base value's mapping form, coerced through any `ConfigField`
-parsers on overridden string leaves, and validated through the spec's
-adapter into a fresh `T`, cached per override frame — so nested access (`config.database.host`)
+deep-merged (§6.3 semantics; use `bound_to()` to replace a mapping wholesale) over the base value's
+mapping form, coerced through any `ConfigField` parsers on overridden string leaves, and validated
+through the spec's adapter into a fresh `T`, validated eagerly on `__enter__` when bound (deferred
+when entered unbound) and cached per override frame (ADR 0066) — so nested access (`config.database.host`)
 sees overrides, nested `override()` blocks stack cleanly, every read stays typed as the schema,
 and an override that violates the schema fails validation loudly instead of leaking an unvalidated
 value. First-hop attribute substitution is explicitly rejected (it cannot see past the first
@@ -835,10 +837,10 @@ Subscribers may be sync or async, but each kind is tied to the matching reload e
 there is no cross-scheduling and no stored event-loop reference. `reload()` performs the swap,
 releases the lock, then runs sync subscribers **inline in the caller's thread**; reload is not
 a hot path, so no daemon thread is needed. `reload_async()` performs the swap and then awaits
-async subscribers (gathered) on the running loop, running any sync subscribers inline. An
-async subscriber registered on a handle that is only ever driven by sync `reload()` is a usage
-error and is reported as one, rather than supported via a background loop. No subscriber may
-call `reload()` synchronously (the `ReentrancyGuard` fast-fails).
+async subscribers (gathered) on the running loop, running any sync subscribers inline. An async subscriber registered on a handle that is only ever driven by sync `reload()` raises
+`AsyncRequiredError(ConfiqError)` rather than silently skipping or spinning a background loop
+(ADR 0066). No subscriber may call `reload()` synchronously (the `ReentrancyGuard` fast-fails with
+`RuntimeError`). Duplicate registrations deduplicate by subscriber identity (blinker set semantics).
 
 ### 9.4 Async entry points
 
@@ -846,8 +848,7 @@ Async is a clean second entry point, not a colored twin of every method. `SyncSo
 `AsyncSource` share the read-only base `Source`; `load`/`explain`/`ConfigHandle(spec)`/`reload`
 accept `Sequence[SyncCapableSource]` (`SyncSource | BindingSource` — the synchronously-drivable
 sources); `load_async`/`explain_async`/`ConfigHandle.create_async(spec)`/`reload_async` accept
-`Sequence[Source]` (the shared base, covering both sync and async sources). Sync entry points
-reject async sources rather than bridging them.
+`Sequence[Source]` (the shared base, covering both sync and async sources). Sync entry points reject async sources with `AsyncRequiredError(ConfiqError)` rather than bridging them (ADR 0066).
 
 Implementation requirement: the resolver pipeline (§6.2) is **color-agnostic except at
 the fetch step** — profile filtering, adapter resolution, bind, merge, provenance, coercion,
@@ -1064,6 +1065,7 @@ ConfiqError                     # base
 │   └── IntermediateBindTargetError   # a ConfigBind / alias target is a node, not a leaf (ADR 0049)
 ├── MissingConfigError          # a required field is absent from all sources
 ├── ConfigValidationError       # validation/coercion failed
+├── AsyncRequiredError          # sync entry point met an async source or async subscriber (ADR 0066)
 └── UnboundConfigError          # dereferenced an unbound LazyConfig proxy (also subclasses AttributeError; ADR 0065)
 ```
 
