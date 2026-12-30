@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 from dataclasses import dataclass
 from dataclasses import field
+from typing import Mapping
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Generic
@@ -25,6 +26,7 @@ from confiq.adapter._path_table import leaf_paths
 
 
 if TYPE_CHECKING:
+    from _typeshed import DataclassInstance
     from collections.abc import Iterable
     from collections.abc import Sequence
 
@@ -271,26 +273,44 @@ def _read_resolved_path(root: object, segments: Sequence[str]) -> LookupHit | No
 def _read_segment(current: object, segment: str) -> LookupHit | None:
     """Read a single path *segment* from a mapping, BaseModel, dataclass, or object attribute."""
     if is_object_mapping(current):
-        if segment not in current:
-            return None
-        return LookupHit(value=current[segment])
+        return __read_object_mapping_segment(current=current, segment=segment)
+
     if isinstance(current, BaseModel):
-        if segment in type(current).model_fields:
-            field_value: object = cast("object", getattr(current, segment, _MISSING))
-            return None if field_value is _MISSING else LookupHit(value=field_value)
-        extras: dict[str, Any] | None = current.model_extra
-        if extras is not None and segment in extras:
-            return LookupHit(value=cast("object", extras[segment]))
-        return None
+        return __read_pydantic_segment(current=current, segment=segment)
+
     if dataclasses.is_dataclass(current) and not isinstance(current, type):
-        field_names: set[str] = {dataclass_field.name for dataclass_field in dataclasses.fields(current)}
-        if segment in field_names:
-            dc_value: object = cast("object", getattr(current, segment, _MISSING))
-            return None if dc_value is _MISSING else LookupHit(value=dc_value)
-        return None
+        return __read_dataclass_segment(current=current, segment=segment)
+
     instance_attributes: object = getattr(current, "__dict__", None)
     if is_object_dict(instance_attributes) and segment in instance_attributes:
         return LookupHit(value=instance_attributes[segment])
+    return None
+
+
+def __read_object_mapping_segment(current: Mapping[Any, Any], segment: str) -> LookupHit | None:
+    """Read a single path *segment* from a Mapping."""
+    if segment not in current:
+        return None
+    return LookupHit(value=current[segment])
+
+
+def __read_pydantic_segment(current: BaseModel, segment: str) -> LookupHit | None:
+    """Read a single path *segment* from a pydantic BaseModel."""
+    if segment in type(current).model_fields:
+        field_value: object = cast("object", getattr(current, segment, _MISSING))
+        return None if field_value is _MISSING else LookupHit(value=field_value)
+    extras: dict[str, Any] | None = current.model_extra
+    if extras is not None and segment in extras:
+        return LookupHit(value=cast("object", extras[segment]))
+    return None
+
+
+def __read_dataclass_segment(current: DataclassInstance, segment: str) -> LookupHit | None:
+    """Read a single path *segment* from a dataclass instance."""
+    field_names: set[str] = {dataclass_field.name for dataclass_field in dataclasses.fields(current)}
+    if segment in field_names:
+        dc_value: object = cast("object", getattr(current, segment, _MISSING))
+        return None if dc_value is _MISSING else LookupHit(value=dc_value)
     return None
 
 
