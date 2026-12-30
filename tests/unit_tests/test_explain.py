@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from dataclasses import field
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -232,3 +233,64 @@ def test_build_explanation_collapses_secret_mapping_with_dotted_child_key() -> N
     assert explanation.entries == (
         FieldOrigin(path="creds", value=SECRET_MASK, source="vault", shadowed=(), is_secret=True),
     )
+
+
+def test_explanation_getitem_returns_entry_by_exact_path_including_dotted_keys() -> None:
+    host_origin = FieldOrigin(path="db.host", value="prod", source="env:APP")
+    label_origin = FieldOrigin(path="labels.app.kubernetes.io/env", value="staging", source="file:base.toml")
+    explanation = Explanation(value=_Settings(), entries=(host_origin, label_origin))
+
+    assert explanation["db.host"] == host_origin
+    assert explanation["labels.app.kubernetes.io/env"] == label_origin
+    with pytest.raises(KeyError, match=r"db\.missing"):
+        _ = explanation["db.missing"]
+
+
+def test_explanation_contains_checks_exact_paths_and_handles_non_str_safely() -> None:
+    host_origin = FieldOrigin(path="db.host", value="prod", source="env:APP")
+    label_origin = FieldOrigin(path="labels.app.kubernetes.io/env", value="staging", source="file:base.toml")
+    explanation = Explanation(value=_Settings(), entries=(host_origin, label_origin))
+
+    assert "db.host" in explanation
+    assert "labels.app.kubernetes.io/env" in explanation
+    assert "db.missing" not in explanation
+    assert 123 not in explanation
+    assert [] not in explanation
+
+
+def test_explanation_get_returns_entry_or_default() -> None:
+    host_origin = FieldOrigin(path="db.host", value="prod", source="env:APP")
+    explanation = Explanation(value=_Settings(), entries=(host_origin,))
+    sentinel = object()
+
+    assert explanation.get("db.host") == host_origin
+    assert explanation.get("db.missing") is None
+    assert explanation.get("db.missing", sentinel) is sentinel
+
+
+def test_explanation_replace_rebuilds_keyed_index() -> None:
+    first = FieldOrigin(path="db.host", value="prod", source="env:APP")
+    second = FieldOrigin(path="db.port", value=6432, source="env:APP")
+    original = Explanation(value=_Settings(), entries=(first,))
+
+    updated = replace(original, entries=(second,))
+
+    assert "db.host" not in updated
+    assert updated["db.port"] == second
+
+
+def test_explanation_preserves_equality_and_hashability_with_keyed_index() -> None:
+    entry = FieldOrigin(path="db.host", value="prod", source="env:APP")
+    first = Explanation(value=_Settings(), entries=(entry,))
+    second = Explanation(value=_Settings(), entries=(entry,))
+
+    assert first == second
+    assert hash(first) == hash(second)
+
+
+def test_explanation_rejects_duplicate_entry_paths() -> None:
+    first = FieldOrigin(path="db.host", value="a", source="low")
+    second = FieldOrigin(path="db.host", value="b", source="high")
+
+    with pytest.raises(ValueError, match=r"duplicate explanation entry path: 'db\.host'"):
+        _ = Explanation(value=_Settings(), entries=(first, second))

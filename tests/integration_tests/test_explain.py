@@ -356,6 +356,7 @@ def test_explain_preserves_dotted_keys_in_schemaless_mapping() -> None:
     high = MemorySource({"labels": {"app.kubernetes.io/env": "prod"}}, name="file:prod.toml")
 
     schemaless = explain(SchemalessConfig, [low, high])
-    schemaless_by_path = {entry.path: entry for entry in schemaless.entries}
-    assert schemaless_by_path["labels.app.kubernetes.io/env"].value == "prod"
-    assert schemaless_by_path["labels.app.kubernetes.io/part-of"].value == "core"
+    assert schemaless["labels.app.kubernetes.io/env"].value == "prod"
+    assert schemaless["labels.app.kubernetes.io/part-of"].value == "core"
+    assert "labels.app.kubernetes.io/env" in schemaless
+    assert schemaless.get("labels.missing") is None

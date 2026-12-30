@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import dataclasses
 from dataclasses import dataclass
+from dataclasses import field
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Generic
 from typing import TypeVar
 from typing import cast
+from typing import overload
 
 from pydantic import BaseModel
 from typing_extensions import override
@@ -31,6 +33,7 @@ if TYPE_CHECKING:
 
 
 _T_co = TypeVar("_T_co", covariant=True)
+_DefaultT = TypeVar("_DefaultT")
 
 SECRET_MASK: str = "**********"  # noqa: S105  # redaction placeholder, not a credential
 _DEFAULT_SOURCE_LABEL: str = "<default>"
@@ -62,7 +65,12 @@ class FieldOrigin:
 
 @dataclass(frozen=True)
 class Explanation(Generic[_T_co]):
-    """Validated configuration paired with its per-leaf provenance explanation (ADR 0056).
+    """Validated configuration paired with its per-leaf provenance explanation (ADR 0056, 0065).
+
+    Supports keyed lookup by exact ``FieldOrigin.path`` (``report["database.host"]``,
+    ``report.get("database.host")``, ``"database.host" in report``), including paths
+    containing literal dots inside mapping fields (for example,
+    ``report["labels.app.kubernetes.io/env"]``).
 
     Attributes:
         value: Validated configuration object of type ``T``.
@@ -71,6 +79,34 @@ class Explanation(Generic[_T_co]):
 
     value: _T_co
     entries: tuple[FieldOrigin, ...]
+    _index: dict[str, FieldOrigin] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        """Index entries by exact path string, rejecting duplicate paths."""
+        index: dict[str, FieldOrigin] = {}
+        for entry in self.entries:
+            if entry.path in index:
+                raise ValueError(f"duplicate explanation entry path: {entry.path!r}")
+            index[entry.path] = entry
+        object.__setattr__(self, "_index", index)
+
+    def __getitem__(self, path: str) -> FieldOrigin:
+        """Return the FieldOrigin for *path*, raising KeyError if absent."""
+        return self._index[path]
+
+    def __contains__(self, path: object) -> bool:
+        """Report whether *path* is present among explained entries."""
+        return isinstance(path, str) and path in self._index
+
+    @overload
+    def get(self, path: str, default: None = None) -> FieldOrigin | None: ...
+
+    @overload
+    def get(self, path: str, default: _DefaultT) -> FieldOrigin | _DefaultT: ...
+
+    def get(self, path: str, default: _DefaultT | None = None) -> FieldOrigin | _DefaultT | None:
+        """Return the FieldOrigin for *path*, or *default* if absent."""
+        return self._index.get(path, default)
 
     @override
     def __str__(self) -> str:
