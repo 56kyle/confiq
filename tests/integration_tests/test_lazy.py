@@ -42,6 +42,7 @@ from confiq._lazy import _NOT_BOUND_MESSAGE
 from confiq._lazy import _REENTRANT_OVERRIDE_MESSAGE
 from confiq._lazy import _UNSUPPORTED_SCHEMA_MESSAGE
 from confiq._resolve import _REDACTED_ERROR_MESSAGE
+from confiq.exceptions import AsyncRequiredError
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
 from confiq.exceptions import SchemaError
@@ -176,10 +177,10 @@ def test_bind_and_bind_spec_reject_async_only_spec_pointing_to_bind_value() -> N
     async_spec = ResolutionSpec(AppConfig, [AsyncMemorySource(_BASE_DATA, name="vault")])
     lazy: LazyConfig[AppConfig] = LazyConfig.from_spec(async_spec)
 
-    with pytest.raises(ConfiqError, match=r"vault.*bound synchronously.*bind_value\(await spec\.load_async\(\)\)"):
+    with pytest.raises(AsyncRequiredError, match=r"vault.*bound synchronously.*bind_value\(await spec\.load_async\(\)\)"):
         lazy.bind()
 
-    with pytest.raises(ConfiqError, match=r"vault.*bound synchronously.*bind_value\(await spec\.load_async\(\)\)"):
+    with pytest.raises(AsyncRequiredError, match=r"vault.*bound synchronously.*bind_value\(await spec\.load_async\(\)\)"):
         lazy.bind_spec(async_spec)
 
     lazy.bind_value(asyncio.run(async_spec.load_async()))
@@ -251,22 +252,67 @@ def test_override_is_validated_once_per_install(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(lazy._state.adapter, "validate", _counting)
 
     with lazy.override({"database": {"host": "overridden-host"}}):
+        assert len(calls) == 1
         _ = config.database.host
         _ = config.name
 
     assert len(calls) == 1
 
 
-def test_invalid_override_raises_validation_error_naming_the_override() -> None:
+def test_invalid_override_raises_validation_error_eagerly_on_enter_without_leaking_scope() -> None:
     lazy = _bound_lazy()
-    config = lazy.value
+    scope = lazy.override({"database": {"port": "not-a-port"}})
 
-    with lazy.override({"database": {"port": "not-a-port"}}), pytest.raises(ConfigValidationError) as exc_info:
-        _ = config.database.port
+    with pytest.raises(ConfigValidationError) as exc_info, scope:
+        raise AssertionError("override block body must not execute when eager validation fails")
 
     error = exc_info.value
     assert error.sources == ("override",)
     assert error.field_path == "database.port"
+    assert lazy.value.database.port == 5432
+    assert lazy.value.database.host == "base-host"
+
+
+def test_override_entered_while_unbound_defers_validation_until_bound_dereference() -> None:
+    lazy = _make_lazy()
+    base = AppConfig(database=DbConfig(host="base-host", port=5432), name="base")
+    with lazy.override({"database.host": "pre-bound-host"}), lazy.bound_to(base):
+        assert lazy.value.database.host == "pre-bound-host"
+
+    with lazy.override({"database.port": "not-a-port"}), lazy.bound_to(base):
+        pass
+
+    with (
+        lazy.override({"database.port": "not-a-port"}),
+        lazy.bound_to(base),
+        pytest.raises(ConfigValidationError) as exc_info,
+    ):
+        _ = lazy.value.database.port
+
+    assert exc_info.value.field_path == "database.port"
+
+
+def test_failed_nested_override_preserves_outer_override_scope() -> None:
+    lazy = _bound_lazy()
+    with lazy.override({"database.host": "outer-host"}):
+        with pytest.raises(ConfigValidationError), lazy.override({"database.port": "not-a-port"}):
+            raise AssertionError("inner body must not execute on invalid override")
+        assert lazy.value.database.host == "outer-host"
+        assert lazy.value.database.port == 5432
+
+    assert lazy.value.database.host == "base-host"
+
+
+def test_invalid_async_override_raises_eagerly_on_aenter_without_leaking_scope() -> None:
+    lazy = _bound_lazy()
+
+    async def scenario() -> None:
+        with pytest.raises(ConfigValidationError):
+            async with lazy.override({"database.port": "not-a-port"}):
+                raise AssertionError("async body must not execute on invalid override")
+        assert lazy.value.database.port == 5432
+
+    asyncio.run(scenario())
 
 
 def test_isinstance_forwards_to_the_bound_type_but_identity_does_not() -> None:
@@ -467,8 +513,8 @@ def test_invalid_override_on_secret_field_withholds_raw_original_error() -> None
     lazy.bind()
     bad_input = "not-an-int-value"
 
-    with lazy.override({"pin": bad_input}), pytest.raises(ConfigValidationError) as exc_info:
-        _ = lazy.value.pin
+    with pytest.raises(ConfigValidationError) as exc_info, lazy.override({"pin": bad_input}):
+        raise AssertionError("body must not execute on invalid secret override")
 
     error = exc_info.value
     assert error.field_path == "pin"
@@ -483,8 +529,8 @@ def test_bind_value_secret_schema_redacts_invalid_override_error() -> None:
     lazy.bind_value(_SecretAppConfig(pin=Secret(1234)))
     bad_input = "secret-bad-pin"
 
-    with lazy.override({"pin": bad_input}), pytest.raises(ConfigValidationError) as exc_info:
-        _ = lazy.value.pin
+    with pytest.raises(ConfigValidationError) as exc_info, lazy.override({"pin": bad_input}):
+        raise AssertionError("body must not execute on invalid secret override")
 
     assert exc_info.value.original is None
     assert exc_info.value.__cause__ is None
@@ -800,8 +846,8 @@ def test_override_sibling_validation_error_on_secret_schema_keeps_safe_message()
     lazy = LazyConfig(_SecretAppConfig, [MemorySource({"pin": 1234, "api_key": "top-secret"})])
     lazy.bind()
 
-    with lazy.override({"debug": "not-a-bool"}), pytest.raises(ConfigValidationError) as exc_info:
-        _ = lazy.value.debug
+    with pytest.raises(ConfigValidationError) as exc_info, lazy.override({"debug": "not-a-bool"}):
+        raise AssertionError("body must not execute on invalid override")
 
     error = exc_info.value
     assert error.field_path == "debug"
@@ -913,8 +959,8 @@ def test_override_non_secret_parser_failure_reports_override_source_and_original
     lazy = LazyConfig(_ParsedWorkerConfig, [MemorySource({})])
     lazy.bind()
 
-    with lazy.override({"worker.retries": "-5"}), pytest.raises(ConfigValidationError) as exc_info:
-        _ = lazy.value.worker.retries
+    with pytest.raises(ConfigValidationError) as exc_info, lazy.override({"worker.retries": "-5"}):
+        raise AssertionError("body must not execute on invalid parser override")
 
     error = exc_info.value
     assert error.field_path == "worker.retries"
@@ -927,8 +973,8 @@ def test_override_secret_parser_failure_reports_override_source_and_redacts_secr
     lazy = LazyConfig(_ParsedWorkerConfig, [MemorySource({"pin": "1234"})])
     lazy.bind()
 
-    with lazy.override({"pin": "bad-secret-999"}), pytest.raises(ConfigValidationError) as exc_info:
-        _ = lazy.value.pin
+    with pytest.raises(ConfigValidationError) as exc_info, lazy.override({"pin": "bad-secret-999"}):
+        raise AssertionError("body must not execute on invalid secret parser override")
 
     error = exc_info.value
     assert error.field_path == "pin"

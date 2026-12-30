@@ -86,15 +86,17 @@ class _OverrideFrame:
 
 
 class OverrideScope(AbstractContextManager[None], AbstractAsyncContextManager[None]):
-    """Sync and async context manager applying a stacked override frame to one LazyConfig (ADR 0063)."""
+    """Sync and async context manager applying a stacked override frame to one LazyConfig (ADR 0063, 0066)."""
 
     def __init__(
         self,
         override_var: ContextVar[_OverrideFrame | None],
         incoming: Mapping[str, Any],
+        validate_if_bound: Callable[[_OverrideFrame], None],
     ) -> None:
         self._override_var: ContextVar[_OverrideFrame | None] = override_var
         self._incoming: dict[str, Any] = deepcopy(expand_dotted_overrides(incoming))
+        self._validate_if_bound: Callable[[_OverrideFrame], None] = validate_if_bound
         self._token: Token[_OverrideFrame | None] | None = None
 
     @override
@@ -114,6 +116,7 @@ class OverrideScope(AbstractContextManager[None], AbstractAsyncContextManager[No
                 ],
             ).merged
         frame: _OverrideFrame = _OverrideFrame(data=merged_data)
+        self._validate_if_bound(frame)
         self._token = self._override_var.set(frame)
 
     @override
@@ -289,7 +292,7 @@ class LazyConfig(Generic[T]):
 
         Refuses non-ResolutionSpec inputs with TypeError, specs whose schema is
         unsupported or does not match the handle's configured schema with SchemaError,
-        and async-only sources with ConfiqError pointing to bind_value(). All resolution
+        and async-only sources with AsyncRequiredError pointing to bind_value(). All resolution
         runs before state assignment, so a failed bind leaves prior state intact.
         """
         require_resolution_spec(spec, caller="LazyConfig.bind_spec()")
@@ -316,19 +319,29 @@ class LazyConfig(Generic[T]):
         self._state = _build_bound_state(value, schema, self._spec.plugins)
 
     def override(self, data: Mapping[str, Any]) -> OverrideScope:
-        """Return a sync/async context manager overlaying *data* on reads through this handle (ADR 0063).
+        """Return a sync/async context manager overlaying *data* on reads through this handle (ADR 0063, 0066).
 
         Accepts nested dicts (``{"db": {"host": "x"}}``) or top-level dotted keys
         (``{"db.host": "x"}``), leaving keys inside nested mappings untouched so literal dots
         in mapping fields (such as labels) are preserved (ADR 0064). Raises ValueError eagerly
         on non-string keys, malformed dotted segments, or conflicting entries.
 
-        Nested ``override()`` blocks merge on top of enclosing overrides for this handle and
-        restore prior state on exit. Each returned ``OverrideScope`` is non-re-entrant (raises
-        RuntimeError if entered while already active), isolated per thread and asyncio task,
-        and never affects ``load()`` or other ``LazyConfig`` handles.
+        When the handle is already bound, ``__enter__`` / ``__aenter__`` validates and
+        memoizes the overlaid snapshot immediately so invalid overrides fail on entry without
+        leaving the scope installed; when entered while unbound, validation defers until
+        dereference after binding. Nested ``override()`` blocks merge on top of enclosing
+        overrides for this handle and restore prior state on exit. Each returned
+        ``OverrideScope`` is non-re-entrant (raises RuntimeError if entered while already
+        active), isolated per thread and asyncio task, and never affects ``load()`` or other
+        ``LazyConfig`` handles.
         """
-        return OverrideScope(self._override_var, data)
+        return OverrideScope(self._override_var, data, self._validate_override_if_bound)
+
+    def _validate_override_if_bound(self, frame: _OverrideFrame) -> None:
+        """Validate and memoize *frame* eagerly when bound, leaving unbound handles deferred."""
+        state: _BoundState[T] | None = self._state
+        if state is not None:
+            _ = state.snapshot_for(frame)
 
     @contextmanager
     def bound_to(self, target: T | ResolutionSpec[T]) -> Generator[None, None, None]:
