@@ -32,11 +32,12 @@ class FetchedEntry:
 
 @dataclass(frozen=True)
 class ResolvedSnapshot:
-    """Merged mapping paired with per-leaf winning provenance and shadowed override trails (ADR 0037, 0056)."""
+    """Merged mapping paired with per-leaf provenance, shadowed trails, and exact key segments (ADR 0037, 0056)."""
 
     merged: Mapping[str, Any]
     provenance: Provenance
     shadowed: Mapping[str, tuple[str, ...]] = field(default_factory=dict[str, tuple[str, ...]])
+    segments: Mapping[str, tuple[str, ...]] = field(default_factory=dict[str, tuple[str, ...]])
 
 
 def merge_sources(fetched: Sequence[FetchedEntry]) -> ResolvedSnapshot:
@@ -52,16 +53,17 @@ def merge_sources(fetched: Sequence[FetchedEntry]) -> ResolvedSnapshot:
 
 
 class _MergeState:
-    """Mutable accumulator keeping merged values, provenance, and shadowed trails in lockstep."""
+    """Mutable accumulator keeping merged values, provenance, shadowed trails, and key segments in lockstep."""
 
     def __init__(self) -> None:
         self._merged: dict[str, Any] = {}
         self._provenance: dict[str, str] = {}
         self._shadowed: dict[str, list[str]] = {}
+        self._segments: dict[str, tuple[str, ...]] = {}
 
     def apply(self, entry: FetchedEntry) -> None:
         """Overlay one source's config-path mapping onto the accumulated state."""
-        self._merge_mapping(self._merged, entry.data, source_name=entry.name, path_prefix="")
+        self._merge_mapping(self._merged, entry.data, source_name=entry.name, path_segments=())
 
     def snapshot(self) -> ResolvedSnapshot:
         """Return a ResolvedSnapshot capturing the accumulated merge state."""
@@ -70,6 +72,7 @@ class _MergeState:
             merged=self._merged,
             provenance=self._provenance,
             shadowed=frozen_shadowed,
+            segments=self._segments,
         )
 
     def _merge_mapping(
@@ -78,34 +81,39 @@ class _MergeState:
         overlay: Mapping[_KT, object],
         *,
         source_name: str,
-        path_prefix: str,
+        path_segments: tuple[str, ...],
     ) -> None:
         """Recursively overlay *overlay* onto *target*, tracking provenance at each leaf."""
+        path_prefix: str = ".".join(path_segments)
         for key, incoming in overlay.items():
             if not isinstance(key, str):
                 location: str = f" at {path_prefix!r}" if path_prefix else ""
                 raise ValueError(f"mapping keys must be str{location}, got {type(key).__name__} ({key!r})")
-            path: str = f"{path_prefix}.{key}" if path_prefix else key
+            next_segments: tuple[str, ...] = (*path_segments, key)
+            path: str = ".".join(next_segments)
             if is_object_mapping(incoming):
                 branch: dict[str, object] = self._ensure_branch(target, key, path)
                 self._merge_mapping(
                     branch,
                     incoming,
                     source_name=source_name,
-                    path_prefix=path,
+                    path_segments=next_segments,
                 )
             else:
-                self._record_leaf(target, key, path, incoming, source_name)
+                self._record_leaf(target, key, path, next_segments, incoming, source_name)
 
     def _ensure_branch(self, target: dict[str, object], key: str, path: str) -> dict[str, object]:
         """Return an existing nested dict at *key*, or replace a scalar leaf with a fresh branch."""
         existing: object = target.get(key)
         if is_str_dict(existing):
             return existing
+        had_scalar: bool = key in target
         branch: dict[str, object] = {}
         target[key] = branch
-        _ = self._provenance.pop(path, None)
-        _ = self._shadowed.pop(path, None)
+        if had_scalar:
+            _ = self._provenance.pop(path, None)
+            _ = self._shadowed.pop(path, None)
+            _ = self._segments.pop(path, None)
         return branch
 
     def _record_leaf(
@@ -113,6 +121,7 @@ class _MergeState:
         target: dict[str, object],
         key: str,
         path: str,
+        path_segments: tuple[str, ...],
         value: object,
         source_name: str,
     ) -> None:
@@ -123,12 +132,18 @@ class _MergeState:
             del self._provenance[path]
         target[key] = value
         self._provenance[path] = source_name
-        self._purge_descendants(path)
+        self._segments[path] = path_segments
+        self._purge_descendants(path_segments)
 
-    def _purge_descendants(self, path: str) -> None:
-        """Drop stale provenance and shadowed entries beneath a subtree replaced by a leaf (ADR 0037, 0056)."""
-        prefix: str = f"{path}."
-        for mapping in (self._provenance, self._shadowed):
-            stale_keys: list[str] = [key for key in mapping if key.startswith(prefix)]
-            for key in stale_keys:
-                del mapping[key]
+    def _purge_descendants(self, path_segments: tuple[str, ...]) -> None:
+        """Drop stale provenance, shadowed, and segment entries beneath a subtree replaced by a leaf (ADR 0037, 0056)."""
+        depth: int = len(path_segments)
+        stale_keys: list[str] = [
+            key
+            for key, entry_segments in self._segments.items()
+            if len(entry_segments) > depth and entry_segments[:depth] == path_segments
+        ]
+        for key in stale_keys:
+            _ = self._provenance.pop(key, None)
+            _ = self._shadowed.pop(key, None)
+            _ = self._segments.pop(key, None)

@@ -9,6 +9,7 @@ from confiq.exceptions import ConfiqError
 from confiq.exceptions import ErrorContext
 from confiq.exceptions import MissingConfigError
 from confiq.exceptions import SourceError
+from confiq.exceptions import UnboundConfigError
 
 
 def test_source_error_exposes_source_name() -> None:
@@ -95,3 +96,35 @@ def test_config_validation_error_original_defaults_to_none() -> None:
     error = ConfigValidationError([ErrorContext("db.host", ["env"])])
 
     assert error.original is None
+
+
+@pytest.mark.parametrize(
+    ("context", "expected"),
+    [
+        pytest.param(ErrorContext("port", ("env:APP",), "invalid int"), "port (from env:APP): invalid int", id="full"),
+        pytest.param(
+            ErrorContext("db.password", (), "Field required"), "db.password: Field required", id="missing-no-sources"
+        ),
+        pytest.param(ErrorContext("db.password", ()), "db.password", id="no-sources-no-message"),
+        pytest.param(ErrorContext("port", ("env:APP",)), "port (from env:APP)", id="sources-no-message"),
+        pytest.param(
+            ErrorContext("", (), "tls_cert_path required"), "<root>: tls_cert_path required", id="root-message"
+        ),
+        pytest.param(ErrorContext("", ()), "<root>", id="root-empty"),
+    ],
+)
+def test_aggregate_error_renders_contexts_without_empty_from_clause(
+    context: ErrorContext,
+    expected: str,
+) -> None:
+    error = ConfigValidationError([context])
+
+    assert str(error) == expected
+
+
+def test_unbound_config_error_inherits_from_confiq_error_and_attribute_error() -> None:
+    error = UnboundConfigError("not bound")
+
+    assert isinstance(error, ConfiqError)
+    assert isinstance(error, AttributeError)
+    assert str(error) == "not bound"

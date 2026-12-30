@@ -49,13 +49,15 @@ pip install "confiq[common,cli,reload]"
 List sources from **lowest to highest precedence**. Later entries override earlier entries at each leaf field. `EnvSource("APP")` appends `"__"` automatically, so `APP__DATABASE__HOST` maps to `database.host` (do not include a trailing underscore in `prefix`).
 
 ```python
+from typing import ClassVar
+
 from pydantic import BaseModel, ConfigDict, SecretStr
 
 from confiq import EnvSource, FileSource, load
 
 
 class Database(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     host: str = "localhost"
     port: int = 5432
@@ -63,7 +65,7 @@ class Database(BaseModel):
 
 
 class Settings(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     database: Database
     debug: bool = False
@@ -136,7 +138,7 @@ See the [usage guide] for schemas, CLI sources, custom parsers, custom sources, 
 
 - [Design Specification][design specification] — full architecture, contracts, and non-goals
 - [Implementation Plan][implementation plan] — completed stages and remaining roadmap
-- [Architecture Decision Records][adrs] — rationale for design decisions (`0001`–`0064`)
+- [Architecture Decision Records][adrs] — rationale for design decisions (`0001`–`0065`)
 - [Usage Guide][usage guide] — practical overview of the public API
 
 ## Contributing

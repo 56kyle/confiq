@@ -42,7 +42,6 @@ def test_dotenv_source_fetch_with_alias_reads_named_var_into_declared_path(tmp_p
 
     assert fetched == {
         "server": {"host": "localhost"},
-        "database_url": "pg://x",
         "database": {"url": "pg://x"},
     }
 
@@ -78,6 +77,10 @@ def test_dotenv_source_init_rejects_empty_path_and_malformed_alias() -> None:
         _ = DotenvSource(".env", aliases={"db..host": "DB_HOST"})
     with pytest.raises(ValueError, match=EMPTY_DELIMITER_MESSAGE):
         _ = DotenvSource(".env", delimiter="")
+    with pytest.raises(TypeError, match="prefix must be str"):
+        _ = DotenvSource(".env", prefix=None)  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
+    with pytest.raises(TypeError, match="delimiter must be str"):
+        _ = DotenvSource(".env", delimiter=None)  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
 
 
 def test_dotenv_source_fetch_with_prefix_filters_and_strips_prefix(tmp_path: Path) -> None:

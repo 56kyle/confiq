@@ -149,7 +149,7 @@ class FileSource:
             return path.read_bytes()
         except FileNotFoundError as error:
             if self._required:
-                raise SourceNotFoundError(self.name, f"file not found: {path}") from error
+                raise SourceNotFoundError(self.name, "file not found") from error
             return None
         except OSError as error:
             raise SourceError(self.name, str(error)) from error
@@ -167,7 +167,7 @@ class FileSource:
                 return handle.read()  # pyright: ignore[reportAny]  # optional-dep handle is Any
         except FileNotFoundError as error:
             if self._required:
-                raise SourceNotFoundError(self.name, f"remote object not found: {uri}") from error
+                raise SourceNotFoundError(self.name, "remote object not found") from error
             return None
         except Exception as error:
             raise SourceError(self.name, str(error)) from error

@@ -58,11 +58,12 @@ if TYPE_CHECKING:
     from confiq._types import Provenance
     from confiq._types import T
     from confiq.adapter._schema_adapter import SchemaAdapter
-    from confiq.source._source import SyncCapable
+    from confiq.source._source import SyncCapableSource
 
 
 _SourceT = TypeVar("_SourceT", bound=Source)
 _EMPTY_SECRETS: frozenset[str] = frozenset()
+_REDACTED_ERROR_MESSAGE: str = "invalid value (details redacted)"
 
 
 @dataclass(frozen=True)
@@ -83,7 +84,7 @@ class _ParserFailure:
 
 def resolve(
     schema: type[T],
-    sources: Sequence[SyncCapable],
+    sources: Sequence[SyncCapableSource],
     *,
     profile: str | None = None,
     plugins: Plugins = (),
@@ -107,7 +108,7 @@ async def resolve_async(
 
 def resolve_with_explanation(
     schema: type[T],
-    sources: Sequence[SyncCapable],
+    sources: Sequence[SyncCapableSource],
     *,
     profile: str | None = None,
     plugins: Plugins = (),
@@ -130,11 +131,11 @@ async def resolve_with_explanation_async(
 
 
 def _fetch_sync(
-    sources: Sequence[SyncCapable],
+    sources: Sequence[SyncCapableSource],
     profile: str | None,
 ) -> list[ContributedEntry]:
     """Filter sync-capable *sources* by *profile* and fetch every remaining source synchronously."""
-    filtered: list[SyncCapable] = _filter_by_profile(sources, profile)
+    filtered: list[SyncCapableSource] = _filter_by_profile(sources, profile)
     return [_fetch_one_sync(source) for source in filtered]
 
 
@@ -147,7 +148,7 @@ async def _fetch_async(sources: Sequence[Source], profile: str | None) -> list[C
     return results
 
 
-def _fetch_one_sync(source: SyncCapable) -> ContributedEntry:
+def _fetch_one_sync(source: SyncCapableSource) -> ContributedEntry:
     """Fetch one sync-capable source, deferring BindingSources to the bind step (ADR 0049)."""
     if isinstance(source, BindingSource):
         return ContributedEntry(source, None)
@@ -194,7 +195,7 @@ def _resolve_from_fetched(
     bound: list[FetchedEntry] = bind_sources(contributed, metadata)
     snapshot: ResolvedSnapshot = merge_sources(bound)
     coerced: Mapping[str, Any] = _apply_parsers(snapshot.merged, metadata, snapshot.provenance, secrets)
-    value: T = _validate(adapter, coerced, snapshot.provenance, secrets)
+    value: T = _validate(adapter, coerced, snapshot.provenance, secrets, segments=snapshot.segments)
     return ResolutionOutcome(
         schema=schema,
         value=value,
@@ -256,11 +257,18 @@ def _raise_parser_errors(
 ) -> NoReturn:
     """Raise one ConfigValidationError bundling all parser failures, redacting secret originals (ADR 0055)."""
     contexts: tuple[ErrorContext, ...] = tuple(
-        ErrorContext(field_path=failure.path, sources=_sources_for(provenance, failure.path)) for failure in failures
+        ErrorContext(
+            field_path=failure.path,
+            sources=_sources_for(provenance, failure.path),
+            message=(_REDACTED_ERROR_MESSAGE if _touches_secret(failure.path, secrets) else str(failure.error)),
+        )
+        for failure in failures
     )
     touches_secret: bool = any(_touches_secret(failure.path, secrets) for failure in failures)
-    original: Exception | None = None if touches_secret else failures[0].error
-    raise ConfigValidationError(contexts, original=original)
+    if touches_secret:
+        raise ConfigValidationError(contexts, original=None) from None
+    first_error: Exception = failures[0].error
+    raise ConfigValidationError(contexts, original=first_error) from first_error
 
 
 def _validate(
@@ -268,22 +276,28 @@ def _validate(
     coerced: Mapping[str, Any],
     provenance: Provenance,
     secrets: frozenset[str] = _EMPTY_SECRETS,
+    *,
+    segments: Mapping[str, tuple[str, ...]] | None = None,
 ) -> T:
     """Validate *coerced* through *adapter*, translating Pydantic ValidationError into confiq errors (ADR 0029)."""
     try:
         return adapter.validate(coerced)
     except ValidationError as error:
-        _raise_translated_validation_error(error, provenance, secrets)
+        _raise_translated_validation_error(error, provenance, secrets, segments=segments)
 
 
 def _raise_translated_validation_error(
     error: ValidationError,
     provenance: Provenance,
     secrets: frozenset[str],
+    *,
+    segments: Mapping[str, tuple[str, ...]] | None = None,
 ) -> NoReturn:
     """Translate a Pydantic ValidationError into MissingConfigError or ConfigValidationError (ADR 0029, 0055)."""
     details: list[ErrorDetails] = error.errors()
-    contexts: tuple[ErrorContext, ...] = tuple(_error_context_for(detail, provenance) for detail in details)
+    contexts: tuple[ErrorContext, ...] = tuple(
+        _error_context_for(detail, provenance, secrets, segments=segments) for detail in details
+    )
     may_expose: bool = any(error_may_expose_secret(context.field_path, secrets) for context in contexts)
     all_missing: bool = all(detail["type"] == "missing" for detail in details)
     if all_missing:
@@ -295,10 +309,37 @@ def _raise_translated_validation_error(
     raise ConfigValidationError(contexts, original=error) from error
 
 
-def _error_context_for(detail: ErrorDetails, provenance: Provenance) -> ErrorContext:
-    """Build one ErrorContext by joining the Pydantic error location and looking up its provenance."""
+def _error_context_for(
+    detail: ErrorDetails,
+    provenance: Provenance,
+    secrets: frozenset[str],
+    *,
+    segments: Mapping[str, tuple[str, ...]] | None = None,
+) -> ErrorContext:
+    """Build one ErrorContext with dotted path, provenance sources, and a secret-safe message."""
     field_path: str = join_error_location(detail["loc"])
-    return ErrorContext(field_path=field_path, sources=_sources_for(provenance, field_path))
+    loc_segments: tuple[str, ...] = tuple(str(part) for part in detail["loc"])
+    return ErrorContext(
+        field_path=field_path,
+        sources=_sources_for(provenance, field_path, loc_segments=loc_segments, segments=segments),
+        message=safe_validation_message(detail, field_path, secrets),
+    )
+
+
+def safe_validation_message(
+    detail: ErrorDetails,
+    field_path: str,
+    secrets: frozenset[str],
+) -> str:
+    """Return a secret-safe diagnostic message for one Pydantic error detail (ADR 0055).
+
+    Preserves Pydantic's error message for missing fields and non-secret paths (including
+    root @model_validator failures), while redacting non-missing errors directly on or beneath
+    a secret path so custom validators cannot echo raw secret input.
+    """
+    if detail["type"] != "missing" and _touches_secret(field_path, secrets):
+        return _REDACTED_ERROR_MESSAGE
+    return detail["msg"]
 
 
 def error_may_expose_secret(field_path: str, secrets: frozenset[str]) -> bool:
@@ -322,7 +363,7 @@ def error_may_expose_secret(field_path: str, secrets: frozenset[str]) -> bool:
 
 
 def _touches_secret(field_path: str, secrets: frozenset[str]) -> bool:
-    """Report whether a parser failure path names or lies beneath a secret field (ADR 0055)."""
+    """Report whether a validation or parser failure path names or lies beneath a secret field (ADR 0055)."""
     return any(field_path == secret or field_path.startswith(f"{secret}.") for secret in secrets)
 
 
@@ -347,10 +388,10 @@ def require_sync_sources(
     *,
     alternative: str,
     action: str = "resolved",
-) -> tuple[SyncCapable, ...]:
-    """Narrow *sources* to SyncCapable, rejecting non-Source, async-only, or unfetchable entries upfront (design.md §13)."""
+) -> tuple[SyncCapableSource, ...]:
+    """Narrow *sources* to SyncCapableSource, rejecting non-Source, async-only, or unfetchable entries upfront (design.md §13)."""
     validated: tuple[Source, ...] = require_source_sequence(sources)
-    sync_sources: list[SyncCapable] = []
+    sync_sources: list[SyncCapableSource] = []
     for source in validated:
         if isinstance(source, (BindingSource, SyncSource)):
             sync_sources.append(source)
@@ -375,7 +416,33 @@ def _find_config_field(extras: Sequence[object], *, path: str) -> ConfigField | 
     return matches[0] if matches else None
 
 
-def _sources_for(provenance: Provenance, field_path: str) -> tuple[str, ...]:
-    """Return a single-element tuple naming the winning source for *field_path*, or an empty tuple."""
+def _sources_for(
+    provenance: Provenance,
+    field_path: str,
+    *,
+    loc_segments: tuple[str, ...] | None = None,
+    segments: Mapping[str, tuple[str, ...]] | None = None,
+) -> tuple[str, ...]:
+    """Return winning source name(s) for *field_path*, falling back to exact descendants for section errors."""
+    if not field_path:
+        return ()
     origin: str | None = provenance.get(field_path)
-    return () if origin is None else (origin,)
+    if origin is not None:
+        if segments is not None and loc_segments is not None:
+            recorded: tuple[str, ...] | None = segments.get(field_path)
+            if recorded is not None and recorded != loc_segments:
+                origin = None
+        if origin is not None:
+            return (origin,)
+    target_segments: tuple[str, ...] = loc_segments if loc_segments is not None else tuple(field_path.split("."))
+    depth: int = len(target_segments)
+    prefix: str = f"{field_path}."
+    descendant_sources: list[str] = []
+    for path, source in provenance.items():
+        if segments is not None and path in segments:
+            entry_segments: tuple[str, ...] = segments[path]
+            if len(entry_segments) > depth and entry_segments[:depth] == target_segments:
+                descendant_sources.append(source)
+        elif path.startswith(prefix):
+            descendant_sources.append(source)
+    return tuple(dict.fromkeys(descendant_sources))

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from typing import Any
 from typing import Generic
 from typing import NoReturn
+from typing import TypeVar
 from typing import cast
 from weakref import WeakKeyDictionary
 
@@ -32,6 +33,7 @@ from confiq._paths import expand_dotted_overrides
 from confiq._paths import validate_str_keyed_mapping
 from confiq._resolve import error_may_expose_secret
 from confiq._resolve import require_sync_sources
+from confiq._resolve import safe_validation_message
 from confiq._schemaless import SchemalessConfig
 from confiq._types import Plugins
 from confiq._types import T
@@ -40,6 +42,7 @@ from confiq.adapter._path_table import secret_paths
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ErrorContext
 from confiq.exceptions import SchemaError
+from confiq.exceptions import UnboundConfigError
 from confiq.exceptions import join_error_location
 
 
@@ -54,9 +57,10 @@ if TYPE_CHECKING:
     import pluggy
 
     from confiq.adapter._schema_adapter import SchemaAdapter
-    from confiq.source._source import SyncCapable
+    from confiq.source._source import SyncCapableSource
 
 
+_SchemaT = TypeVar("_SchemaT")
 _NOT_BOUND_MESSAGE: str = (
     "LazyConfig is not bound: call bind(), bind_value(), or bound_to() before dereferencing config."
 )
@@ -134,14 +138,6 @@ class OverrideScope(AbstractContextManager[None], AbstractAsyncContextManager[No
         self.__exit__(exc_type, exc_value, traceback)
 
 
-class _UnboundConfigError(AttributeError):
-    """Raised on dereference of an unbound LazyConfig proxy (design.md §8.4).
-
-    Subclasses AttributeError so that hasattr()/getattr()-with-default probes on an
-    unbound proxy degrade normally, while a direct value read still raises loudly.
-    """
-
-
 @dataclass(frozen=True)
 class _BoundState(Generic[T]):
     """Bound config state swapped atomically by bind/reset, with a weak per-override memo cache."""
@@ -172,13 +168,20 @@ class _BoundState(Generic[T]):
         try:
             return self.adapter.validate(merged)
         except ValidationError as error:
-            contexts: tuple[ErrorContext, ...] = tuple(
-                ErrorContext(field_path=join_error_location(detail["loc"]), sources=(_OVERRIDE_SOURCE_NAME,))
-                for detail in error.errors()
-            )
-            if any(error_may_expose_secret(context.field_path, self.secrets) for context in contexts):
-                raise ConfigValidationError(contexts, original=None) from None
-            raise ConfigValidationError(contexts, original=error) from error
+            contexts: list[ErrorContext] = []
+            for detail in error.errors():
+                field_path: str = join_error_location(detail["loc"])
+                contexts.append(
+                    ErrorContext(
+                        field_path=field_path,
+                        sources=(_OVERRIDE_SOURCE_NAME,),
+                        message=safe_validation_message(detail, field_path, self.secrets),
+                    ),
+                )
+            context_tuple: tuple[ErrorContext, ...] = tuple(contexts)
+            if any(error_may_expose_secret(context.field_path, self.secrets) for context in context_tuple):
+                raise ConfigValidationError(context_tuple, original=None) from None
+            raise ConfigValidationError(context_tuple, original=error) from error
 
 
 class LazyConfig(Generic[T]):
@@ -214,7 +217,7 @@ class LazyConfig(Generic[T]):
     def __init__(
         self,
         schema: type[T],
-        sources: Sequence[SyncCapable],
+        sources: Sequence[SyncCapableSource],
         *,
         profile: str | None = None,
         plugins: Plugins = (),
@@ -228,7 +231,7 @@ class LazyConfig(Generic[T]):
         self._init_from_spec(ResolutionSpec(schema, sources, profile, plugins))
 
     @classmethod
-    def from_spec(cls, spec: ResolutionSpec[T]) -> LazyConfig[T]:
+    def from_spec(cls: type[LazyConfig[Any]], spec: ResolutionSpec[_SchemaT]) -> LazyConfig[_SchemaT]:
         """Create an unbound LazyConfig from a prebuilt *spec* (ADR 0059, 0061).
 
         Refuses non-ResolutionSpec inputs with TypeError and schemaless or TypedDict
@@ -236,7 +239,7 @@ class LazyConfig(Generic[T]):
         """
         require_resolution_spec(spec, caller="LazyConfig.from_spec()")
         _require_attribute_schema(spec.schema)
-        instance: LazyConfig[T] = cls.__new__(cls)
+        instance: LazyConfig[_SchemaT] = cls.__new__(cls)
         instance._init_from_spec(spec)
         return instance
 
@@ -259,7 +262,7 @@ class LazyConfig(Generic[T]):
         """
         return cast("T", self._proxy)
 
-    def bind(self, *extra_sources: SyncCapable) -> None:
+    def bind(self, *extra_sources: SyncCapableSource) -> None:
         """Resolve and bind the base config from the configured spec plus any *extra_sources* (ADR 0059).
 
         Any *extra_sources* (such as ``TyperSource()`` or ``ClickSource()``) are appended at
@@ -340,7 +343,7 @@ class LazyConfig(Generic[T]):
         """Return the active base or override-overlaid snapshot, or refuse if unbound."""
         state: _BoundState[T] | None = self._state
         if state is None:
-            raise _UnboundConfigError(_NOT_BOUND_MESSAGE)
+            raise UnboundConfigError(_NOT_BOUND_MESSAGE)
         active_frame: _OverrideFrame | None = self._override_var.get()
         return state.base if active_frame is None else state.snapshot_for(active_frame)
 

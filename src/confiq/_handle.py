@@ -9,6 +9,7 @@ import weakref
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Generic
+from typing import TypeVar
 
 from confiq._imports import import_optional
 from confiq._load import require_resolution_spec
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
     from confiq._load import ResolutionSpec
 
 
+_SchemaT = TypeVar("_SchemaT")
 _ASYNC_SUBSCRIBER_MESSAGE: str = (
     "reload() cannot run: an async subscriber is registered on this handle and would be skipped; "
     "drive it with reload_async()."
@@ -63,7 +65,10 @@ class ConfigHandle(Generic[T]):
         self._init_state(spec, blinker, initial)
 
     @classmethod
-    async def create_async(cls, spec: ResolutionSpec[T]) -> ConfigHandle[T]:
+    async def create_async(
+        cls: type[ConfigHandle[Any]],
+        spec: ResolutionSpec[_SchemaT],
+    ) -> ConfigHandle[_SchemaT]:
         """Construct a handle from *spec* asynchronously via spec.load_async() (ADR 0057, 0061).
 
         Required for specs containing AsyncSources and preferred for non-blocking
@@ -74,18 +79,18 @@ class ConfigHandle(Generic[T]):
         blinker: ModuleType = import_optional("blinker", extra="reload")
         require_resolution_spec(spec, caller="ConfigHandle.create_async()")
         _require_frozen_schema(spec.schema)
-        initial: T = await spec.load_async()
+        initial: _SchemaT = await spec.load_async()
         return cls._from_loaded(spec, blinker, initial)
 
     @classmethod
     def _from_loaded(
-        cls,
-        spec: ResolutionSpec[T],
+        cls: type[ConfigHandle[Any]],
+        spec: ResolutionSpec[_SchemaT],
         blinker: ModuleType,
-        initial: T,
-    ) -> ConfigHandle[T]:
+        initial: _SchemaT,
+    ) -> ConfigHandle[_SchemaT]:
         """Allocate and initialize a handle from an already-loaded snapshot."""
-        instance: ConfigHandle[T] = cls.__new__(cls)
+        instance: ConfigHandle[_SchemaT] = cls.__new__(cls)
         instance._init_state(spec, blinker, initial)
         return instance
 

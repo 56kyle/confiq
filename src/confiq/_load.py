@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
     from confiq._explain import Explanation
     from confiq.source._source import Source
-    from confiq.source._source import SyncCapable
+    from confiq.source._source import SyncCapableSource
 
 
 _OVERRIDES_SOURCE_NAME: str = "overrides"
@@ -89,7 +89,7 @@ class ResolutionSpec(Generic[T]):
         Raises ConfiqError if any source is async-only; propagates MissingConfigError and
         ConfigValidationError on validation failure.
         """
-        sync_sources: tuple[SyncCapable, ...] = require_sync_sources(
+        sync_sources: tuple[SyncCapableSource, ...] = require_sync_sources(
             self.sources,
             alternative="spec.load_async()",
         )
@@ -118,7 +118,7 @@ class ResolutionSpec(Generic[T]):
         Raises ConfiqError if any source is async-only; propagates MissingConfigError and
         ConfigValidationError on validation failure.
         """
-        sync_sources: tuple[SyncCapable, ...] = require_sync_sources(
+        sync_sources: tuple[SyncCapableSource, ...] = require_sync_sources(
             self.sources,
             alternative="spec.explain_async()",
         )
@@ -181,7 +181,7 @@ def _coerce_plugins(plugins: object) -> tuple[object, ...]:
 
 def load(
     schema: type[T],
-    sources: Sequence[SyncCapable],
+    sources: Sequence[SyncCapableSource],
     *,
     profile: str | None = None,
     plugins: Plugins = (),
@@ -195,7 +195,7 @@ def load(
     validation failure. For a prebuilt ResolutionSpec, call ``spec.load()``.
     """
     require_schema_type(schema, caller="load()", schemaless_hint=_ENTRY_SCHEMALESS_HINT)
-    sync_sources: tuple[SyncCapable, ...] = require_sync_sources(
+    sync_sources: tuple[SyncCapableSource, ...] = require_sync_sources(
         sources,
         alternative="load_async()",
     )
@@ -223,7 +223,7 @@ async def load_async(
 
 def explain(
     schema: type[T],
-    sources: Sequence[SyncCapable],
+    sources: Sequence[SyncCapableSource],
     *,
     profile: str | None = None,
     plugins: Plugins = (),
@@ -237,7 +237,7 @@ def explain(
     validation failure. For a prebuilt ResolutionSpec, call ``spec.explain()``.
     """
     require_schema_type(schema, caller="explain()", schemaless_hint=_ENTRY_SCHEMALESS_HINT)
-    sync_sources: tuple[SyncCapable, ...] = require_sync_sources(
+    sync_sources: tuple[SyncCapableSource, ...] = require_sync_sources(
         sources,
         alternative="explain_async()",
     )

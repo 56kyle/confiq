@@ -314,8 +314,9 @@ class Loader(Protocol):
 
 | Source                                                                | Purpose                                      | Dependency / extra                                                                                                                        |
 | --------------------------------------------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `EnvSource(prefix=..., delimiter="__", *, aliases=...)`               | environment variables                        | core (stdlib)                                                                                                                             |
+| `EnvSource(prefix=None, delimiter="__", *, aliases=...)`              | environment variables (prefixed and/or explicit aliases; ADR 0065) | core (stdlib)                                                                                                                             |
 | `DotenvSource(path=".env", *, prefix="", delimiter="__", aliases=..., required=False)` | `.env` files                                 | `[dotenv]` (python-dotenv)                                                                                                                |
+| `SecretDirSource(path="/run/secrets", *, prefix="", delimiter="__", aliases=..., required=False)` | Docker/Kubernetes file-mounted secrets (ADR 0065) | core (stdlib)                                                                                                                             |
 | `FileSource(path, loader=..., *, required=True, storage_options=...)` | local + remote files                         | core for local I/O; `[remote]` (fsspec) for remote URIs — per-backend extras `[s3]`, `[gcs]`, `[adl]` pull the matching fsspec filesystem |
 | `MemorySource(mapping)`                                               | immutable in-process data; testing & overrides | core                                                                                                                                      |
 | `MutableMemorySource(mapping=None)`                                   | thread-safe mutable in-process source (ADR 0059) | core                                                                                                                                    |
@@ -339,17 +340,22 @@ implemented.)
 
 Loaders: JSON (core), YAML (`[yaml]`), TOML (stdlib `tomllib` on 3.11+, `[toml]` otherwise).
 
-`EnvSource` and `DotenvSource` share the same flat `KEY=VALUE` shape (differing only in input —
-`os.environ` vs a parsed `.env`) and one flat→nested translation (`prefix`, `delimiter="__"`, and
-`aliases`). Because both sources append `delimiter` after a non-empty `prefix` automatically
+`EnvSource`, `DotenvSource`, and `SecretDirSource` share the same flat key-value shape (differing
+only in input — `os.environ`, a parsed `.env` file, or a directory of secret files) and one
+flat→nested translation (`prefix`, `delimiter="__"`, and `aliases`, ADR 0048, 0065). To prevent
+accidental ingestion of ambient host environment variables, `EnvSource` forbids `prefix=""` and
+defaults `prefix=None` for explicit aliases-only selection (`EnvSource(aliases=...)`, `name == "env:aliases"`);
+`EnvSource` stays strictly bound to `os.environ` without an in-memory override parameter.
+`DotenvSource` and `SecretDirSource` default `prefix=""` because their file or directory is
+application-owned (`SecretDirSource` also accepts `prefix=None` with `aliases` for shared secret
+mounts). Because these sources append `delimiter` after a non-empty `prefix` automatically
 (`EnvSource("APP")` matches `APP__DATABASE__HOST`), passing a non-empty `prefix` that ends with
 delimiter characters (such as `EnvSource("APP_")`) emits a `UserWarning` pointing to the intended
-prefix (ADR 0064). `aliases` maps a dotted config path to the external var name that fills it —
+prefix (ADR 0064). `aliases` maps a dotted config path to the external name that fills it —
 `aliases={"database.url": "DATABASE_URL"}` reads `$DATABASE_URL` and places it at `database.url`,
-overriding the prefix convention for that path. This is the source-side home for externally-fixed
-var names (`DATABASE_URL`, `PORT`) that do not fit an app's prefix; a field never declares its own
-var name (ADR 0048). Alias _targets_ are validated against the schema path table when a schema is
-present (§6.2 step 4), so a typo fails loudly — and when a key/value swap looks likely
+excluding the aliased key from the convention scan and overriding any prefix-matched key at the
+same path (ADR 0048, 0065). Alias _targets_ are validated against the schema path table when a
+schema is present (§6.2 step 4), so a typo fails loudly — and when a key/value swap looks likely
 (`{"DATABASE_URL": "database.url"}`), `UnknownBindTargetError` includes a swap remediation hint
 (ADR 0064). In schemaless mode (`SchemalessConfig`), there is no path table so target validation is
 skipped. (Structured sources — `FileSource`, `MemorySource` — already speak config paths and take
@@ -367,6 +373,8 @@ subclass, §13), and absence of a non-required one contributes `{}`:
   is almost always a mistake, so a missing file raises. `required=False` → `{}`.
 - `DotenvSource(path=".env", *, required=False)` — lenient by default; a missing `.env` is
   the common case. `required=True` → raises.
+- `SecretDirSource(path="/run/secrets", *, required=False)` — lenient by default so local dev
+  without mounted secrets contributes `{}`. `required=True` → raises `SourceNotFoundError` (ADR 0065).
 - `MemorySource` and `EnvSource` carry no flag: an in-process mapping is always present,
   and an env prefix matching nothing is legitimately `{}`, never an error.
 
@@ -482,7 +490,7 @@ contract. Single-value intermediates remain plain types. (ADR 0023.)
 | `RawBinding`       | frozen dataclass | `name: str`, `value: object`, `bind: ConfigBind \| None`                                            | One explicitly-set CLI parameter surfaced by a `BindingSource.raw_bindings()` for the bind step (ADR 0027, 0032)                                                                                                                |
 | `ResolvedSnapshot` | frozen dataclass | `merged: Mapping[str, Any]`, `provenance: Provenance`, `shadowed: Mapping[str, tuple[str, ...]]`    | Output of the merge step, including per-leaf winning source and shadowed override trail (ADR 0056)                                                                                                                              |
 | `FieldOrigin`      | frozen dataclass | `path: str`, `value: object`, `source: str \| None`, `shadowed: tuple[str, ...]`, `is_secret: bool` | One leaf entry in an `Explanation[T]` (ADR 0056)                                                                                                                                                                                |
-| `Explanation[T]`   | frozen dataclass | `value: T`, `entries: tuple[FieldOrigin, ...]`                                                      | Return type of `explain()` / `explain_async()`, with human-readable `__str__` (ADR 0056)                                                                                                                                        |
+| `Explanation[T]`   | frozen dataclass | `value: T`, `entries: tuple[FieldOrigin, ...]`                                                      | Return type of `explain()` / `explain_async()`, with human-readable `__str__` and exact-path keyed lookup (`report["path"]`, `.get()`, `in`; ADR 0056, 0065)                                 |
 | `Provenance`       | `TypeAlias`      | `Mapping[str, str]`                                                                                 | Dotted field path → winning source name                                                                                                                                                                                         |
 | `FieldAnnotations` | `TypeAlias`      | `Mapping[str, tuple[object, ...]]`                                                                  | Return type of `SchemaAdapter.field_metadata`; keyed by dotted field path (the path table, ADR 0026)                                                                                                                            |
 | `Plugins`          | `TypeAlias`      | `tuple[object, ...]`                                                                                | Ordered immutable sequence of pluggy plugins in `ResolutionSpec`                                                                                                                                                                |
@@ -530,13 +538,14 @@ handle's reloads for free, because the spec persists.
 ### 7.2 `load` (synchronous)
 
 ```python
-def load(schema: type[T], sources: Sequence[SyncCapable], *,   # SyncCapable = SyncSource | BindingSource
+def load(schema: type[T], sources: Sequence[SyncCapableSource], *,   # SyncCapableSource = SyncSource | BindingSource
          profile: str | None = None, plugins: Plugins = ()) -> T: ...
 ```
 
-The sync convenience entry points accept `Sequence[SyncCapable]` (`SyncSource | BindingSource`)
-rather than `Sequence[SyncSource]`, so the eager-snapshot CLI sources (which are `BindingSource`s,
-not `SyncSource`s) type-check into `load()` while an `AsyncSource` stays a static type error.
+The sync convenience entry points accept `Sequence[SyncCapableSource]` (`SyncSource | BindingSource`,
+exported from `confiq` and `confiq.source`, ADR 0065) rather than `Sequence[SyncSource]`, so the
+eager-snapshot CLI sources (which are `BindingSource`s, not `SyncSource`s) type-check into `load()`
+while an `AsyncSource` stays a static type error.
 Pass `SchemalessConfig` for untyped resolution (`load(SchemalessConfig, sources)`), or call
 `spec.load()`, `spec.with_overrides(overrides).load()`, or
 `ResolutionSpec.schemaless(sources, ...).load()` for prebuilt or composed specs (ADR 0060, 0061,
@@ -572,7 +581,7 @@ as thin shells over the same color-agnostic `_resolve_from_fetched` seam (ADR 00
 0062):
 
 ```python
-def explain(schema: type[T], sources: Sequence[SyncCapable], *,
+def explain(schema: type[T], sources: Sequence[SyncCapableSource], *,
             profile: str | None = None, plugins: Plugins = ()) -> Explanation[T]: ...
 ```
 
@@ -581,7 +590,9 @@ def explain(schema: type[T], sources: Sequence[SyncCapable], *,
 Both return a frozen `Explanation[T]` holding the validated `value: T` alongside sorted
 `entries: tuple[FieldOrigin, ...]` — one per resolved leaf, recording its `path`, masked
 `value`, winning `source` (`None` / `<default>` for schema defaults), `shadowed` lower-precedence
-sources in cascade order, and `is_secret`. Any field annotated with a Pydantic `Secret*` type is
+sources in cascade order, and `is_secret`. `Explanation` also supports O(1) lookup by exact
+`FieldOrigin.path` (`report["database.host"]`, `report.get("database.host")`, `"database.host" in report`),
+including literal dotted keys inside mapping fields (ADR 0065). Any field annotated with a Pydantic `Secret*` type is
 automatically masked (`"**********"`) in `FieldOrigin.value` and `str(explanation)` (ADR 0055,
 0056). Validation matches `load()` (invalid config raises `ConfigValidationError` /
 `MissingConfigError` with provenance; `explain(SchemalessConfig, sources)` provides the untyped
@@ -661,7 +672,7 @@ non-blocking startup inside an event loop, ADR 0057), so it shares the resolutio
   ```python
   # myapp/config.py
   _settings: Settings | None = None
-  def init_settings(*, cli: SyncCapable | None = None) -> Settings:
+  def init_settings(*, cli: SyncCapableSource | None = None) -> Settings:
       global _settings
       _settings = settings_spec(cli=cli).load(); return _settings
   def settings() -> Settings:
@@ -685,14 +696,14 @@ so nothing is returned as a tuple:
 
 ```python
 class LazyConfig(Generic[T]):
-    def __init__(self, schema: type[T], sources: Sequence[SyncCapable], *,
+    def __init__(self, schema: type[T], sources: Sequence[SyncCapableSource], *,
                  profile: str | None = None, plugins: Plugins = ()) -> None: ...
     @classmethod
     def from_spec(cls, spec: ResolutionSpec[T]) -> LazyConfig[T]: ...
 
     @property
     def value(self) -> T: ...                                          # the proxy, typed as the schema
-    def bind(self, *extra_sources: SyncCapable) -> None: ...           # resolve base spec + runtime sources
+    def bind(self, *extra_sources: SyncCapableSource) -> None: ...     # resolve base spec + runtime sources
     def bind_spec(self, spec: ResolutionSpec[T]) -> None: ...          # resolve an explicit one-off spec
     def bind_value(self, value: T) -> None: ...                        # bind directly to a value (no I/O)
     def override(self, data: Mapping[str, Any]) -> OverrideScope: ...  # sync+async per-handle stacked overlay (ADR 0063)
@@ -759,7 +770,7 @@ What the proxy keeps and what it costs:
 - **Costs:** (1) reads can raise before `bind()` runs — mitigated by binding in the app callback,
   after which reads do not raise; (2) a discipline of not dereferencing `config` at literal
   import time (the proxy raises a clear "not bound" error if violated, rather than returning
-  pre-CLI values); (3) it is a proxy, so `isinstance` works (via `__class__` forwarding) but
+  pre-CLI values; raises `UnboundConfigError(AttributeError, ConfiqError)`, ADR 0065); (3) it is a proxy, so `isinstance` works (via `__class__` forwarding) but
   identity edges are imperfect; (4) the §9.1 single-atomic-read property does not hold on the
   proxy path — each access is a `ContextVar` check plus the base read (cheap, and a no-op when no
   override is active, i.e. normal production).
@@ -770,9 +781,9 @@ What the proxy keeps and what it costs:
     `==`/`hash` are the proxy's own identity — compare `config.field`, not `config` itself.
   - The proxy is **read-only** (`config.x = v` raises `AttributeError`) and **not copyable**
     (`copy`/`deepcopy` raise `TypeError` — copy `config_handle.value`'s target instead).
-  - A direct attribute read on an **unbound** proxy raises `AttributeError` naming the `bind()`
-    fix; because that is an `AttributeError` (deliberately _outside_ the `ConfiqError` tree — it
-    is a programmer usage error surfaced through attribute-access semantics), `hasattr(config, x)`
+  - A direct attribute read on an **unbound** proxy raises `UnboundConfigError(AttributeError, ConfiqError)`
+    naming the `bind()` fix (ADR 0065). Inheriting `ConfiqError` keeps all runtime errors under
+    confiq's exception hierarchy, while inheriting `AttributeError` ensures `hasattr(config, x)`
     and `getattr(config, x, default)` degrade normally rather than crashing third-party code.
 
 If you would rather the control be discoverable _through_ the proxy than via a separate handle
@@ -830,7 +841,7 @@ call `reload()` synchronously (the `ReentrancyGuard` fast-fails).
 
 Async is a clean second entry point, not a colored twin of every method. `SyncSource` and
 `AsyncSource` share the read-only base `Source`; `load`/`explain`/`ConfigHandle(spec)`/`reload`
-accept `Sequence[SyncCapable]` (`SyncSource | BindingSource` — the synchronously-drivable
+accept `Sequence[SyncCapableSource]` (`SyncSource | BindingSource` — the synchronously-drivable
 sources); `load_async`/`explain_async`/`ConfigHandle.create_async(spec)`/`reload_async` accept
 `Sequence[Source]` (the shared base, covering both sync and async sources). Sync entry points
 reject async sources rather than bridging them.
@@ -895,12 +906,14 @@ def main(
 
 `ClickSource` and `TyperSource` are **sibling classes** (neither subclasses the other,
 ADR 0058) sharing a private `_command_context` snapshot helper (`CommandContext` protocol +
-`capture_bindings()`). Both capture the command `Context` **eagerly at construction**: the
-explicitly-set parameters, their values, and their `ConfigBind` markers are read into an
-immutable snapshot, and no `Context` reference survives `__init__`. `raw_bindings()` is a pure
-replay of that snapshot, so a CLI source held in a `ResolutionSpec` behaves deterministically
-under `ConfigHandle.reload()` — files and env re-read; the CLI layer replays the invocation,
-which has not changed. (ADR 0032, amended by ADR 0054 and ADR 0058.)
+`capture_bindings()`). Both capture the active command `Context` and any enclosing parent group
+or callback contexts **eagerly at construction** (root-to-leaf, so subcommand options override
+parent group options on collision): the explicitly-set parameters, their values, and their
+`ConfigBind` markers are read into an immutable snapshot, and no `Context` reference survives
+`__init__`. `raw_bindings()` is a pure replay of that snapshot, so a CLI source held in a
+`ResolutionSpec` behaves deterministically under `ConfigHandle.reload()` — files and env re-read;
+the CLI layer replays the invocation, which has not changed. (ADR 0032, amended by ADR 0054 and
+ADR 0058.)
 
 Both sources support two ways to supply the context:
 
@@ -995,7 +1008,7 @@ explicit lifecycle binding in tests. Two core mechanisms keep those tests free o
   the bound base (and any enclosing override block), validates through the schema adapter, and
   reverts automatically when the block exits (ADR 0063, 0064).
 - **Unbound by default.** Because `bind()` does not run automatically in tests, an accidental read
-  of ambient `config` without binding raises a clear `AttributeError` rather than leaking a
+  of ambient `config` without binding raises a clear `UnboundConfigError` rather than leaking a
   production default. Non-proxy users are unaffected — their testing is §11.1 with plain values.
 
 ---
@@ -1047,21 +1060,26 @@ ConfiqError                     # base
 │   ├── UnknownBindTargetError        # a ConfigBind / alias target is not a schema field (ADR 0027, 0048)
 │   └── IntermediateBindTargetError   # a ConfigBind / alias target is a node, not a leaf (ADR 0049)
 ├── MissingConfigError          # a required field is absent from all sources
-└── ConfigValidationError       # validation/coercion failed
+├── ConfigValidationError       # validation/coercion failed
+└── UnboundConfigError          # dereferenced an unbound LazyConfig proxy (also subclasses AttributeError; ADR 0065)
 ```
 
 A missing _optional dependency_ is intentionally not in this tree: it surfaces as a stdlib
 `ImportError` naming the extra (§5.7), because it is an install-time programmer error, not a
 runtime config failure.
 
-Both `MissingConfigError` and `ConfigValidationError` hold `contexts: tuple[ErrorContext, ...]` — one `ErrorContext(field_path, sources)` frozen dataclass per failure, because the
+Both `MissingConfigError` and `ConfigValidationError` hold `contexts: tuple[ErrorContext, ...]` —
+one `ErrorContext(field_path, sources, message)` frozen dataclass per failure, because the
 validation engine (§4.5) reports every failure in one raise and confiq preserves that
 yield rather than reporting only the first. `field_path` values are dotted paths in the
-§4.3 path-table key space. Classification: if every underlying error is a missing-field
-error, raise `MissingConfigError`; otherwise raise one `ConfigValidationError` carrying
-every context, missing and invalid alike. The human-readable message renders all
-contexts; `err.field_path` and `err.sources` remain as forwarding properties to
-`contexts[0]` for the dominant single-error case, so existing call sites require no
+§4.3 path-table key space (empty string for root `@model_validator` errors, rendered as `<root>`),
+`sources` names the winning source (falling back to descendant leaves for section-level
+`extra_forbidden` errors), and `message` carries the secret-safe validation reason (redacted on
+secret paths so custom validators cannot echo secret input). Classification: if every underlying
+error is a missing-field error, raise `MissingConfigError`; otherwise raise one
+`ConfigValidationError` carrying every context, missing and invalid alike. The human-readable
+message renders all contexts; `err.field_path` and `err.sources` remain as forwarding properties
+to `contexts[0]` for the dominant single-error case, so existing call sites require no
 changes. `ErrorContext` is a standalone passable value: an error formatter or logger can
 accept it directly without the full exception object, and it is the single evolution
 point for future diagnostic extensions (provenance detail, structured output). (ADR 0025,

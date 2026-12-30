@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from typing import Annotated
+from typing import ClassVar
 
 import pytest
 import typing_extensions
 from pydantic import BaseModel
+from pydantic import ConfigDict
 from pydantic import Secret
 from pydantic import SecretStr
+from pydantic import field_validator
 from pydantic import model_validator
 
 from confiq import EnvSource
@@ -79,6 +82,26 @@ class SecretModelValidatorSchema(BaseModel):
 
 class EnvAliasSchema(BaseModel):
     url: str
+
+
+class StrictDbWrapper(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
+
+    db: DbConfig
+
+
+class FlatSecretAndPortSchema(BaseModel):
+    token: SecretStr
+    port: int
+
+
+class LeakySecretValidatorSchema(BaseModel):
+    token: SecretStr
+
+    @field_validator("token", mode="before")
+    @classmethod
+    def _reject_leaking_input(cls, value: object) -> object:
+        raise ValueError(f"rejected secret input: {value!r}")
 
 
 def test_resolve_with_single_source_returns_validated_instance() -> None:
@@ -173,6 +196,8 @@ def test_resolve_with_all_fields_missing_raises_missing_config_error() -> None:
 
     field_paths = {context.field_path for context in exc_info.value.contexts}
     assert field_paths == {"a", "b"}
+    assert "(from )" not in str(exc_info.value)
+    assert "Field required" in str(exc_info.value)
 
 
 def test_resolve_with_mixed_missing_and_invalid_raises_validation_error() -> None:
@@ -214,18 +239,70 @@ def test_resolve_with_raising_parser_on_secret_field_withholds_raw_original_erro
     error = exc_info.value
     assert error.field_path == "token"
     assert error.original is None
+    assert error.__cause__ is None
     assert bad_input not in str(error)
+    assert "redacted" in str(error)
 
 
-def test_resolve_with_model_validator_failure_on_secret_model_withholds_original() -> None:
+def test_resolve_with_model_validator_failure_on_secret_model_withholds_original_and_keeps_message() -> None:
     with pytest.raises(ConfigValidationError) as exc_info:
         resolve(
             SecretModelValidatorSchema,
             [MemorySource({"token": "top-secret-pw", "host": "forbidden"}, name="env:APP")],
         )
 
-    assert exc_info.value.original is None
-    assert exc_info.value.__cause__ is None
+    error = exc_info.value
+    assert error.original is None
+    assert error.__cause__ is None
+    assert "top-secret-pw" not in str(error)
+    assert "(from )" not in str(error)
+    assert "forbidden host" in str(error)
+    assert "forbidden host" in error.contexts[0].message
+
+
+def test_resolve_with_sibling_type_error_on_secret_model_keeps_safe_message_without_secret() -> None:
+    with pytest.raises(ConfigValidationError) as exc_info:
+        resolve(
+            FlatSecretAndPortSchema,
+            [MemorySource({"token": "top-secret-pw", "port": "not-an-int"}, name="env:APP")],
+        )
+
+    error = exc_info.value
+    assert error.field_path == "port"
+    assert error.sources == ("env:APP",)
+    assert error.original is None
+    assert error.__cause__ is None
+    assert "top-secret-pw" not in str(error)
+    assert "valid integer" in str(error)
+
+
+def test_resolve_with_extra_forbidden_section_typo_attributes_descendant_source() -> None:
+    source = MemorySource(
+        {"db": {"host": "localhost", "port": 5432}, "databse": {"host": "prod"}}, name="file:app.toml"
+    )
+
+    with pytest.raises(ConfigValidationError) as exc_info:
+        resolve(StrictDbWrapper, [source])
+
+    error = exc_info.value
+    assert error.field_path == "databse"
+    assert error.sources == ("file:app.toml",)
+    assert "(from )" not in str(error)
+    assert "Extra inputs are not permitted" in str(error)
+
+
+def test_resolve_with_leaky_custom_validator_on_secret_field_redacts_message() -> None:
+    bad_input = "super-sensitive-value-999"
+
+    with pytest.raises(ConfigValidationError) as exc_info:
+        resolve(LeakySecretValidatorSchema, [MemorySource({"token": bad_input}, name="env:APP")])
+
+    error = exc_info.value
+    assert error.field_path == "token"
+    assert error.original is None
+    assert error.__cause__ is None
+    assert bad_input not in str(error)
+    assert "redacted" in str(error)
 
 
 def test_resolve_with_missing_sibling_on_secret_model_suppresses_validation_cause() -> None:
@@ -262,7 +339,9 @@ def test_resolve_with_raising_parser_folds_into_validation_error_naming_source()
     assert error.field_path == "port"
     assert error.sources == ("primary",)
     assert "primary" in str(error)
+    assert "invalid literal" in str(error)
     assert isinstance(error.original, ValueError)
+    assert error.__cause__ is error.original
 
 
 def test_resolve_with_two_raising_parsers_aggregates_into_one_error() -> None:

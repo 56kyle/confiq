@@ -4,17 +4,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from dataclasses import field
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
 from pydantic import BaseModel
 from pydantic import ConfigDict
+from pydantic import Secret
 from pydantic import SecretStr
 
 from confiq._explain import SECRET_MASK
 from confiq._explain import Explanation
 from confiq._explain import FieldOrigin
 from confiq._explain import ResolutionOutcome
+from confiq._explain import _collapse_subtree_origin
 from confiq._explain import _format_entry
 from confiq._explain import _mask_if_secret
 from confiq._explain import _read_resolved_path
@@ -193,3 +196,101 @@ def test__read_resolved_path_with_unset_init_false_dataclass_field_returns_none(
 
     assert _read_resolved_path(instance, ["host"]) == LookupHit("localhost")
     assert _read_resolved_path(instance, ["computed"]) is None
+
+
+def test__collapse_subtree_origin_ignores_flat_dotted_key_unrelated_to_secret_mapping() -> None:
+    snapshot = ResolvedSnapshot(
+        merged={"creds.other": "public"},
+        provenance={"creds.other": "file:public.toml"},
+        segments={"creds.other": ("creds.other",)},
+    )
+
+    assert _collapse_subtree_origin("creds", snapshot).source is None
+
+
+class _SecretBagSchema(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
+
+    creds: Secret[dict[str, str]] = Secret({})
+
+
+def test_build_explanation_collapses_secret_mapping_with_dotted_child_key() -> None:
+    snapshot = ResolvedSnapshot(
+        merged={"creds": {"api.key": "secret-val"}},
+        provenance={"creds.api.key": "vault"},
+        segments={"creds.api.key": ("creds", "api.key")},
+    )
+    explanation = build_explanation(
+        ResolutionOutcome(
+            schema=_SecretBagSchema,
+            value=_SecretBagSchema(creds=Secret({"api.key": "secret-val"})),
+            metadata=build_path_table(_SecretBagSchema),
+            snapshot=snapshot,
+            secrets=secret_paths(_SecretBagSchema),
+        ),
+    )
+
+    assert explanation.entries == (
+        FieldOrigin(path="creds", value=SECRET_MASK, source="vault", shadowed=(), is_secret=True),
+    )
+
+
+def test_explanation_getitem_returns_entry_by_exact_path_including_dotted_keys() -> None:
+    host_origin = FieldOrigin(path="db.host", value="prod", source="env:APP")
+    label_origin = FieldOrigin(path="labels.app.kubernetes.io/env", value="staging", source="file:base.toml")
+    explanation = Explanation(value=_Settings(), entries=(host_origin, label_origin))
+
+    assert explanation["db.host"] == host_origin
+    assert explanation["labels.app.kubernetes.io/env"] == label_origin
+    with pytest.raises(KeyError, match=r"db\.missing"):
+        _ = explanation["db.missing"]
+
+
+def test_explanation_contains_checks_exact_paths_and_handles_non_str_safely() -> None:
+    host_origin = FieldOrigin(path="db.host", value="prod", source="env:APP")
+    label_origin = FieldOrigin(path="labels.app.kubernetes.io/env", value="staging", source="file:base.toml")
+    explanation = Explanation(value=_Settings(), entries=(host_origin, label_origin))
+
+    assert "db.host" in explanation
+    assert "labels.app.kubernetes.io/env" in explanation
+    assert "db.missing" not in explanation
+    assert 123 not in explanation
+    assert [] not in explanation
+
+
+def test_explanation_get_returns_entry_or_default() -> None:
+    host_origin = FieldOrigin(path="db.host", value="prod", source="env:APP")
+    explanation = Explanation(value=_Settings(), entries=(host_origin,))
+    sentinel = object()
+
+    assert explanation.get("db.host") == host_origin
+    assert explanation.get("db.missing") is None
+    assert explanation.get("db.missing", sentinel) is sentinel
+
+
+def test_explanation_replace_rebuilds_keyed_index() -> None:
+    first = FieldOrigin(path="db.host", value="prod", source="env:APP")
+    second = FieldOrigin(path="db.port", value=6432, source="env:APP")
+    original = Explanation(value=_Settings(), entries=(first,))
+
+    updated = replace(original, entries=(second,))
+
+    assert "db.host" not in updated
+    assert updated["db.port"] == second
+
+
+def test_explanation_preserves_equality_and_hashability_with_keyed_index() -> None:
+    entry = FieldOrigin(path="db.host", value="prod", source="env:APP")
+    first = Explanation(value=_Settings(), entries=(entry,))
+    second = Explanation(value=_Settings(), entries=(entry,))
+
+    assert first == second
+    assert hash(first) == hash(second)
+
+
+def test_explanation_rejects_duplicate_entry_paths() -> None:
+    first = FieldOrigin(path="db.host", value="a", source="low")
+    second = FieldOrigin(path="db.host", value="b", source="high")
+
+    with pytest.raises(ValueError, match=r"duplicate explanation entry path: 'db\.host'"):
+        _ = Explanation(value=_Settings(), entries=(first, second))

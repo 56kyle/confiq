@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from pydantic import ConfigDict
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 from typing_extensions import TypedDict
+from typing_extensions import assert_type
 
 from confiq import ConfigHandle
 from confiq import MutableMemorySource
@@ -492,3 +493,14 @@ def test_create_async_refuses_non_resolution_spec_input() -> None:
         match=r"ConfigHandle\.create_async\(\) expected a ResolutionSpec, got class FrozenPort",
     ):
         _ = asyncio.run(ConfigHandle.create_async(FrozenPort))  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
+
+
+def test_create_async_infers_generic_type_without_explicit_annotation() -> None:
+    spec = ResolutionSpec(FrozenPort, [_MutableAsyncSource({"port": 7})])
+
+    async def scenario() -> int:
+        handle = await ConfigHandle.create_async(spec)
+        _ = assert_type(handle, ConfigHandle[FrozenPort])
+        return handle.current.port
+
+    assert asyncio.run(scenario()) == 7

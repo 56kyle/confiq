@@ -24,6 +24,7 @@ from confiq.exceptions import MissingConfigError
 from confiq.exceptions import SchemaError
 from confiq.exceptions import SourceError
 from confiq.exceptions import SourceNotFoundError
+from confiq.exceptions import UnboundConfigError
 from confiq.exceptions import UnknownBindTargetError
 from confiq.source._argparse import ArgparseSource
 from confiq.source._aws import AwsSecretsManagerSource
@@ -33,8 +34,10 @@ from confiq.source._env import EnvSource
 from confiq.source._file import FileSource
 from confiq.source._memory import MemorySource
 from confiq.source._memory import MutableMemorySource
+from confiq.source._secret_dir import SecretDirSource
 from confiq.source._source import AsyncSource
 from confiq.source._source import Source
+from confiq.source._source import SyncCapableSource
 from confiq.source._source import SyncSource
 from confiq.source._typer import TyperSource
 
@@ -65,11 +68,14 @@ __all__: list[str] = [
     "ResolutionSpec",
     "SchemaError",
     "SchemalessConfig",
+    "SecretDirSource",
     "Source",
     "SourceError",
     "SourceNotFoundError",
+    "SyncCapableSource",
     "SyncSource",
     "TyperSource",
+    "UnboundConfigError",
     "UnknownBindTargetError",
     "explain",
     "explain_async",
