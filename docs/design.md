@@ -383,9 +383,10 @@ the flag stays off the `Source` protocol (§5.1). (ADR 0040.)
 
 ### 5.6 `profile`
 
-A source may carry a `profile` tag. When `load(..., profile="prod")` is called, a source
-participates only if its `profile` is `None` (untagged sources always participate) or equals
-the selected profile. Nothing is auto-discovered; the user composes the list and names the
+A source may carry a `profile` tag. Untagged sources (`profile=None`) always participate; a
+source tagged with a profile (such as `profile="prod"`) participates only when that exact profile
+is selected (calling `load(..., profile=None)` drops all profile-tagged sources before fetching,
+ADR 0015). Nothing is auto-discovered; the user composes the list and names the
 profile explicitly. Profiles are sugar over the explicit list, not a new precedence
 mechanism — the same outcome is expressible by composing different lists.
 
@@ -422,8 +423,9 @@ specification. Higher-index sources win on collision.
 
 Given a `ResolutionSpec` (`schema`, `sources`, `profile`, `plugins`):
 
-1. **Profile filter.** If `profile` is given, drop any source whose `profile` is set and
-   does not equal it.
+1. **Profile filter.** Drop any source whose `profile` is set and does not equal the
+   requested `profile` (when `profile` is `None`, all profile-tagged sources are dropped and
+   only untagged sources participate; ADR 0015).
 2. **Fetch.** Drive each remaining source in order, pairing each source with its output so the
    bind step can detect the _producing_ source, not just its name. A normal source's `fetch()`
    (or `fetch_async()`) returns a config-path-shaped `Mapping[str, Any]`. File-backed sources
@@ -696,7 +698,7 @@ so nothing is returned as a tuple:
 
 ```python
 class LazyConfig(Generic[T]):
-    def __init__(self, schema: type[T], sources: Sequence[SyncCapableSource], *,
+    def __init__(self, schema: type[T], sources: Sequence[SyncCapableSource] = (), *,
                  profile: str | None = None, plugins: Plugins = ()) -> None: ...
     @classmethod
     def from_spec(cls, spec: ResolutionSpec[T]) -> LazyConfig[T]: ...
@@ -744,8 +746,8 @@ from myapp.config import config
 host = config.database.host                 # type-checked at use sites; CLI-aware after binding
 ```
 
-`LazyConfig` accepts `(schema, sources, *, profile, plugins)` directly (no `build_spec` wrapper
-function required) or `LazyConfig.from_spec(spec)` for a prebuilt spec, and refuses `SchemalessConfig`
+`LazyConfig` accepts `(schema, sources=(), *, profile, plugins)` directly (no `build_spec` wrapper
+function required, and `sources` is optional when binding exclusively via `bind_spec()` or `bound_to()`) or `LazyConfig.from_spec(spec)` for a prebuilt spec, and refuses `SchemalessConfig`
 and `TypedDict` upfront with `SchemaError` (ADR 0059, 0061, 0062). Because it is generic in `T`, `value` — and the re-exported `config`
 — is typed as the schema with no manual `cast`. `config_handle.value` returns the same stable proxy
 on every call; you grab it once, import it everywhere, and binding/override changes happen inside it.
@@ -754,7 +756,8 @@ on every call; you grab it once, import it everywhere, and binding/override chan
 handle's active `override()` `ContextVar` (§11, ADR 0063); if an override is in scope it overlays
 it, otherwise it returns the base value set by `bind(...)`. The overlay is a **snapshot
 overlay**: the override mapping (accepting nested dicts or top-level dotted shorthand, ADR 0064) is
-deep-merged (§6.3 semantics) over the base value's mapping form and validated through the spec's
+deep-merged (§6.3 semantics) over the base value's mapping form, coerced through any `ConfigField`
+parsers on overridden string leaves, and validated through the spec's
 adapter into a fresh `T`, cached per override frame — so nested access (`config.database.host`)
 sees overrides, nested `override()` blocks stack cleanly, every read stays typed as the schema,
 and an override that violates the schema fails validation loudly instead of leaking an unvalidated

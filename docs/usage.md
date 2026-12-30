@@ -29,11 +29,13 @@ Built-in sources:
 - `MemorySource(data, *, name="memory", profile=None)` — immutable in-memory mapping for defaults, overrides, and tests.
 - `MutableMemorySource(data=None, *, name="memory", profile=None)` — thread-safe mutable in-memory mapping (`replace()`, deep-merging `update()`, `clear()`) for dynamic overrides and `ConfigHandle` reload tests.
 - `FileSource(path, loader=None, *, required=True, profile=None, storage_options=None)` — reads local files via `pathlib` (JSON built in; TOML built in via `tomllib` on Python 3.11+ or `confiq[toml]` on 3.10; YAML via `confiq[yaml]`) or remote URIs via `fsspec` (`[remote]`, `[s3]`, `[gcs]`, `[adl]`).
-- `EnvSource(prefix=None, delimiter="__", *, aliases=None, profile=None)` — reads `os.environ` variables starting with `<prefix><delimiter>` (for example, `EnvSource("MYAPP")` maps `MYAPP__DATABASE__HOST` to `database.host`), or pass `prefix=None` with `aliases` to read only named unprefixed variables without scanning ambient host variables. Empty `prefix=""` is rejected. Do not include a trailing underscore in `prefix`.
+- `EnvSource(prefix=None, delimiter="__", *, aliases=None, profile=None)` — reads `os.environ` variables starting with `<prefix><delimiter>` (for example, `EnvSource("MYAPP")` maps `MYAPP__DATABASE__HOST` to `database.host`), or pass `prefix=None` with `aliases` to read only named unprefixed variables without scanning ambient host variables. Empty `prefix=""` is rejected. Passing a trailing delimiter character such as `EnvSource("MYAPP_")` emits a `UserWarning`.
 - `DotenvSource(path=".env", *, prefix="", delimiter="__", aliases=None, required=False, profile=None)` — reads `.env` files (`confiq[dotenv]`) with optional `prefix`, custom `delimiter`, and `aliases` matching `EnvSource`.
-- `SecretDirSource(path="/run/secrets", *, prefix="", delimiter="__", aliases=None, required=False, strip_newlines=True, encoding="utf-8", profile=None)` — reads Docker/Kubernetes file-mounted secrets using stdlib `pathlib` (follows file symlinks, skips dot-prefixed metadata such as Kubernetes `..data`, strips trailing `\r\n` by default, and supports `prefix`, `delimiter`, and `aliases`).
+- `SecretDirSource(path="/run/secrets", *, prefix="", delimiter="__", aliases=None, required=False, strip_newlines=True, encoding="utf-8", profile=None)` — reads Docker/Kubernetes file-mounted secrets using stdlib `pathlib` (lowercases convention filenames, follows file symlinks, skips dot-prefixed metadata such as Kubernetes `..data`, strips trailing `\r\n` by default, and supports `prefix`, `delimiter`, and `aliases`).
 - `AwsSecretsManagerSource(secret_id, ...)` — reads a structured secret from AWS Secrets Manager (`confiq[aws]`).
 - `ArgparseSource`, `ClickSource` (`confiq[click]`), and `TyperSource` (`confiq[typer]`) — capture only CLI arguments the user explicitly set.
+
+Built-in provenance names reported in `FieldOrigin.source` and errors follow predictable prefixes: `file:<path>`, `env:<PREFIX>` (or `env:aliases`), `dotenv:<path>`, `secret-dir:<path>`, `aws-secrets:<secret_id>`, `cli:typer` / `cli:click` / `cli:argparse`, and `memory` (or custom `name`).
 
 When typing a helper that returns a mixed list of sync sources and CLI binding sources (for example, `FileSource`, `EnvSource`, and `TyperSource`), annotate it with `SyncCapableSource` (exported from `confiq` and `confiq.source`). Use `Source` when the list may also include an `AsyncSource` for `ResolutionSpec` or `load_async()`.
 
@@ -59,18 +61,21 @@ Alias targets are validated against the schema path table so typos fail loudly d
 
 ### Profiles
 
-Every source accepts an optional `profile` tag. When `load(..., profile="prod")` runs, sources tagged with a different profile are skipped, while untagged sources (`profile=None`) always participate.
+Every source accepts an optional `profile` tag. Untagged sources (`profile=None`) always participate, while profile-tagged sources (such as `profile="prod"`) participate **only** when that matching profile is passed to `load(..., profile="prod")` / `ResolutionSpec(..., profile="prod")`. Calling `load(..., profile=None)` drops all profile-tagged sources before fetching.
 
 ## Custom Parsers and Secrets
 
-Attach a custom string parser to a field with `typing.Annotated` and `ConfigField`. `ConfigField` runs only on raw string values from sources before Pydantic validation:
+`EnvSource`, `DotenvSource`, and `SecretDirSource` pass raw string values to validation without guessing JSON or TOML encoding. Attach a custom string parser to a field with `typing.Annotated` and `ConfigField` when an environment variable or `.env` entry encodes a structured value (such as CSV or JSON lists) or custom duration syntax. `ConfigField` runs only on raw string values from sources (and `with_overrides()` / `LazyConfig.override()`) before Pydantic validation:
 
 ```python
 from typing import Annotated
 
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, SecretStr, TypeAdapter
 
 from confiq import ConfigField
+
+
+_STR_LIST = TypeAdapter(list[str])
 
 
 def parse_csv(raw: str) -> list[str]:
@@ -79,6 +84,7 @@ def parse_csv(raw: str) -> list[str]:
 
 class Settings(BaseModel):
     allowed_hosts: Annotated[list[str], ConfigField(parser=parse_csv)] = []
+    cors_origins: Annotated[list[str], ConfigField(parser=_STR_LIST.validate_json)] = []
     api_key: SecretStr
 ```
 
@@ -124,6 +130,8 @@ def main(
 
 `TyperSource` reads Typer's active context (`typer._click` on Typer >= 0.26, or `click.globals` on older releases) and captures explicitly set options across both parent callbacks/groups and the active subcommand (subcommand options override parent options on collision). You can also pass `ctx: typer.Context` explicitly via `TyperSource(context=ctx)`.
 
+Both `TyperSource()` and `ClickSource()` snapshot the active command context eagerly in `__init__`, so instantiate them **inside** an active command invocation rather than at module import time. Unmatched CLI flags that do not correspond to any schema leaf are silently skipped; use `ConfigBind(None)` whenever a CLI-only flag shares a name with a schema field.
+
 Because `TyperSource` and `ClickSource` read option values from the framework context rather than local variables, strict linters or type checkers may flag config-bound parameters as unused; silence that with `_ = (database_host, db_port)` in the command body.
 
 #### Showing Defaults in `--help`
@@ -131,7 +139,7 @@ Because `TyperSource` and `ClickSource` read option values from the framework co
 Because `ClickSource` and `TyperSource` inspect Click's `ParameterSource` (ignoring `DEFAULT` and `DEFAULT_MAP`) rather than comparing values to `None`, you have two options for displaying defaults in `--help`:
 
 - Keep `= None` to avoid duplicating defaults and pass a display label with `show_default="5432"` (or `show_default="from config/env"`).
-- Or pass the schema default directly to the option (for example, `port: Annotated[int, typer.Option()] = 5432`): omitted flags still yield to config files and environment variables, while an explicit `--port 5432` on the command line still overrides them. *(This applies to Click and Typer only; `ArgparseSource` compares against `parser.get_default()` and should keep `default=None` or `argparse.SUPPRESS`.)*
+- Or pass the schema default directly to the option (for example, `port: Annotated[int, typer.Option()] = 5432`): omitted flags still yield to config files and environment variables, while an explicit `--port 5432` on the command line still overrides them. For Typer boolean `--flag/--no-flag` options where you want literal `False` in `--help` instead of `no-flag`, pass `show_default="False"`. *(This applies to Click and Typer only; `ArgparseSource` compares against `parser.get_default()` and should keep `default=None` or `argparse.SUPPRESS`.)*
 
 ### Click
 
@@ -182,7 +190,11 @@ if "debug" in report:
     ...
 
 for entry in report.entries:  # tuple[FieldOrigin, ...]
-    # entry.path, entry.value (masked if is_secret), entry.source, entry.shadowed, entry.is_secret
+    # entry.path: str
+    # entry.value: object (masked with "**********" when entry.is_secret is True)
+    # entry.source: str | None (None when the schema default won, rendered as <default>)
+    # entry.shadowed: tuple[str, ...] (overridden sources from lowest to highest precedence)
+    # entry.is_secret: bool
     ...
 
 test_settings = spec.with_overrides({"database.host": "test-db", "debug": True}).load()
@@ -190,13 +202,13 @@ test_settings = spec.with_overrides({"database.host": "test-db", "debug": True})
 
 ## Writing Custom Sources
 
-Implement `SyncSource` or `AsyncSource` (exported from `confiq` alongside the shared `Source` base protocol) by defining `name`, `profile`, and `fetch()` or `fetch_async()`. No base class is required. Return a nested config-path mapping (`{"database": {"host": "..."}}`; dotted keys are not auto-expanded on custom sources), and raise `SourceError` or `SourceNotFoundError` on fetch failures. Custom flat sources that support schema-validated aliases can also implement `confiq.source.AliasedSource`.
+Implement `SyncSource` or `AsyncSource` (exported from `confiq` alongside the shared `Source` base protocol) by defining `name`, `profile`, and `fetch()` or `fetch_async()`. No base class is required. Return a nested config-path mapping (`{"database": {"host": "..."}}`; dotted keys are not auto-expanded on custom sources), and raise `SourceError(self.name, message)` or `SourceNotFoundError(self.name, message)` on fetch failures. Custom flat sources that support schema-validated aliases can also implement `confiq.source.AliasedSource`.
 
 ```python
 from collections.abc import Mapping
 from typing import Any
 
-from confiq import AsyncSource, load_async
+from confiq import AsyncSource, SourceError, load_async
 
 
 class RemoteFlagSource:
@@ -213,6 +225,8 @@ class RemoteFlagSource:
         return self._profile
 
     async def fetch_async(self) -> Mapping[str, Any]:
+        if not self._endpoint:
+            raise SourceError(self.name, "endpoint URL is empty")
         return {"debug": True}
 
 
@@ -222,16 +236,16 @@ settings = await load_async(Settings, sources=[source])
 
 ## Async Loading and Live Reload
 
-- Use `await load_async(...)` / `await spec.load_async()` or `await explain_async(...)` / `await spec.explain_async()` whenever the source list includes an `AsyncSource`. Sync entry points reject async-only sources and point to their async counterparts.
+- Use `await load_async(...)` / `await spec.load_async()` or `await explain_async(...)` / `await spec.explain_async()` whenever the source list includes an `AsyncSource`. Sync entry points reject async-only sources with `ConfiqError` pointing to their async counterparts.
 - Use `ConfigHandle(spec)` (or `await ConfigHandle.create_async(spec)`) from `confiq[reload]` for runtime reload. `ConfigHandle` requires a recursively frozen schema (`ConfigDict(frozen=True)` or `@dataclass(frozen=True)` on the root and all nested schema structs).
-- Read the active immutable snapshot via `handle.current`.
-- Register reload callbacks with `disconnect = handle.on_reload(subscriber)`, where `subscriber(old, new)` receives the previous and new snapshots. `on_reload()` accepts both sync callables (run inline) and `async def` coroutines (awaited concurrently under `reload_async()`; registering an async subscriber causes sync `reload()` to raise `RuntimeError` pointing to `reload_async()`). Callbacks are held strongly by default so lambdas and local closures stay active until `disconnect()` runs; pass `weak=True` for opt-in weak-reference auto-unsubscription.
+- Read the active immutable snapshot via `handle.current`. Failed reloads roll back atomically (leaving `handle.current` unchanged and firing zero subscribers). Overlapping or re-entrant `reload()` / `reload_async()` calls raise `RuntimeError`, so serialize concurrent reload triggers externally if multiple triggers can fire at once.
+- Register reload callbacks with `disconnect = handle.on_reload(subscriber)`, where `subscriber(old, new)` receives the previous and new snapshots. `on_reload()` accepts both sync callables (run inline) and async callables (`async def` functions, bound methods, `functools.partial` wrappers, or callable instances defining `async def __call__`, awaited concurrently under `reload_async()`; registering an async subscriber causes sync `reload()` to raise `RuntimeError` pointing to `reload_async()`). Callbacks are held strongly by default so lambdas and local closures stay active until `disconnect()` runs; pass `weak=True` for opt-in weak-reference auto-unsubscription.
 
 ## Ambient Access (`LazyConfig`)
 
-Applications that want a module-level `config` name while still binding CLI arguments in an entry point can use `LazyConfig`. `LazyConfig` does not auto-load on first attribute access; dereferencing `config` while unbound raises `UnboundConfigError` (which inherits from both `ConfiqError` and `AttributeError`, so `hasattr()` / `getattr(..., default)` probes stay safe). Bind it with `bind(*extra_sources)`, `bind_spec(spec)`, `bind_value(value)`, or the scoped context manager `bound_to(value_or_spec)`. Check binding status via `config_handle.bound` and clear bound state with `config_handle.reset()`.
+Applications that want a module-level `config` name while still binding CLI arguments in an entry point can use `LazyConfig`. `sources` defaults to `()` for apps that bind exclusively through `bind_spec()` or `bound_to()`. `LazyConfig` does not auto-load on first attribute access; dereferencing `config` while unbound raises `UnboundConfigError` (which inherits from both `AttributeError` and `ConfiqError`, so `hasattr()` / `getattr(..., default)` probes stay safe). Bind it with `bind(*extra_sources)`, `bind_spec(spec)`, `bind_value(value)`, or the scoped context manager `bound_to(value_or_spec)`. Check binding status via `config_handle.bound` and clear bound state with `config_handle.reset()`.
 
-Use `config_handle.override(data)` for scoped test overrides. It supports both `with` and `async with`, accepts top-level dotted keys, stacks nested override blocks, and stays isolated to that handle and thread/task:
+Use `config_handle.override(data)` for scoped test overrides. It supports both `with` and `async with`, accepts top-level dotted keys, runs `ConfigField` parsers on overridden string leaves, validates on first attribute read inside the block (memoized per override frame), stacks nested override blocks, and stays isolated to that handle and thread/task:
 
 ```python
 from confiq import ClickSource, EnvSource, FileSource, LazyConfig
@@ -257,11 +271,11 @@ with config_handle.bound_to(Settings(database=Database(host="test-host"))):
 
 All runtime configuration errors inherit from `ConfiqError` (exported from `confiq` and `confiq.exceptions`):
 
-- `SourceError` — a source failed to read or decode its input (`SourceNotFoundError` when a required source is absent).
+- `SourceError(source_name, message)` — a source failed to read or decode its input (`SourceNotFoundError(source_name, message)` when a required source is absent).
 - `SchemaError` — invalid or unclaimed schema, unfrozen `ConfigHandle` schema, or CLI/alias binding errors (`AmbiguousBindingError`, `UnknownBindTargetError`, `IntermediateBindTargetError`).
 - `MissingConfigError` — every validation failure was a missing required field (sibling to `ConfigValidationError`, not a subclass).
-- `ConfigValidationError` — type, coercion, extra-field, or cross-field validation failed (carrying `.original` when safe to expose without leaking secrets).
-- `UnboundConfigError` — an unbound `LazyConfig` proxy was dereferenced (inherits from both `ConfiqError` and `AttributeError`).
+- `ConfigValidationError` — type, coercion, extra-field, or cross-field validation failed. Carries `.original` when conservatively safe without risking secret exposure (set to `None` when a failing path touches or shares a container with a schema `Secret*` field, while `str(exc)` and `exc.contexts` still carry safe error messages).
+- `UnboundConfigError` — an unbound `LazyConfig` proxy was dereferenced (inherits from both `AttributeError` and `ConfiqError`).
 
 Both `MissingConfigError` and `ConfigValidationError` carry `contexts: tuple[ErrorContext, ...]` (`field_path`, `sources`, `message`) and forward `.field_path` and `.sources` to the first context.
 
