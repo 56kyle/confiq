@@ -26,7 +26,7 @@ class PydanticAdapter(SchemaAdapter[T]):
         self._type_adapter: TypeAdapter[T] = TypeAdapter(schema)
 
     @override
-    def field_metadata(self) -> FieldAnnotations:
+    def field_annotations(self) -> FieldAnnotations:
         """Return the schema path table read from Pydantic field metadata (ADR 0026)."""
         return build_path_table(self._schema)
 

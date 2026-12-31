@@ -8,7 +8,7 @@ from typing import Any
 
 from confiq.source._env_mapping import derive_var_aliases
 from confiq.source._env_mapping import flat_to_nested
-from confiq.source._env_mapping import parse_aliases
+from confiq.source._env_mapping import validate_and_copy_aliases
 from confiq.source._env_mapping import validate_delimiter
 from confiq.source._env_mapping import validate_optional_prefix
 from confiq.source._env_mapping import warn_trailing_prefix_delimiter
@@ -68,7 +68,7 @@ class EnvSource:
         validate_delimiter(delimiter)
         if prefix == "":
             raise ValueError(_EMPTY_PREFIX_MESSAGE)
-        copied_aliases: dict[str, str] = parse_aliases(aliases)
+        copied_aliases: dict[str, str] = validate_and_copy_aliases(aliases)
         if prefix is None and not copied_aliases:
             raise ValueError(_NO_SELECTOR_MESSAGE)
         warn_trailing_prefix_delimiter(prefix, delimiter)
@@ -93,7 +93,7 @@ class EnvSource:
         or add non-matching mappings. Never scans ambient ``os.environ``.
         """
         derived: dict[str, str] = derive_var_aliases(names, delimiter=delimiter)
-        explicit: dict[str, str] = parse_aliases(aliases)
+        explicit: dict[str, str] = validate_and_copy_aliases(aliases)
         combined: dict[str, str] = {**derived, **explicit}
         return cls(prefix=None, delimiter=delimiter, aliases=combined, profile=profile)
 

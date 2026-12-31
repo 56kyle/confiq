@@ -66,12 +66,12 @@ SCHEMAD_ADAPTERS = [
 
 
 @pytest.mark.parametrize(("adapter", "schema"), SCHEMAD_ADAPTERS)
-def test_field_metadata_delegates_to_build_path_table(adapter: SchemaAdapter[object], schema: type[object]) -> None:
-    assert adapter.field_metadata() == build_path_table(schema)
+def test_field_annotations_delegates_to_build_path_table(adapter: SchemaAdapter[object], schema: type[object]) -> None:
+    assert adapter.field_annotations() == build_path_table(schema)
 
 
-def test_field_metadata_with_schemaless_is_empty() -> None:
-    assert SchemalessAdapter().field_metadata() == {}
+def test_field_annotations_with_schemaless_is_empty() -> None:
+    assert SchemalessAdapter().field_annotations() == {}
 
 
 def test_validate_with_pydantic_returns_model_instance() -> None:

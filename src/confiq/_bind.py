@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING
 from typing import Any
 
 from confiq._merge import FetchedEntry
-from confiq._paths import insert_mapping_path
 from confiq._paths import is_object_mapping
+from confiq._paths import write_mapping_path
 from confiq.adapter._path_table import leaf_paths
 from confiq.exceptions import AmbiguousBindingError
 from confiq.exceptions import IntermediateBindTargetError
@@ -138,7 +138,7 @@ def _bind_binding_source(
         path: str | None = resolve_binding(binding, leaves, metadata)
         if path is None:
             continue
-        insert_mapping_path(nested, path.split("."), binding.value)
+        write_mapping_path(nested, path.split("."), binding.value)
     return FetchedEntry(source.name, nested)
 
 

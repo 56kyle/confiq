@@ -42,7 +42,7 @@ def is_str_dict(value: object) -> TypeGuard[dict[str, object]]:
     return all(isinstance(key, str) for key in value)
 
 
-def validate_str_keyed_mapping(value: object) -> dict[str, object]:
+def copy_str_keyed_mapping(value: object) -> dict[str, object]:
     """Validate *value* is a Mapping whose keys (and nested mapping keys) are all str.
 
     Returns a new dict copy with nested mappings converted to plain dicts recursively.
@@ -82,7 +82,7 @@ def read_mapping_path(data: Mapping[str, Any], segments: Sequence[str]) -> Looku
     return LookupHit(value=current)
 
 
-def insert_mapping_path(root: dict[str, Any], segments: Sequence[str], value: object) -> None:
+def write_mapping_path(root: dict[str, Any], segments: Sequence[str], value: object) -> None:
     """Write *value* at *segments* inside *root*, creating or replacing non-dict intermediates.
 
     Raises ValueError when *segments* is empty.
@@ -121,22 +121,22 @@ def expand_dotted_overrides(overrides: Mapping[str, Any]) -> dict[str, object]:
     non-string keys, empty or malformed dotted segments, or conflicting entries targeting
     the same path within *overrides*.
     """
-    validated: dict[str, object] = validate_str_keyed_mapping(overrides)
+    validated: dict[str, object] = copy_str_keyed_mapping(overrides)
     expanded: dict[str, object] = {}
     for key, value in validated.items():
         if not key:
             raise ValueError("override key must not be empty")
         if "." not in key:
-            _merge_override_entry(expanded, (key,), value)
+            _insert_non_conflicting_entry(expanded, (key,), value)
             continue
         segments: list[str] = key.split(".")
         if "" in segments:
             raise ValueError(f"override key {key!r} contains an empty path segment")
-        _merge_override_entry(expanded, segments, value)
+        _insert_non_conflicting_entry(expanded, segments, value)
     return expanded
 
 
-def _merge_override_entry(
+def _insert_non_conflicting_entry(
     root: dict[str, object],
     segments: Sequence[str],
     value: object,

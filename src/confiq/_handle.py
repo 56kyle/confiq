@@ -16,7 +16,7 @@ from typing import cast
 from confiq._imports import import_optional
 from confiq._load import require_resolution_spec
 from confiq._locks import ReentrancyGuard
-from confiq._resolve import require_sync_sources
+from confiq._resolve import select_sync_sources
 from confiq._schemaless import SchemalessConfig
 from confiq._types import T
 from confiq.adapter._kinds import is_base_model
@@ -64,7 +64,7 @@ class ConfigHandle(Generic[T]):
         blinker: ModuleType = import_optional("blinker", extra="reload")
         require_resolution_spec(spec, caller="ConfigHandle()")
         _require_frozen_schema(spec.schema)
-        _ = require_sync_sources(
+        _ = select_sync_sources(
             spec.sources,
             profile=spec.profile,
             alternative="ConfigHandle.create_async()",
@@ -127,7 +127,7 @@ class ConfigHandle(Generic[T]):
         swap runs only after a successful load.
         """
         with self._guard:
-            _ = require_sync_sources(
+            _ = select_sync_sources(
                 self._spec.sources,
                 profile=self._spec.profile,
                 alternative="reload_async()",
@@ -137,7 +137,7 @@ class ConfigHandle(Generic[T]):
                 raise AsyncRequiredError(_ASYNC_SUBSCRIBER_MESSAGE)
             updated: T = self._spec.load()
             previous: T = self._swap(updated)
-            self._notify_sync_strict(previous, updated)
+            self._notify_sync_rejecting_awaitables(previous, updated)
             return updated
 
     async def reload_async(self) -> T:
@@ -151,7 +151,7 @@ class ConfigHandle(Generic[T]):
             previous: T = self._swap(updated)
             pending: list[Awaitable[object]] = []
             try:
-                self._collect_sync_awaitables(previous, updated, pending)
+                self._notify_sync_collecting_awaitables(previous, updated, pending)
                 for receiver in self._live_async_receivers():
                     pending.append(receiver(previous, updated))  # pyright: ignore[reportAny]  # blinker receiver returns Any
             except BaseException:
@@ -190,7 +190,7 @@ class ConfigHandle(Generic[T]):
         self._current = updated
         return previous
 
-    def _notify_sync_strict(self, previous: T, updated: T) -> None:
+    def _notify_sync_rejecting_awaitables(self, previous: T, updated: T) -> None:
         """Invoke sync subscribers inline, closing and rejecting any returned awaitable (ADR 0035, 0066)."""
         for receiver in self._sync_signal.receivers_for(self):
             result: object = receiver(previous, updated)  # pyright: ignore[reportAny]  # blinker receiver returns Any
@@ -199,7 +199,7 @@ class ConfigHandle(Generic[T]):
                     result.close()
                 raise AsyncRequiredError(_SYNC_RETURNED_AWAITABLE_MESSAGE)
 
-    def _collect_sync_awaitables(
+    def _notify_sync_collecting_awaitables(
         self,
         previous: T,
         updated: T,

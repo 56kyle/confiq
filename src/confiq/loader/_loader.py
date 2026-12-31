@@ -8,8 +8,8 @@ from typing import Any
 from typing_extensions import Protocol
 from typing_extensions import runtime_checkable
 
+from confiq._paths import copy_str_keyed_mapping
 from confiq._paths import is_object_mapping
-from confiq._paths import validate_str_keyed_mapping
 
 
 if TYPE_CHECKING:
@@ -34,4 +34,4 @@ def ensure_mapping(value: object) -> dict[str, Any]:
     """Validate *value* is a str-keyed mapping, raising ValueError otherwise (ADR 0041)."""
     if not is_object_mapping(value):
         raise ValueError(f"{_NON_MAPPING_MESSAGE}, got {type(value).__name__}")
-    return validate_str_keyed_mapping(value)
+    return copy_str_keyed_mapping(value)

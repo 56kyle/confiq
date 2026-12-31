@@ -9,7 +9,7 @@ import pytest
 from confiq.source._env_mapping import EMPTY_DELIMITER_MESSAGE
 from confiq.source._env_mapping import derive_var_aliases
 from confiq.source._env_mapping import flat_to_nested
-from confiq.source._env_mapping import parse_aliases
+from confiq.source._env_mapping import validate_and_copy_aliases
 from confiq.source._env_mapping import validate_delimiter
 from confiq.source._env_mapping import validate_optional_prefix
 from confiq.source._env_mapping import warn_trailing_prefix_delimiter
@@ -167,13 +167,13 @@ def test_flat_to_nested_rejects_empty_alias_source_name() -> None:
         _ = flat_to_nested({}, prefix="APP", delimiter="__", aliases={"db.host": ""})
 
 
-def test_parse_aliases_rejects_non_mapping_and_non_string_entries() -> None:
+def test_validate_and_copy_aliases_rejects_non_mapping_and_non_string_entries() -> None:
     with pytest.raises(TypeError, match="aliases must be a mapping or None"):
-        _ = parse_aliases(["AB"])
+        _ = validate_and_copy_aliases(["AB"])
     with pytest.raises(ValueError, match="alias target path"):
-        _ = parse_aliases({123: "PORT"})
+        _ = validate_and_copy_aliases({123: "PORT"})
     with pytest.raises(ValueError, match="alias source name"):
-        _ = parse_aliases({"port": 123})
+        _ = validate_and_copy_aliases({"port": 123})
 
 
 def test_prefix_and_delimiter_validators_reject_invalid_types() -> None:

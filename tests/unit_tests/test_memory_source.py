@@ -101,22 +101,22 @@ def test_mutable_memory_source_replace_swaps_entire_mapping_and_isolates_input()
     assert source.fetch() == {"db": {"host": "db-2"}}
 
 
-def test_mutable_memory_source_update_deep_merges_and_replaces_lists() -> None:
+def test_mutable_memory_source_merge_deep_merges_and_replaces_lists() -> None:
     source = MutableMemorySource({"db": {"host": "db-1", "port": 5432}, "tags": ["a", "b"], "debug": False})
     tags = ["c"]
     patch: dict[str, Any] = {"db": {"host": "db-2"}, "tags": tags}
 
-    source.update(patch)
-    patch["db"]["host"] = "mutated-after-update"
+    source.merge(patch)
+    patch["db"]["host"] = "mutated-after-merge"
     tags.append("leaked")
 
     assert source.fetch() == {"db": {"host": "db-2", "port": 5432}, "tags": ["c"], "debug": False}
 
 
-def test_mutable_memory_source_update_replaces_scalar_and_mapping_shapes() -> None:
+def test_mutable_memory_source_merge_replaces_scalar_and_mapping_shapes() -> None:
     source = MutableMemorySource({"endpoint": "http://simple", "nested": {"a": 1}})
 
-    source.update({"endpoint": {"host": "db", "port": 5432}, "nested": "flattened"})
+    source.merge({"endpoint": {"host": "db", "port": 5432}, "nested": "flattened"})
 
     assert source.fetch() == {"endpoint": {"host": "db", "port": 5432}, "nested": "flattened"}
 
@@ -142,7 +142,7 @@ def test_mutable_memory_source_concurrent_mutations_and_fetches_yield_consistent
                     source.clear()
                     source.replace({"db": {"host": f"host-{step}", "port": 5400 + step}})
                 elif step % 2 == 0:
-                    source.update({"db": {"host": f"host-{step}", "port": 5400 + step}})
+                    source.merge({"db": {"host": f"host-{step}", "port": 5400 + step}})
                 else:
                     source.replace({"db": {"host": f"host-{step}", "port": 5400 + step}})
         except BaseException as error:  # noqa: BLE001  # capture worker thread errors for main-thread assertion
@@ -188,4 +188,4 @@ def test_memory_sources_reject_non_str_keys() -> None:
     with pytest.raises(ValueError, match="mapping keys must be str"):
         source.replace(bad_data)
     with pytest.raises(ValueError, match="mapping keys must be str"):
-        source.update(bad_data)
+        source.merge(bad_data)

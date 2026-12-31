@@ -21,9 +21,9 @@ from confiq._field import ConfigField
 from confiq._hookspecs import make_plugin_manager
 from confiq._hookspecs import resolve_schema_adapter
 from confiq._merge import merge_sources
-from confiq._paths import insert_mapping_path
+from confiq._paths import copy_str_keyed_mapping
 from confiq._paths import read_mapping_path
-from confiq._paths import validate_str_keyed_mapping
+from confiq._paths import write_mapping_path
 from confiq._schemaless import SchemalessConfig
 from confiq.adapter._path_table import secret_paths
 from confiq.exceptions import AsyncRequiredError
@@ -176,7 +176,7 @@ async def _fetch_one_async(source: Source) -> ContributedEntry:
 def _validate_fetched_mapping(source_name: str, data: object) -> dict[str, Any]:
     """Verify a fetched source payload is a str-keyed mapping, wrapping failures in SourceError."""
     try:
-        return validate_str_keyed_mapping(data)
+        return copy_str_keyed_mapping(data)
     except ValueError as error:
         raise SourceError(source_name, str(error)) from error
 
@@ -189,13 +189,13 @@ def _resolve_from_fetched(
     """Run the color-agnostic core: adapt, validate aliases, bind, merge, coerce, and validate (ADR 0035, 0049)."""
     manager: pluggy.PluginManager = make_plugin_manager(plugins)
     adapter: SchemaAdapter[T] = resolve_schema_adapter(manager, schema)
-    metadata: FieldAnnotations = adapter.field_metadata()
+    metadata: FieldAnnotations = adapter.field_annotations()
     secrets: frozenset[str] = secret_paths(schema)
     if schema is not SchemalessConfig:
         validate_source_aliases(contributed, metadata)
     bound: list[FetchedEntry] = bind_sources(contributed, metadata)
     snapshot: ResolvedSnapshot = merge_sources(bound)
-    coerced: Mapping[str, Any] = apply_parsers(snapshot.merged, metadata, snapshot.provenance, secrets)
+    coerced: Mapping[str, Any] = parse_configured_fields(snapshot.merged, metadata, snapshot.provenance, secrets)
     value: T = _validate(adapter, coerced, snapshot.provenance, secrets, segments=snapshot.segments)
     return ResolutionOutcome(
         schema=schema,
@@ -211,7 +211,7 @@ def _filter_by_profile(sources: Sequence[_SourceT], profile: str | None) -> list
     return [source for source in sources if source.profile is None or source.profile == profile]
 
 
-def apply_parsers(
+def parse_configured_fields(
     merged: Mapping[str, Any],
     metadata: FieldAnnotations,
     provenance: Provenance,
@@ -241,7 +241,7 @@ def apply_parsers(
         except Exception as error:  # noqa: BLE001  # arbitrary user parser; BaseException still propagates
             failures.append(_ParserFailure(path=entry.path, error=error))
             continue
-        insert_mapping_path(coerced, segments, parsed)
+        write_mapping_path(coerced, segments, parsed)
     if failures:
         _raise_parser_errors(failures, provenance, secrets)
     return coerced
@@ -390,7 +390,7 @@ def require_source_sequence(sources: object) -> tuple[Source, ...]:
     return tuple(validated)
 
 
-def require_sync_sources(
+def select_sync_sources(
     sources: Sequence[Source],
     *,
     profile: str | None = None,

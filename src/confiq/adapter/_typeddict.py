@@ -32,7 +32,7 @@ class TypedDictAdapter(SchemaAdapter[T]):
         self._type_adapter: TypeAdapter[T] = _build_type_adapter(schema)
 
     @override
-    def field_metadata(self) -> FieldAnnotations:
+    def field_annotations(self) -> FieldAnnotations:
         """Return the schema path table read via get_type_hints (ADR 0026)."""
         return build_path_table(self._schema)
 

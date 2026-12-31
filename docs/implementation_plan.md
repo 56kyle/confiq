@@ -3,17 +3,17 @@
 ## Current State
 
 `confiq` is implemented through **Stage 10a**, plus the architectural hardening, core testing
-ergonomics, API-clarity, and usability overhaul passes (ADRs `0055`–`0064`) and a repository-wide
+ergonomics, API-clarity, usability overhaul, and naming passes (ADRs `0055`–`0068`) and a repository-wide
 code-quality pass.
 
 - **Specification:** [`design.md`](design.md)
-- **ADRs:** [`decisions/`](decisions/) (`0001`–`0064`)
+- **ADRs:** [`decisions/`](decisions/) (`0001`–`0068`)
 - **Branch:** `develop`
 - **Verification baseline:** `pytest --cov=confiq` (branch+statement coverage passing `.coveragerc` `fail_under = 90`), `ruff check src tests` (0 errors), `nox -s typecheck-3.10` / `typecheck-3.14` (0 errors, 0 warnings), and clean Sphinx docs build (`-E -W`, 0 warnings).
 
 ### Core Architectural Invariants
 
-- The `SchemaAdapter.field_metadata()` **path table** (ADR `0026`) is the shared key space for provenance, env/CLI binding, custom parsers, secret detection, and validation error paths.
+- The `SchemaAdapter.field_annotations()` **path table** (ADR `0026`, `0068`) is the shared key space for provenance, env/CLI binding, custom parsers, secret detection, and validation error paths.
 - `ResolutionSpec` (ADR `0017`) is the shared input bundle for `load()`, `load_async()`, `explain()`, `explain_async()`, `ConfigHandle`, and `LazyConfig`.
 - The resolver (`_resolve.py`) is **color-agnostic except at the fetch step** (ADR `0035`): `load_async()` and `explain_async()` are thin shells over the same `_resolve_from_fetched()` pipeline as sync `load()` and `explain()`.
 

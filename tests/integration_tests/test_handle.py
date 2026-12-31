@@ -472,7 +472,7 @@ def test_mutable_memory_source_drives_config_handle_reload_and_subscribers() -> 
 
     disconnect = handle.on_reload(_on_reload)
     try:
-        source.update({"nested": {"host": "db-2"}})
+        source.merge({"nested": {"host": "db-2"}})
         updated = handle.reload()
         assert updated.nested.host == "db-2"
         assert updated.labels == {"env": "dev"}

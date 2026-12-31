@@ -138,7 +138,7 @@ See the [usage guide] for schemas, CLI sources, custom parsers, custom sources, 
 
 - [Design Specification][design specification] — full architecture, contracts, and non-goals
 - [Implementation Plan][implementation plan] — completed stages and remaining roadmap
-- [Architecture Decision Records][adrs] — rationale for design decisions (`0001`–`0066`)
+- [Architecture Decision Records][adrs] — rationale for design decisions (`0001`–`0068`)
 - [Usage Guide][usage guide] — practical overview of the public API
 
 ## Contributing

@@ -7,8 +7,8 @@ import warnings
 from typing import TYPE_CHECKING
 from typing import Any
 
-from confiq._paths import insert_mapping_path
 from confiq._paths import is_object_mapping
+from confiq._paths import write_mapping_path
 
 
 if TYPE_CHECKING:
@@ -34,7 +34,7 @@ def validate_optional_prefix(prefix: object) -> None:
         raise TypeError(f"prefix must be str or None, got {type(prefix).__name__}")
 
 
-def parse_aliases(aliases: object) -> dict[str, str]:
+def validate_and_copy_aliases(aliases: object) -> dict[str, str]:
     """Validate *aliases* as a mapping of non-empty dotted paths to non-empty names and return a copy."""
     if aliases is None:
         return {}
@@ -119,21 +119,21 @@ def flat_to_nested(
     """
     validate_optional_prefix(prefix)
     validate_delimiter(delimiter)
-    validated_aliases: dict[str, str] = parse_aliases(aliases)
+    validated_aliases: dict[str, str] = validate_and_copy_aliases(aliases)
     result: dict[str, Any] = {}
     if prefix is not None:
-        _apply_prefixed_keys(
+        _insert_convention_keys(
             result,
             flat,
             prefix=prefix,
             delimiter=delimiter,
             aliased_names=frozenset(validated_aliases.values()),
         )
-    _apply_aliases(result, flat, validated_aliases)
+    _insert_aliased_keys(result, flat, validated_aliases)
     return result
 
 
-def _apply_prefixed_keys(
+def _insert_convention_keys(
     result: dict[str, Any],
     flat: Mapping[str, str | None],
     *,
@@ -141,7 +141,7 @@ def _apply_prefixed_keys(
     delimiter: str,
     aliased_names: frozenset[str],
 ) -> None:
-    """Insert non-aliased *flat* keys matching *prefix* into *result* as lowercase nested paths."""
+    """Insert non-aliased *flat* keys selected by *prefix* (or all when ``""``) into *result* as lowercase nested paths."""
     boundary: str = f"{prefix}{delimiter}" if prefix else ""
     for key, value in flat.items():
         if key in aliased_names:
@@ -155,10 +155,10 @@ def _apply_prefixed_keys(
         if "" in segments:
             _LOGGER.warning("Skipping flat config key %r with empty path segment.", key)
             continue
-        insert_mapping_path(result, segments, value)
+        write_mapping_path(result, segments, value)
 
 
-def _apply_aliases(
+def _insert_aliased_keys(
     result: dict[str, Any],
     flat: Mapping[str, str | None],
     aliases: Mapping[str, str],
@@ -167,4 +167,4 @@ def _apply_aliases(
     for target_path, flat_name in aliases.items():
         if flat_name in flat:
             alias_segments: list[str] = target_path.split(".")
-            insert_mapping_path(result, alias_segments, flat[flat_name])
+            write_mapping_path(result, alias_segments, flat[flat_name])

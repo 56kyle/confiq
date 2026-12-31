@@ -29,12 +29,12 @@ from confiq._load import require_resolution_spec
 from confiq._load import require_schema_type
 from confiq._merge import FetchedEntry
 from confiq._merge import merge_sources
+from confiq._paths import copy_str_keyed_mapping
 from confiq._paths import expand_dotted_overrides
-from confiq._paths import validate_str_keyed_mapping
-from confiq._resolve import apply_parsers
 from confiq._resolve import error_may_expose_secret
-from confiq._resolve import require_sync_sources
+from confiq._resolve import parse_configured_fields
 from confiq._resolve import safe_validation_message
+from confiq._resolve import select_sync_sources
 from confiq._schemaless import SchemalessConfig
 from confiq._types import Plugins
 from confiq._types import T
@@ -172,7 +172,7 @@ class _BoundState(Generic[T]):
                 FetchedEntry(_OVERRIDE_SOURCE_NAME, dict(overlay)),
             ],
         )
-        coerced: Mapping[str, Any] = apply_parsers(
+        coerced: Mapping[str, Any] = parse_configured_fields(
             snapshot.merged,
             self.metadata,
             snapshot.provenance,
@@ -297,7 +297,7 @@ class LazyConfig(Generic[T]):
         """
         require_resolution_spec(spec, caller="LazyConfig.bind_spec()")
         _require_matching_schema(spec.schema, self._spec.schema)
-        _ = require_sync_sources(
+        _ = select_sync_sources(
             spec.sources,
             profile=spec.profile,
             alternative="bind_value(await spec.load_async())",
@@ -407,7 +407,7 @@ def _build_bound_state(base: T, schema: type[T], plugins: Plugins) -> _BoundStat
             + f"{schema.__name__} is not serializable by Pydantic TypeAdapter.",
         ) from error
     try:
-        base_mapping: dict[str, Any] = validate_str_keyed_mapping(dumped)
+        base_mapping: dict[str, Any] = copy_str_keyed_mapping(dumped)
     except ValueError as error:
         raise TypeError(
             f"LazyConfig expected a mapping-serializable {schema.__name__} instance, got {type(base).__name__}.",
@@ -415,7 +415,7 @@ def _build_bound_state(base: T, schema: type[T], plugins: Plugins) -> _BoundStat
     return _BoundState(
         base=base,
         adapter=adapter,
-        metadata=adapter.field_metadata(),
+        metadata=adapter.field_annotations(),
         secrets=secret_paths(schema),
         base_mapping=base_mapping,
     )

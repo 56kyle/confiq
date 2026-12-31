@@ -21,7 +21,7 @@ class SchemalessAdapter(SchemaAdapter[SchemalessConfig]):
     """SchemaAdapter for untyped resolution with SchemalessConfig (design.md §7.4, ADR 0062)."""
 
     @override
-    def field_metadata(self) -> FieldAnnotations:
+    def field_annotations(self) -> FieldAnnotations:
         """Return an empty path table because schemaless mode has no fixed schema fields."""
         return {}
 

@@ -23,7 +23,7 @@ _T_co = TypeVar("_T_co", covariant=True)
 class SchemaAdapter(Protocol[_T_co]):
     """Adapter contract between the resolver and a supported schema kind."""
 
-    def field_metadata(self) -> FieldAnnotations:
+    def field_annotations(self) -> FieldAnnotations:
         """Return the schema path table mapping dotted paths to Annotated extras (ADR 0026).
 
         Includes one entry per fixed path reachable from the schema root across nested

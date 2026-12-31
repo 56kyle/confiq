@@ -11,7 +11,7 @@ from typing import Any
 from confiq.exceptions import SourceError
 from confiq.exceptions import SourceNotFoundError
 from confiq.source._env_mapping import flat_to_nested
-from confiq.source._env_mapping import parse_aliases
+from confiq.source._env_mapping import validate_and_copy_aliases
 from confiq.source._env_mapping import validate_delimiter
 from confiq.source._env_mapping import validate_optional_prefix
 from confiq.source._env_mapping import warn_trailing_prefix_delimiter
@@ -78,7 +78,7 @@ class SecretDirSource:
         validate_optional_prefix(prefix)
         validate_delimiter(delimiter)
         _validate_encoding(encoding)
-        copied_aliases: dict[str, str] = parse_aliases(aliases)
+        copied_aliases: dict[str, str] = validate_and_copy_aliases(aliases)
         _validate_alias_filenames(copied_aliases)
         if prefix is None and not copied_aliases:
             raise ValueError(_NO_SELECTOR_MESSAGE)

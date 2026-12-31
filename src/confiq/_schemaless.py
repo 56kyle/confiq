@@ -10,15 +10,15 @@ from typing import Any
 from typing_extensions import Self
 from typing_extensions import override
 
+from confiq._paths import copy_str_keyed_mapping
 from confiq._paths import is_str_dict
-from confiq._paths import validate_str_keyed_mapping
 
 
 class SchemalessConfig(Mapping[str, Any]):
     """Read-only mapping that validates string keys, deep-copies on construction, and wraps nested mappings (design.md §7.4)."""
 
     def __init__(self, data: Mapping[str, Any]) -> None:
-        validated: dict[str, object] = validate_str_keyed_mapping(data)
+        validated: dict[str, object] = copy_str_keyed_mapping(data)
         self._data: Mapping[str, object] = copy.deepcopy(validated)
 
     @classmethod

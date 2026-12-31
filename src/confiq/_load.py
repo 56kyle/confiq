@@ -11,11 +11,11 @@ from typing import Generic
 
 from confiq._paths import expand_dotted_overrides
 from confiq._resolve import require_source_sequence
-from confiq._resolve import require_sync_sources
 from confiq._resolve import resolve
 from confiq._resolve import resolve_async
 from confiq._resolve import resolve_with_explanation
 from confiq._resolve import resolve_with_explanation_async
+from confiq._resolve import select_sync_sources
 from confiq._schemaless import SchemalessConfig
 from confiq._types import Plugins
 from confiq._types import T
@@ -89,7 +89,7 @@ class ResolutionSpec(Generic[T]):
         Raises AsyncRequiredError if any participating source is async-only; propagates
         MissingConfigError and ConfigValidationError on validation failure.
         """
-        sync_sources: tuple[SyncCapableSource, ...] = require_sync_sources(
+        sync_sources: tuple[SyncCapableSource, ...] = select_sync_sources(
             self.sources,
             profile=self.profile,
             alternative="spec.load_async()",
@@ -119,7 +119,7 @@ class ResolutionSpec(Generic[T]):
         Raises AsyncRequiredError if any participating source is async-only; propagates
         MissingConfigError and ConfigValidationError on validation failure.
         """
-        sync_sources: tuple[SyncCapableSource, ...] = require_sync_sources(
+        sync_sources: tuple[SyncCapableSource, ...] = select_sync_sources(
             self.sources,
             profile=self.profile,
             alternative="spec.explain_async()",
@@ -199,7 +199,7 @@ def load(
     """
     require_schema_type(schema, caller="load()", schemaless_hint=_ENTRY_SCHEMALESS_HINT)
     _require_profile(profile)
-    sync_sources: tuple[SyncCapableSource, ...] = require_sync_sources(
+    sync_sources: tuple[SyncCapableSource, ...] = select_sync_sources(
         sources,
         profile=profile,
         alternative="load_async()",
@@ -244,7 +244,7 @@ def explain(
     """
     require_schema_type(schema, caller="explain()", schemaless_hint=_ENTRY_SCHEMALESS_HINT)
     _require_profile(profile)
-    sync_sources: tuple[SyncCapableSource, ...] = require_sync_sources(
+    sync_sources: tuple[SyncCapableSource, ...] = select_sync_sources(
         sources,
         profile=profile,
         alternative="explain_async()",

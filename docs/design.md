@@ -196,7 +196,7 @@ It is the load-bearing wall behind multi-schema support.
 
 ```python
 class SchemaAdapter(Protocol[T]):
-    def field_metadata(self) -> FieldAnnotations: ...
+    def field_annotations(self) -> FieldAnnotations: ...
         # dotted path → immutable tuple of Annotated *extras* for that field (incl. ConfigField).
         # Not the bare type — callers that need the type hold the schema class directly.
         # FieldAnnotations is a TypeAlias for Mapping[str, tuple[object, ...]].
@@ -204,7 +204,7 @@ class SchemaAdapter(Protocol[T]):
         # validate/coerce the merged mapping into an instance of the declared type.
 ```
 
-`field_metadata` returns the schema's **path table**: one entry per fixed dotted path
+`field_annotations` returns the schema's **path table**: one entry per fixed dotted path
 reachable from the root (`"database"`, `"database.host"`, `"database.password"`, …),
 with adapters recursing through nested models, dataclasses, and `TypedDict`s. This is
 the canonical key space shared by provenance (§6.4), parser application (§6.2 step 6),
@@ -439,7 +439,7 @@ Given a `ResolutionSpec` (`schema`, `sources`, `profile`, `plugins`):
    (`SchemalessConfig` selects `SchemalessAdapter`, ADR 0062). This moves ahead of merge because the
    next step needs the path table, and the adapter depends only on `schema` + `plugins`
    (ADR 0049).
-4. **Bind.** Read `field_metadata` (the path table). Rewrite each binding source's raw names
+4. **Bind.** Read `field_annotations` (the path table). Rewrite each binding source's raw names
    into config-path shape: an explicit `ConfigBind` marker wins; otherwise the name↔path
    convention (§10.2) binds against the leaf paths (ambiguity → `SchemaError`, no match →
    non-participating). Validate any source-side `aliases` _targets_ against the path table
@@ -495,7 +495,7 @@ contract. Single-value intermediates remain plain types. (ADR 0023.)
 | `FieldOrigin`      | frozen dataclass | `path: str`, `value: object`, `source: str \| None`, `shadowed: tuple[str, ...]`, `is_secret: bool` | One leaf entry in an `Explanation[T]` (ADR 0056)                                                                                                                                                                                |
 | `Explanation[T]`   | frozen dataclass | `value: T`, `entries: tuple[FieldOrigin, ...]`                                                      | Return type of `explain()` / `explain_async()`, with human-readable `__str__` and exact-path keyed lookup (`report["path"]`, `.get()`, `in`; ADR 0056, 0065)                                 |
 | `Provenance`       | `TypeAlias`      | `Mapping[str, str]`                                                                                 | Dotted field path → winning source name                                                                                                                                                                                         |
-| `FieldAnnotations` | `TypeAlias`      | `Mapping[str, tuple[object, ...]]`                                                                  | Return type of `SchemaAdapter.field_metadata`; keyed by dotted field path (the path table, ADR 0026)                                                                                                                            |
+| `FieldAnnotations` | `TypeAlias`      | `Mapping[str, tuple[object, ...]]`                                                                  | Return type of `SchemaAdapter.field_annotations`; keyed by dotted field path (the path table, ADR 0026, 0068)                                                                                                                       |
 | `Plugins`          | `TypeAlias`      | `tuple[object, ...]`                                                                                | Ordered immutable sequence of pluggy plugins in `ResolutionSpec`                                                                                                                                                                |
 
 ---
@@ -987,8 +987,8 @@ The core provides the testing primitives directly, with no pytest dependency (AD
 
 - **`MemorySource(mapping)`** — immutable in-process source for static test data and overrides.
 - **`MutableMemorySource(mapping=None)`** — thread-safe mutable in-process source with `replace()`,
-  deep-merging `update()`, and `clear()`, enabling zero-mocking tests of `ConfigHandle.reload()` and
-  reload subscribers.
+  deep-merging `merge()`, and `clear()`, enabling zero-mocking tests of `ConfigHandle.reload()` and
+  reload subscribers (ADR 0059, 0068).
 - **`spec.with_sources(*extra_sources)`** and **`spec.with_overrides(overrides)`** — pure helpers for
   appending runtime sources or highest-precedence overrides (supporting nested dicts and top-level
   dotted shorthand, ADR 0064) to a `ResolutionSpec`.

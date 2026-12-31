@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from typing import Any
 
 from confiq._imports import import_optional
-from confiq._paths import validate_str_keyed_mapping
+from confiq._paths import copy_str_keyed_mapping
 from confiq.exceptions import SourceError
 from confiq.exceptions import SourceNotFoundError
 from confiq.loader._registry import loader_for_suffix
@@ -125,7 +125,7 @@ class FileSource:
             raise SourceError(self.name, f"no loader for suffix {self._suffix!r}")
         try:
             parsed: object = loader.parse(content)
-            return validate_str_keyed_mapping(parsed)
+            return copy_str_keyed_mapping(parsed)
         except ImportError:
             raise
         except Exception as error:

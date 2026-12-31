@@ -10,10 +10,10 @@ import pytest
 from confiq._paths import _EMPTY_SEGMENTS_MESSAGE
 from confiq._paths import LookupHit
 from confiq._paths import ancestor_paths
+from confiq._paths import copy_str_keyed_mapping
 from confiq._paths import expand_dotted_overrides
-from confiq._paths import insert_mapping_path
 from confiq._paths import read_mapping_path
-from confiq._paths import validate_str_keyed_mapping
+from confiq._paths import write_mapping_path
 
 
 @pytest.mark.parametrize(
@@ -34,43 +34,43 @@ def test_read_mapping_path_with_axis(
     assert read_mapping_path(data, segments) == expected
 
 
-def test_insert_mapping_path_writes_top_level_key() -> None:
+def test_write_mapping_path_writes_top_level_key() -> None:
     root: dict[str, Any] = {}
 
-    insert_mapping_path(root, ("debug",), True)
+    write_mapping_path(root, ("debug",), True)
 
     assert root == {"debug": True}
 
 
-def test_insert_mapping_path_overwrites_existing_leaf_value() -> None:
+def test_write_mapping_path_overwrites_existing_leaf_value() -> None:
     root: dict[str, Any] = {"db": {"port": 5432}}
 
-    insert_mapping_path(root, ("db", "port"), 6432)
+    write_mapping_path(root, ("db", "port"), 6432)
 
     assert root == {"db": {"port": 6432}}
 
 
-def test_insert_mapping_path_creates_nested_dicts_and_preserves_siblings() -> None:
+def test_write_mapping_path_creates_nested_dicts_and_preserves_siblings() -> None:
     root: dict[str, Any] = {"db": {"host": "localhost"}}
 
-    insert_mapping_path(root, ("db", "port"), 5432)
+    write_mapping_path(root, ("db", "port"), 5432)
 
     assert root == {"db": {"host": "localhost", "port": 5432}}
 
 
-def test_insert_mapping_path_replaces_non_dict_intermediate() -> None:
+def test_write_mapping_path_replaces_non_dict_intermediate() -> None:
     root: dict[str, Any] = {"db": "scalar"}
 
-    insert_mapping_path(root, ("db", "host"), "localhost")
+    write_mapping_path(root, ("db", "host"), "localhost")
 
     assert root == {"db": {"host": "localhost"}}
 
 
-def test_insert_mapping_path_with_empty_segments_raises_value_error() -> None:
+def test_write_mapping_path_with_empty_segments_raises_value_error() -> None:
     root: dict[str, Any] = {}
 
     with pytest.raises(ValueError, match=_EMPTY_SEGMENTS_MESSAGE):
-        insert_mapping_path(root, (), "value")
+        write_mapping_path(root, (), "value")
 
 
 @pytest.mark.parametrize(
@@ -85,8 +85,8 @@ def test_ancestor_paths_with_axis(paths: tuple[str, ...], expected: frozenset[st
     assert ancestor_paths(paths) == expected
 
 
-def test_validate_str_keyed_mapping_accepts_nested_str_mappings_and_preserves_list_elements() -> None:
-    validated = validate_str_keyed_mapping({"db": {"host": "localhost"}, "items": [{1: "a"}]})
+def test_copy_str_keyed_mapping_accepts_nested_str_mappings_and_preserves_list_elements() -> None:
+    validated = copy_str_keyed_mapping({"db": {"host": "localhost"}, "items": [{1: "a"}]})
 
     assert validated == {"db": {"host": "localhost"}, "items": [{1: "a"}]}
 
@@ -101,9 +101,9 @@ def test_validate_str_keyed_mapping_accepts_nested_str_mappings_and_preserves_li
         pytest.param({"db": {1: "hello"}}, id="nested-int-key"),
     ],
 )
-def test_validate_str_keyed_mapping_rejects_non_mappings_and_non_str_keys(bad_input: object) -> None:
+def test_copy_str_keyed_mapping_rejects_non_mappings_and_non_str_keys(bad_input: object) -> None:
     with pytest.raises(ValueError, match="mapping"):
-        _ = validate_str_keyed_mapping(bad_input)
+        _ = copy_str_keyed_mapping(bad_input)
 
 
 def test_expand_dotted_overrides_passes_nested_dicts_through_and_preserves_nested_dotted_keys() -> None:

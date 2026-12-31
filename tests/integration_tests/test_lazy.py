@@ -639,7 +639,7 @@ class _CustomNonPydanticSchema:
 
 
 class _CustomSchemaAdapter:
-    def field_metadata(self) -> dict[str, tuple[object, ...]]:
+    def field_annotations(self) -> dict[str, tuple[object, ...]]:
         return {"host": ()}
 
     def validate(self, data: Mapping[str, Any]) -> _CustomNonPydanticSchema:

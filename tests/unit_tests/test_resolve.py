@@ -14,12 +14,12 @@ from confiq import SchemalessConfig
 from confiq._field import ConfigField
 from confiq._resolve import _filter_by_profile
 from confiq._resolve import _sources_for
-from confiq._resolve import apply_parsers
 from confiq._resolve import error_may_expose_secret
+from confiq._resolve import parse_configured_fields
 from confiq._resolve import require_source_sequence
-from confiq._resolve import require_sync_sources
 from confiq._resolve import resolve
 from confiq._resolve import resolve_async
+from confiq._resolve import select_sync_sources
 from confiq.exceptions import AsyncRequiredError
 from confiq.exceptions import ConfigValidationError
 from confiq.exceptions import ConfiqError
@@ -54,8 +54,8 @@ def test__filter_by_profile_with_profile_keeps_unset_and_matching_drops_mismatch
     assert _filter_by_profile([unset, matching, mismatched], "prod") == [unset, matching]
 
 
-def test_apply_parsers_only_source_skips_leaves_from_other_sources() -> None:
-    coerced = apply_parsers(
+def test_parse_configured_fields_only_source_skips_leaves_from_other_sources() -> None:
+    coerced = parse_configured_fields(
         {"base_tag": "alpha", "overridden_tag": "beta"},
         {
             "base_tag": (ConfigField(parser=lambda raw: f"parsed:{raw}"),),
@@ -68,49 +68,49 @@ def test_apply_parsers_only_source_skips_leaves_from_other_sources() -> None:
     assert coerced == {"base_tag": "alpha", "overridden_tag": "parsed:beta"}
 
 
-def test_apply_parsers_with_str_leaf_coerces_through_parser() -> None:
-    coerced = apply_parsers({"port": "8080"}, {"port": (ConfigField(parser=int),)}, {})
+def test_parse_configured_fields_with_str_leaf_coerces_through_parser() -> None:
+    coerced = parse_configured_fields({"port": "8080"}, {"port": (ConfigField(parser=int),)}, {})
 
     assert coerced == {"port": 8080}
 
 
-def test_apply_parsers_with_non_str_leaf_passes_through_untouched() -> None:
-    coerced = apply_parsers({"port": 8080}, {"port": (ConfigField(parser=int),)}, {})
+def test_parse_configured_fields_with_non_str_leaf_passes_through_untouched() -> None:
+    coerced = parse_configured_fields({"port": 8080}, {"port": (ConfigField(parser=int),)}, {})
 
     assert coerced == {"port": 8080}
 
 
-def test_apply_parsers_with_absent_path_is_skipped() -> None:
-    coerced = apply_parsers({}, {"port": (ConfigField(parser=int),)}, {})
+def test_parse_configured_fields_with_absent_path_is_skipped() -> None:
+    coerced = parse_configured_fields({}, {"port": (ConfigField(parser=int),)}, {})
 
     assert coerced == {}
 
 
-def test_apply_parsers_with_nested_path_coerces_leaf() -> None:
-    coerced = apply_parsers({"db": {"port": "5432"}}, {"db.port": (ConfigField(parser=int),)}, {})
+def test_parse_configured_fields_with_nested_path_coerces_leaf() -> None:
+    coerced = parse_configured_fields({"db": {"port": "5432"}}, {"db.port": (ConfigField(parser=int),)}, {})
 
     assert coerced == {"db": {"port": 5432}}
 
 
-def test_apply_parsers_does_not_mutate_input_mapping() -> None:
+def test_parse_configured_fields_does_not_mutate_input_mapping() -> None:
     merged = {"db": {"port": "5432"}}
 
-    apply_parsers(merged, {"db.port": (ConfigField(parser=int),)}, {})
+    parse_configured_fields(merged, {"db.port": (ConfigField(parser=int),)}, {})
 
     assert merged == {"db": {"port": "5432"}}
 
 
-def test_apply_parsers_without_parsers_returns_input_mapping_without_copying() -> None:
+def test_parse_configured_fields_without_parsers_returns_input_mapping_without_copying() -> None:
     merged = {"db": {"port": 5432}}
 
-    coerced = apply_parsers(merged, {"db.port": ()}, {})
+    coerced = parse_configured_fields(merged, {"db.port": ()}, {})
 
     assert coerced is merged
 
 
-def test_apply_parsers_with_raising_parser_raises_validation_error_with_provenance() -> None:
+def test_parse_configured_fields_with_raising_parser_raises_validation_error_with_provenance() -> None:
     with pytest.raises(ConfigValidationError) as exc_info:
-        apply_parsers(
+        parse_configured_fields(
             {"db": {"port": "notanint"}},
             {"db.port": (ConfigField(parser=int),)},
             {"db.port": "primary"},
@@ -153,19 +153,19 @@ class _UnfetchableSource:
         return None
 
 
-def test_require_sync_sources_narrows_sync_and_binding_sources_in_order() -> None:
+def test_select_sync_sources_narrows_sync_and_binding_sources_in_order() -> None:
     memory = MemorySource({}, name="a")
     dual = DualSource()
     cli = ArgparseSource(argparse.Namespace(), parser=argparse.ArgumentParser())
 
-    narrowed = require_sync_sources([memory, dual, cli], alternative="load_async()")
+    narrowed = select_sync_sources([memory, dual, cli], alternative="load_async()")
 
     assert narrowed == (memory, dual, cli)
 
 
-def test_require_sync_sources_with_async_only_source_raises_naming_source_action_and_alternative() -> None:
+def test_select_sync_sources_with_async_only_source_raises_naming_source_action_and_alternative() -> None:
     with pytest.raises(AsyncRequiredError) as exc_info:
-        _ = require_sync_sources(
+        _ = select_sync_sources(
             [AsyncMemorySource(name="vault")],
             alternative="spec.load_async()",
             action="loaded",
@@ -177,31 +177,31 @@ def test_require_sync_sources_with_async_only_source_raises_naming_source_action
     assert "spec.load_async()" in message
 
 
-def test_require_sync_sources_with_dual_source_returns_it() -> None:
+def test_select_sync_sources_with_dual_source_returns_it() -> None:
     dual = DualSource(name="dual")
 
-    assert require_sync_sources([dual], alternative="load_async()") == (dual,)
+    assert select_sync_sources([dual], alternative="load_async()") == (dual,)
 
 
-def test_require_sync_sources_with_unfetchable_source_raises_confiq_error() -> None:
+def test_select_sync_sources_with_unfetchable_source_raises_confiq_error() -> None:
     with pytest.raises(ConfiqError, match=r"bare:source.*neither fetch\(\) nor raw bindings"):
-        _ = require_sync_sources([_UnfetchableSource()], alternative="load_async()")
+        _ = select_sync_sources([_UnfetchableSource()], alternative="load_async()")
 
 
-def test_require_sync_sources_skips_profile_excluded_async_source_and_rejects_matching_profile() -> None:
+def test_select_sync_sources_skips_profile_excluded_async_source_and_rejects_matching_profile() -> None:
     base = MemorySource({}, name="base")
     dev_async = AsyncMemorySource(name="dev-vault", profile="dev")
 
-    assert require_sync_sources([base, dev_async], profile="prod", alternative="load_async()") == (base,)
-    assert require_sync_sources([base, dev_async], profile=None, alternative="load_async()") == (base,)
+    assert select_sync_sources([base, dev_async], profile="prod", alternative="load_async()") == (base,)
+    assert select_sync_sources([base, dev_async], profile=None, alternative="load_async()") == (base,)
 
     with pytest.raises(AsyncRequiredError, match=r"dev-vault.*load_async\(\)"):
-        _ = require_sync_sources([base, dev_async], profile="dev", alternative="load_async()")
+        _ = select_sync_sources([base, dev_async], profile="dev", alternative="load_async()")
 
 
-def test_require_sync_sources_validates_all_source_entries_before_profile_filtering() -> None:
+def test_select_sync_sources_validates_all_source_entries_before_profile_filtering() -> None:
     with pytest.raises(TypeError, match="expected a Source in sources"):
-        _ = require_sync_sources(
+        _ = select_sync_sources(
             [MemorySource({}, profile="dev"), "not-a-source"],  # pyright: ignore[reportArgumentType]  # exercising runtime guard
             profile="prod",
             alternative="load_async()",
@@ -218,13 +218,13 @@ def test_require_sync_sources_validates_all_source_entries_before_profile_filter
         pytest.param([{"port": 8080}], id="dict-element"),
     ],
 )
-def test_require_source_sequence_and_sync_sources_reject_invalid_inputs_with_type_error(
+def test_require_source_sequence_and_select_sync_sources_reject_invalid_inputs_with_type_error(
     bad_sources: object,
 ) -> None:
     with pytest.raises(TypeError):
         _ = require_source_sequence(bad_sources)
     with pytest.raises(TypeError):
-        _ = require_sync_sources(bad_sources, alternative="load_async()")  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
+        _ = select_sync_sources(bad_sources, alternative="load_async()")  # pyright: ignore[reportArgumentType]  # exercising runtime boundary guard
 
 
 class _MissingProfileSource:
@@ -253,9 +253,9 @@ def test_require_source_sequence_names_missing_source_protocol_attributes(
         _ = require_source_sequence([bad_source])
 
 
-def test_apply_parsers_with_duplicate_config_fields_raises_schema_error() -> None:
+def test_parse_configured_fields_with_duplicate_config_fields_raises_schema_error() -> None:
     with pytest.raises(SchemaError, match="multiple ConfigField"):
-        _ = apply_parsers(
+        _ = parse_configured_fields(
             {"port": "8080"},
             {"port": (ConfigField(parser=int), ConfigField(parser=str))},
             {},
